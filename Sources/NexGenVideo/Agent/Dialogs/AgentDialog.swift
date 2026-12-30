@@ -65,10 +65,7 @@ struct AgentChoiceRecord: Codable, Equatable, Sendable {
 
     /// What the user reads about this record in the chat and as a chat title.
     var summary: String {
-        var parts = selections.map { selection in
-            let shown = selection.values.isEmpty ? [selection.userText].compactMap { $0 } : selection.visibleValues
-            return "\(selection.visibleLabel): \(shown.joined(separator: ", "))"
-        }
+        var parts = selections.map { "\($0.visibleLabel): \($0.shownValues.joined(separator: ", "))" }
         if !attachmentNames.isEmpty {
             parts.append("Attached: " + DecisionText.files(attachmentNames))
         }
@@ -748,6 +745,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         let display = canonicalWorkflowDisplay(
             title: title,
             sections: sections,
+            confirmLabel: (args["confirmLabel"] as? String) ?? "Continue",
             workflowDecision: workflowDecision
         )
         let dialog = AgentDialog(
@@ -756,7 +754,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             symbol: (args["symbol"] as? String) ?? "slider.horizontal.3",
             intro: workflowDecision == .treatmentPath ? nil : args["intro"] as? String,
             costHint: args["costHint"] as? String,
-            confirmLabel: (args["confirmLabel"] as? String) ?? "Continue",
+            confirmLabel: display.confirmLabel,
             textField: nil,
             sections: display.sections,
             fileIntake: fileIntake,
@@ -787,10 +785,10 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
 
     /// The same card with the host's current wording, also for one saved before the host worded it.
     var withHostWording: AgentDialog {
-        let display = Self.canonicalWorkflowDisplay(title: title, sections: sections, workflowDecision: workflowDecision)
-        guard display.title != title || display.sections != sections else { return self }
+        let display = Self.canonicalWorkflowDisplay(title: title, sections: sections, confirmLabel: confirmLabel, workflowDecision: workflowDecision)
+        guard display.title != title || display.sections != sections || display.confirmLabel != confirmLabel else { return self }
         var dialog = AgentDialog(id: id, title: display.title, symbol: symbol, intro: workflowDecision == .treatmentPath ? nil : intro,
-            costHint: costHint, confirmLabel: confirmLabel, textField: textField, sections: display.sections,
+            costHint: costHint, confirmLabel: display.confirmLabel, textField: textField, sections: display.sections,
             fileIntake: fileIntake, projection: projection, purpose: purpose, workflowDecision: workflowDecision,
             mediaOrganization: mediaOrganization, captionRevision: captionRevision, modelChoice: modelChoice,
             storyDecision: storyDecision, imageBatchID: imageBatchID)
@@ -801,8 +799,9 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
     private static func canonicalWorkflowDisplay(
         title: String,
         sections: [Section],
+        confirmLabel: String,
         workflowDecision: WorkflowDecision?
-    ) -> (title: String, sections: [Section]) {
+    ) -> (title: String, sections: [Section], confirmLabel: String) {
         let canonicalTitle: String, canonicalQuestion: String, canonicalLabels: [String: String]
         switch workflowDecision {
         case .treatmentPath:
@@ -851,8 +850,9 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
                 guard section.id == TreatmentVariants.directionID, case .text = section.kind else { return section }
                 return Section(id: section.id, label: question, kind: section.kind,
                     allowsCustom: section.allowsCustom, required: section.required)
-            })
-        default: return (title, sections)
+            }, confirmLabel)
+        case .scenePlanWaiver: return PipelineScenePlanWaiver.display(sections)
+        default: return (title, sections, confirmLabel)
         }
         let canonicalSections = sections.map { section in
             guard section.id == workflowDecision?.rawValue,
@@ -879,7 +879,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
                 required: section.required
             )
         }
-        return (canonicalTitle, canonicalSections)
+        return (canonicalTitle, canonicalSections, confirmLabel)
     }
 
     /// GUARDRAILS for agent-generated dialogs — the vocabulary is fixed and bounded so a card can never

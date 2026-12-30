@@ -205,6 +205,29 @@ struct ProductionShotListTests {
         #expect(throws: (any Error).self) { try ProductionPlanPresentation.load(dataRoot: root) }
     }
 
+    @Test func aMissingPlannedAssetMarksItsShotsAndKeepsTheShotList() async throws {
+        let context = try await ProductionPlanningAcceptanceFixture.makePromotion(withLookObligation: true, presentation: .editorSession)
+        defer { context.document.close() }
+        typealias Store = PipelineShotPlanningPromotionStore
+        let root = context.dataRoot
+        let planned = try #require(try ProductionPlanPresentation.load(dataRoot: root))
+        let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: root, storyboard: planned.storyboard)
+        let whole = try Store.shownPromotion(projection: planned.projection, draft: draft, dataRoot: root)
+        #expect(whole.staleShotIDs.isEmpty)
+        let shotIDs = planned.projection.shots.map(\.id)
+        let assetID = try #require(try Store.plannedDemands(for: shotIDs[0], promotion: whole.promotion, dataRoot: root).demands.first).assetID
+        let asset = try #require(try Store.plannedGraph(promotion: whole.promotion, dataRoot: root).assets.first { $0.id == assetID })
+        let users = try shotIDs.filter { id in
+            try Store.plannedDemands(for: id, promotion: whole.promotion, dataRoot: root).demands.contains { $0.assetID == assetID }
+        }
+        try FileManager.default.removeItem(at: root.appendingPathComponent(asset.path))
+
+        let shown = try Store.shownPromotion(projection: planned.projection, draft: draft, dataRoot: root)
+        #expect(shown.staleShotIDs == Set(users))
+        // Writing and approving still need every file.
+        #expect(throws: (any Error).self) { try Store.plannedGraph(promotion: whole.promotion, dataRoot: root) }
+    }
+
     @Test func importedFootageHasASourceLengthInsteadOfAGeneratedOne() {
         #expect(ProductionPlanPresentation.nativeLengthLabel(.imported) == "Source length")
         #expect(ProductionPlanPresentation.nativeLengthLabel(.aiEnhanced) == "Generated duration")

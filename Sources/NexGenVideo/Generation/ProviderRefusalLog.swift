@@ -7,6 +7,9 @@ struct ProviderRefusalScope: Sendable, Equatable {
     let sheetSubject: GenerationSheetSubject?
     let requestSHA256: String?
 
+    /// Nothing says what was refused, so no later request can be told apart from it.
+    var isUnattributed: Bool { (shotID == nil || shotID == "none") && sheetSubject == nil && requestSHA256 == nil }
+
     func shares(with other: Self) -> Bool {
         if let shotID, shotID != "none", shotID == other.shotID { return true }
         if let requestSHA256, requestSHA256 == other.requestSHA256 { return true }
@@ -186,7 +189,12 @@ enum ProviderRefusalLog {
         let transactionID: String?
 
         fileprivate func holds(_ scope: ProviderRefusalScope, approvedAt: Date?) -> Bool {
-            self.scope.shares(with: scope) && (approvedAt.map { refusedAt >= $0 } ?? true)
+            guard let approvedAt else { return self.scope.isUnattributed || self.scope.shares(with: scope) }
+            return refusedAt >= approvedAt && self.scope.shares(with: scope)
+        }
+
+        fileprivate func holdsAutomaticStart(of scope: ProviderRefusalScope, approvedAt: Date?) -> Bool {
+            holds(scope, approvedAt: approvedAt) || (self.scope.isUnattributed && approvedAt.map { refusedAt >= $0 } ?? true)
         }
     }
 
@@ -217,7 +225,7 @@ enum ProviderRefusalLog {
         do {
             guard let binding = try bindingRefusals(home: home) else { return true }
             return binding.unreadableRows == 0 && scopes.allSatisfy { scope in
-                !binding.refusals.contains { $0.holds(scope, approvedAt: approvedAt) }
+                !binding.refusals.contains { $0.holdsAutomaticStart(of: scope, approvedAt: approvedAt) }
             }
         } catch { return false }
     }
@@ -228,12 +236,13 @@ enum ProviderRefusalLog {
               try ProductionKnowledgePinStoreV1.load(dataRoot: dataRoot)?.revision.appliesEvidenceDoctrine == true else { return nil }
         let contents = try load(dataRoot: dataRoot)
         let recorded = Set(contents.records.compactMap(\.transactionID))
-        let unrecorded = try GenerationBatchStore.refusals(home: home).filter { refusal in
+        let journals = try GenerationBatchStore.refusals(home: home)
+        let unrecorded = journals.refusals.filter { refusal in
             refusal.transactionID.map { !recorded.contains($0) } ?? true
         }
         return (unrecorded + contents.records.map {
             Binding(scope: $0.scope, refusedAt: $0.refusedAt, asset: $0.asset, transactionID: $0.transactionID)
-        }, contents.unreadableRows)
+        }, contents.unreadableRows + journals.unreadable)
     }
 
     static func holdReason(_ asset: String?) -> String {
@@ -286,8 +295,12 @@ extension GenerationService {
               authorization.projectMutationScope.map({ (try? $0.requireCurrent(editor: editor)) != nil }) ?? true,
               let home = editor.workingRoot, let dataRoot = DataRootResolver.dataRoot(of: home) else { return nil }
         let input = placeholders.first?.generationInput
+        // Without its placeholder, only the spend history still names the request.
+        let packageID = input?.generationPackageID ?? editor.generationLog.spendEvents.last(where: {
+            $0.transactionId == authorization.transactionId && $0.generationPackageID != nil
+        })?.generationPackageID
         let package = authorization.generationPackage
-            ?? input?.generationPackageID.flatMap { try? GenerationPackageV1.load(id: $0, home: home) }
+            ?? packageID.flatMap { try? GenerationPackageV1.load(id: $0, home: home) }
         let batch = authorization.batchItem.flatMap { item in
             editor.generationBatchCoordinator.snapshots.first(where: { $0.batch.id == item.batchID })?.batch
         }
@@ -310,17 +323,22 @@ extension GenerationService {
         return record.statement
     }
 
-    /// A single request records no approval time; its spend reservation, written on release, stands in for it.
+    /// Runs when a job starts and again right before a send that had to wait. A batch item counts from its batch's approval.
     func requireApprovalSinceRefusal(
-        genInput: GenerationInput, authorization: GenerationAuthorization, editor: EditorViewModel
+        genInput: GenerationInput?, authorization: GenerationAuthorization, editor: EditorViewModel
     ) throws {
-        guard authorization.batchItem == nil, let home = editor.workingRoot else { return }
+        guard let home = editor.workingRoot else { return }
+        if let item = authorization.batchItem {
+            guard let projectKey = editor.projectId else { throw GenerationRequestError.storage("The batch project is closed.") }
+            let record = try GenerationExecutionAuthorityStore.live().state(projectKey: projectKey, batchID: item.batchID)
+            if let reason = try GenerationBatchStore.Snapshot(record: record).refusalHold(itemID: item.itemID, home: home) {
+                throw GenerationRequestError.gate(reason)
+            }
+            return
+        }
         let scope = authorization.generationPackage?.refusalScope()
-            ?? ProviderRefusalScope(shotID: genInput.promptShotId, sheetSubject: nil, requestSHA256: nil)
-        let reservation = editor.generationLog.spendEvents.first(where: {
-            $0.transactionId == authorization.transactionId && $0.kind == .reserved
-        })
-        if let refusal = try ProviderRefusalLog.refusal(binding: scope, approvedAt: reservation?.createdAt, home: home) {
+            ?? ProviderRefusalScope(shotID: genInput?.promptShotId, sheetSubject: nil, requestSHA256: nil)
+        if let refusal = try ProviderRefusalLog.refusal(binding: scope, approvedAt: authorization.approvedAt, home: home) {
             throw GenerationRequestError.gate(ProviderRefusalLog.holdReason(refusal.asset))
         }
     }

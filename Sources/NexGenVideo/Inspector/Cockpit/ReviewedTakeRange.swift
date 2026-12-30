@@ -29,6 +29,12 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
             }
         }
 
+        /// Why the range cannot stand for its shot now; the timeline's rate can change after the review.
+        func useProblem(shotLength: ShotLength?, timelineFPS: Int) -> String? {
+            if let problem = shotLength?.problem(with: self) { return problem }
+            return fps == timelineFPS ? nil : String(localized: "This range runs at \(fps) fps, the timeline at \(timelineFPS) fps.")
+        }
+
         func requirementProblem(review: TakeReview?) -> String? {
             TakeReview.rangeProblem(review: review, startSeconds: Double(startFrame) / Double(fps),
                 endSeconds: Double(endFrame) / Double(fps), tolerance: 1 / Double(fps))
@@ -47,6 +53,14 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
                   let fps = Int(exactly: timebase.fpsNumerator / timebase.fpsDenominator), let timing = projection.timing(for: shotID),
                   let frames = Int(exactly: try ProductionPlanAssemblyV1.coveringFrameCount(for: timing.durationTicks, timebase: timebase)) else { return nil }
             self.init(frames: frames, fps: fps)
+        }
+
+        /// The planned length, or why it is unknown.
+        static func read(shotID: String, dataRoot: URL) -> (length: ShotLength?, problem: String?) {
+            if let length = try? ShotLength(shotID: shotID, projection: ProductionPlanningLineageV2.projection(dataRoot: dataRoot)) {
+                return (length, nil)
+            }
+            return (nil, String(localized: "This shot's length could not be read from the plan."))
         }
 
         func problem(with range: Range) -> String? {
@@ -124,7 +138,7 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
 
     @MainActor
     static func save(snapshot: TakeReview.Snapshot, range: Range, findings: [TakeReview.Finding], editor: EditorViewModel) async throws -> String {
-        let refreshed = try await TakeReview.capture(takeID: snapshot.take.id, home: snapshot.home)
+        let refreshed = try await TakeReview.capture(takeID: snapshot.take.id, home: snapshot.home, editor: editor)
         guard refreshed.take == snapshot.take, refreshed.durationValue == snapshot.durationValue,
               refreshed.durationTimescale == snapshot.durationTimescale, editor.workingRoot == snapshot.home,
               range.fps == editor.timeline.fps,
@@ -169,11 +183,11 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
               start <= Int.max - (review.range.endFrame - review.range.startFrame) else {
             throw ToolError("The timeline frame rate changed. Review the range at the current frame rate before placing it.")
         }
-        let snapshot = try await TakeReview.capture(takeID: review.takeID, home: home)
+        let snapshot = try await TakeReview.capture(takeID: review.takeID, home: home, editor: editor)
         guard snapshot.take.output == review.source, snapshot.durationValue == review.sourceDurationValue,
               snapshot.durationTimescale == review.sourceDurationTimescale else { throw ToolError("The reviewed source changed. Inspect the current take again.") }
         let asset = try await TakeReview.retainedAsset(snapshot: snapshot, editor: editor)
-        let confirmed = try await TakeReview.capture(takeID: review.takeID, home: home)
+        let confirmed = try await TakeReview.capture(takeID: review.takeID, home: home, editor: editor)
         guard confirmed.take == snapshot.take, confirmed.durationValue == snapshot.durationValue,
               confirmed.durationTimescale == snapshot.durationTimescale else { throw ToolError("The range source changed before placement.") }
         guard editor.workingRoot == home, editor.timeline == timeline, let key = editor.openWorkingCopyKey,

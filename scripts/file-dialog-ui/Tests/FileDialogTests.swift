@@ -110,12 +110,14 @@ final class FileDialogTests: XCTestCase {
             return [movie, .cancel, movie]
         case "animatedstill", "framecontinuation", "nativeextension":
             let kind = fixture.scenario == "animatedstill" ? "contract" : "source"
-            let movie = Step.open(base.appendingPathComponent("scale-\(scale)-\(kind)-\(fixture.scenario)/Source modes moving video.mov"))
-            return [movie, .cancel, movie]
+            let directory = base.appendingPathComponent("scale-\(scale)-\(kind)-\(fixture.scenario)")
+            let movie = Step.open(directory.appendingPathComponent("Source modes moving video.mov"))
+            return [movie, .cancel, movie, .save(directory.appendingPathComponent("owner-v2-film.mp4"))]
         case "aienhanced":
             // Both shots import the footage first; the first one then becomes AI-enhanced.
-            let movie = Step.open(base.appendingPathComponent("scale-\(scale)-source-aienhanced/Source modes moving video.mov"))
-            return [movie, .cancel, movie, .cancel, movie, .cancel, movie]
+            let directory = base.appendingPathComponent("scale-\(scale)-source-aienhanced")
+            let movie = Step.open(directory.appendingPathComponent("Source modes moving video.mov"))
+            return [movie, .cancel, movie, .cancel, movie, .cancel, movie, .save(directory.appendingPathComponent("owner-v2-film.mp4"))]
         case "medialibrary":
             let incoming = base.appendingPathComponent("media-library-\(scale)/Incoming")
             return [.cancel, .directory(incoming), .cancel, .open(incoming.appendingPathComponent("Brief.txt")),

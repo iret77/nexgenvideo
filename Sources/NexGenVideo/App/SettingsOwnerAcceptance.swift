@@ -453,11 +453,11 @@ enum SettingsOwnerAcceptance {
                 && probe("project.settings.preferredModel.fallback." + task.rawValue, in: window) == nil
                 && preferences.setup(for: task)?.modelIDs.contains(modelID) == false
         }
-        guard let control = probe("project.settings.preferredModel.add", in: window), control.bounds.height > 0 else {
-            throw GateBlocked("The rendered Project Settings control cannot be measured.")
+        guard let title = probe("project.settings.preferredModel.title." + task.rawValue, in: window), title.bounds.width > 0 else {
+            throw GateBlocked("The rendered Project Settings text cannot be measured.")
         }
-        // The control's height follows the interface scale the hosted section received, not the stored setting.
-        let measuredScale = Double(control.bounds.height / AppTheme.Control.compactHeight)
+        // The text's drawn width gives its font size; a control's height only follows its minimum.
+        let measuredScale = renderedTextScale(of: task.sectionTitle, width: title.bounds.width)
         guard abs(measuredScale - driver.interfaceScale()) < 0.05 else {
             throw GateBlocked("Project Settings renders at scale \(measuredScale), not at the requested \(driver.interfaceScale()).")
         }
@@ -470,6 +470,15 @@ enum SettingsOwnerAcceptance {
         try await driver.wait("cleared preference leaves the model outside generation") {
             !preferences.isEnabled(modelID) && !live()
         }
+    }
+
+    /// The interface scale whose regular interface font draws this one-line text at the measured width.
+    private static func renderedTextScale(of text: String, width: CGFloat) -> Double {
+        func difference(_ scale: Double) -> CGFloat {
+            let font = NSFont.systemFont(ofSize: AppTheme.Typography.ui * CGFloat(scale))
+            return abs((text as NSString).size(withAttributes: [.font: font]).width - width)
+        }
+        return stride(from: 0.5, through: 3, by: 0.01).min { difference($0) < difference($1) } ?? 0
     }
 
     private static func researchLifecycle(local: LocalState, catalog: ModelCatalog, research: ModelCapabilityResearchController,

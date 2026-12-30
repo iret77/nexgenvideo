@@ -223,16 +223,30 @@ struct SceneContinuityPlanV1Tests {
         func waiver(_ scenes: [String], _ words: String = "Skip it, we improvise.", reviewer: String = ScenePlanWaiverV1.directorReviewer) -> ScenePlanWaiverV1 {
             .init(sceneIDs: scenes, directorWords: words, recordedAt: "2026-12-21T00:00:00Z", reviewer: reviewer)
         }
-        try SceneContinuityPlanStoreV1.recordWaiver(waiver(["kitchen"]), dataRoot: current)
+        try SceneContinuityPlanStoreV1.record([waiver(["kitchen"])], dataRoot: current)
         #expect(throws: GateBlocked.self) { try SceneContinuityPlanStoreV1.requireCurrent(projection: plan, dataRoot: current) }
-        try SceneContinuityPlanStoreV1.recordWaiver(waiver(["kitchen"], "Rewritten."), dataRoot: current)
-        try SceneContinuityPlanStoreV1.recordWaiver(waiver(["yard"], "This one too."), dataRoot: current)
+        try SceneContinuityPlanStoreV1.record([waiver(["kitchen"], "Rewritten.")], dataRoot: current)
+        try SceneContinuityPlanStoreV1.record([waiver(["yard"], "This one too.")], dataRoot: current)
         #expect(try SceneContinuityPlanStoreV1.requireCurrent(projection: plan, dataRoot: current) == nil)
         #expect(try SceneContinuityPlanStoreV1.waivers(dataRoot: current)?.entries.map(\.directorWords) == ["Skip it, we improvise.", "This one too."])
 
+        // The latest decision about a scene counts, and the log keeps every step.
+        let keep = ScenePlanWaiverV1(sceneIDs: ["kitchen", "attic"], directorWords: "Keep the plan.", recordedAt: "2026-12-22T00:00:00Z", revokesWaiver: true)
+        #expect(try SceneContinuityPlanStoreV1.record([keep], dataRoot: current))
+        #expect(try SceneContinuityPlanStoreV1.waivedSceneIDs(dataRoot: current) == ["yard"])
+        #expect(throws: GateBlocked.self) { try SceneContinuityPlanStoreV1.requireCurrent(projection: plan, dataRoot: current) }
+        #expect(try !SceneContinuityPlanStoreV1.record([keep], dataRoot: current))
+        #expect(try SceneContinuityPlanStoreV1.record([waiver(["kitchen"], "Skip it after all.")], dataRoot: current))
+        let log = try #require(try SceneContinuityPlanStoreV1.waivers(dataRoot: current))
+        #expect(log.entries.count == 4 && log.inForce["kitchen"]?.directorWords == "Skip it after all.")
+
+        // A log written before revocations existed stays readable.
+        let earlier = #"{"schema":"scene-plan-waiver-log/v1","entries":[{"scene_ids":["kitchen"],"director_words":"Skip it.","recorded_at":"2026-12-21T00:00:00Z","reviewer":"native-user"}]}"#
+        #expect(try JSONDecoder().decode(ScenePlanWaiverLogV1.self, from: Data(earlier.utf8)).inForce.keys.sorted() == ["kitchen"])
+
         for refused in [waiver([]), waiver(["cellar"], " "), waiver(["cellar"], reviewer: "agent")] {
-            #expect(throws: GateBlocked.self) { try SceneContinuityPlanStoreV1.recordWaiver(refused, dataRoot: current) }
+            #expect(throws: GateBlocked.self) { try SceneContinuityPlanStoreV1.record([refused], dataRoot: current) }
         }
-        #expect(throws: GateBlocked.self) { try SceneContinuityPlanStoreV1.recordWaiver(waiver(["kitchen"]), dataRoot: older) }
+        #expect(throws: GateBlocked.self) { try SceneContinuityPlanStoreV1.record([waiver(["kitchen"])], dataRoot: older) }
     }
 }

@@ -240,7 +240,7 @@ struct AgentResultStates {
         let shown = results.filter { $0.summary != nil || $0.prose != nil }
         newestID = shown.last?.message.id
         // A later question or cost approval is not the decision an earlier result waits for.
-        self.decisionOpen = decisionOpen && shown.last?.ownApprovalIsOpen != false
+        self.decisionOpen = decisionOpen && shown.last?.ownApprovalIsOpen == true
         self.workRunning = workRunning
         var outcomes: [String: (result: UUID, outcome: AgentResultSummary.Outcome?)] = [:]
         for result in shown {

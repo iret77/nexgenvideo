@@ -81,11 +81,13 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
     }
 
     @MainActor
-    func recordProviderRequest(transactionID: String, requestID: String, resumable: Bool, editor: EditorViewModel) throws {
+    func recordProviderRequest(transactionID: String, requestID: String, resumable: Bool, jobIDs: [String] = [],
+                               editor: EditorViewModel) throws {
         guard let home = editor.workingRoot else { throw GenerationRequestError.storage("The batch project is closed.") }
         let snapshot = try GenerationBatchStore.load(id: batchID, home: home)
         _ = try GenerationBatchStore.update(snapshot, editor: editor) {
-            try $0.recordProviderRequest(itemID: itemID, transactionID: transactionID, requestID: requestID, resumable: resumable)
+            try $0.recordProviderRequest(itemID: itemID, transactionID: transactionID, requestID: requestID, resumable: resumable,
+                jobIDs: jobIDs)
         }
     }
 
@@ -146,6 +148,8 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
             }
         }
         let refused = execution.transactionID.map { editor.generationService.refusedTransactions.contains($0) } ?? false
+        // The provider may still run and bill the other jobs of a partly refused request.
+        let isOpen = execution.transactionID.map { GenerationService.isOpen($0, in: editor.generationLog) } ?? false
         let updated = try GenerationBatchStore.updateExecution(snapshot, itemID: itemID, editor: editor) { journal in
             if [.running, .blocked].contains(execution.state), !ready.isEmpty,
                ready.count + undelivered == item.package.payload.outputCount,
@@ -159,8 +163,8 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
                     }
                     return nil
                 }.first
-                // A refused job is over; only a job whose end is open stays blocked for a later status check.
-                try journal.stop(itemID: itemID, state: refused ? .failed : .blocked,
+                // Only a refused job whose end is confirmed is over; one whose end is open stays blocked.
+                try journal.stop(itemID: itemID, state: refused && !isOpen ? .failed : .blocked,
                     detail: failure ?? "The provider job has not produced every requested output. Reconcile the recorded request before retrying.",
                     refusal: refused ? .refused : nil)
             }

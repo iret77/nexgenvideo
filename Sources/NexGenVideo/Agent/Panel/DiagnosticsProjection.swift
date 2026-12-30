@@ -76,15 +76,22 @@ struct DiagnosticsProjection {
             let record = item.record
             let id = record.toolUseID ?? record.id.uuidString
             guard seen.insert(id).inserted else { continue }
-            let retry = states.first { later in
+            let successes = states.filter { later in
                 later.index > item.index && later.record.phase == record.phase && later.record.toolName == record.toolName
-                    && (record.artifactPath == nil || later.record.artifactPath == record.artifactPath)
                     && [.persisted, .checked, .approved].contains(later.record.state)
+            }
+            // An approval covers one state of one document; another version approved later says nothing about this one.
+            let isApproval = record.state == .approvalFailed
+            let retry = successes.first { later in
+                isApproval
+                    ? record.artifactPath != nil && later.record.artifactPath == record.artifactPath
+                        && later.record.currentSHA256 == record.currentSHA256
+                    : record.artifactPath == nil || later.record.artifactPath == record.artifactPath
             }
             problems.append(Problem(id: id, title: PhaseDisplay.label(record.phase),
                 detail: record.note ?? String(localized: "The host did not record a successful operation."),
                 retryEvidence: retry.map { $0.record.note ?? String(localized: "A later operation on the same artifact succeeded.") }, order: item.index,
-                unclear: retry == nil && record.state == .writeOutcomeUnavailable))
+                unclear: retry == nil && (record.state == .writeOutcomeUnavailable || (isApproval && !successes.isEmpty))))
         }
         let failedIDs = Set(calls.filter { $0.failed == true }.map(\.id))
         let results: [Result] = messages.flatMap { message in

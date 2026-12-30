@@ -267,10 +267,12 @@ jobs:
           if jq -e '.mountedInternalImage' "$RUNNER_TEMP/candidate-metadata/harness.json" >/dev/null; then
             pack_sha="$(jq -er '.mountedInternalImage.packArchiveSHA256 | select(test("^[0-9a-f]{64}$"))' "$RUNNER_TEMP/candidate-metadata/harness.json")"
             echo "mounted-pack-sha256=$pack_sha" >> "$GITHUB_OUTPUT"
-            app_tree="$(jq -er '.mountedInternalImage.diagnosticAppTreeSHA256 | select(test("^[0-9a-f]{64}$"))' "$RUNNER_TEMP/candidate-metadata/harness.json")"
-            echo "diagnostic-app-tree-sha256=$app_tree" >> "$GITHUB_OUTPUT"
             mounted_tree="$(jq -er '.mountedInternalImage.mountedAppTreeSHA256 | select(test("^[0-9a-f]{64}$"))' "$RUNNER_TEMP/candidate-metadata/harness.json")"
             echo "mounted-app-tree-sha256=$mounted_tree" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$CANDIDATE_KIND" = signed-bpy ]; then
+            app_tree="$(jq -er '.diagnosticAppTreeSHA256 | select(test("^[0-9a-f]{64}$"))' "$RUNNER_TEMP/candidate-metadata/harness.json")"
+            echo "diagnostic-app-tree-sha256=$app_tree" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-artifact@v4
         with:

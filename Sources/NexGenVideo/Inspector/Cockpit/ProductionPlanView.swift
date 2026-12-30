@@ -108,7 +108,7 @@ struct ProductionPlanView: View {
                 ForEach(snapshot.continuity.exceptions(snapshot.projection.shots.map(\.id))) { exception in
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                         Text(exception.title).fontWeight(AppTheme.FontWeight.medium)
-                        Text(exception.detail).foregroundStyle(AppTheme.Status.warningColor)
+                        Text(exception.detail).foregroundStyle(AppTheme.Text.secondaryColor)
                     }
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                     .reviewAcceptanceProbe("production.plan.exception." + exception.id, text: exception.detail)
@@ -371,7 +371,7 @@ struct ProductionPlanInspector: View {
             field("Before this shot", [cut.title, cut.change, cut.handover].compactMap { $0 }.joined(separator: "\n"))
                 .reviewAcceptanceProbe("production.plan.cut." + shot.id, text: cut.directed ?? cut.change)
             if let directed = cut.directed {
-                Text(directed).foregroundStyle(AppTheme.Status.warningColor).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                Text(directed).foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
         }
         if let line {

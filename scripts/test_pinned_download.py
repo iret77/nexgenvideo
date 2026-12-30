@@ -132,6 +132,12 @@ class PinnedDownloadTests(unittest.TestCase):
         self.assertEqual(progressing.timeouts, [60] * 6)
         with self.assertRaisesRegex(ValueError, "TimeoutError"):
             fetch(serve(4, 5, 6, 7), "stalled")
+        # A server without ranges breaks off after 4 and after 8 bytes in turn and never delivers more.
+        lengths = iter((4, 8) * 20)
+        restarting = lambda offset, timeout: Response(self.data[:next(lengths)], failure=TimeoutError())
+        with self.assertRaisesRegex(ValueError, "TimeoutError"):
+            fetch(type("Server", (), {"pop": staticmethod(restarting)}), "restarted")
+        self.assertEqual(len(list(lengths)), 36)
 
     def test_retry_exhausting_deadline_stops_before_another_request(self):
         with patch.object(transfer.time, "monotonic", side_effect=[0, 0, 1501]), \

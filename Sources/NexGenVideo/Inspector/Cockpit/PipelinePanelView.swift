@@ -687,7 +687,7 @@ struct PipelinePanelView: View {
     private func approvalIsEnabled(for phase: String, isNext: Bool, runningPhase: String?) -> Bool {
         PipelineApprovalControl.isEnabled(
             approvalReady: isNext && approvalPhase == phase && approvalReadiness.isReady
-                && editor.shownTreatmentBlock(phase: phase) == nil,
+                && editor.shownDocumentBlock(phase: phase) == nil,
             controlsAvailable: mutationReadiness.isReady,
             gateWriting: gateWriting,
             pipelineIsRunning: workIsRunning,
@@ -800,7 +800,7 @@ struct PipelinePanelView: View {
         guard editor.pendingBriefEdits == nil || phase.phase != "brief" else { return }
         let decision = editor.agentService.nativeGateDecision(phase: phase.phase)
         apply(failureMessage: "\(PhaseDisplay.label(phase.phase)) isn't ready for approval yet.") {
-            try editor.requireShownTreatment(phase: phase.phase)
+            try editor.requireShownDocument(phase: phase.phase)
             try await NativeGateWriter.approve(
                 projectDir: $0,
                 phase: phase.phase,
@@ -835,7 +835,7 @@ struct PipelinePanelView: View {
                 apply(
                     failureMessage: "\(PhaseDisplay.label(phase.phase)) isn't ready for approval yet."
                 ) {
-                    try editor.requireShownTreatment(phase: phase.phase)
+                    try editor.requireShownDocument(phase: phase.phase)
                     try await NativeGateWriter.approve(
                         projectDir: $0,
                         phase: phase.phase,

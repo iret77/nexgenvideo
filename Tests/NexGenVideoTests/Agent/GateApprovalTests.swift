@@ -530,6 +530,7 @@ struct GateApprovalTests {
             toolUseID: "gate"
         )
         #expect(!pending.isError)
+        let target = try #require(service.pendingGateApproval?.artifactFingerprint)
         try FileManager.default.removeItem(
             at: PipelineLayout.url(PipelineLayout.gatesFile, in: dataRoot)
         )
@@ -541,6 +542,7 @@ struct GateApprovalTests {
         let state = try #require(service.messages.flatMap(\.hostStateRecords).last)
         #expect(state.state == .approvalFailed)
         #expect(state.action == .agentCorrection)
+        #expect(state.artifactPath == target.path && state.currentSHA256 == target.sha256)
     }
 
     @Test("An approved gate cannot resume the agent across a host-owned intake card")
@@ -908,11 +910,35 @@ struct GateApprovalTests {
 
         let treatment = try #require(service.nativeGateDecision(phase: "treatment"))
         #expect(treatment.artifactFingerprint == nil && service.gateBindingIsCurrent(treatment))
+        #expect(service.gateRequestLooksCurrent(treatment) && service.gateRequestLooksCurrent(packPhase))
         let file = root.appendingPathComponent(PipelineLayout.treatmentCurrentFile)
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("A courier crosses town.".utf8).write(to: file)
         #expect(!service.gateBindingIsCurrent(treatment))
+        #expect(!service.gateRequestLooksCurrent(treatment))
         #expect(service.gateBindingIsCurrent(packPhase))
+    }
+
+    @Test("The card parses the project file again only when that file changed")
+    func theShownProjectIsNotParsedOnEveryRender() throws {
+        let (h, _, cleanup) = try scaffold(openProject: true)
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
+        let service = h.editor.agentService
+        let marker = try #require(h.editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
+            .appendingPathComponent(DataRootResolver.projectMarker)
+        let written = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: marker.path)
+        let shown = try #require(service.shownDataRoot())
+
+        // Same file, size and date with unreadable content: only a new parse would notice it.
+        let size = try Data(contentsOf: marker).count
+        let handle = try FileHandle(forWritingTo: marker)
+        try handle.write(contentsOf: Data(repeating: UInt8(ascii: " "), count: size))
+        try handle.close()
+        try FileManager.default.setAttributes([.modificationDate: written], ofItemAtPath: marker.path)
+        #expect(service.shownDataRoot() == shown)
+        try FileManager.default.setAttributes([.modificationDate: written.addingTimeInterval(60)], ofItemAtPath: marker.path)
+        #expect(service.shownDataRoot() == nil)
     }
 
     @Test("Unreadable versions are an error, not a missing version")
@@ -953,7 +979,7 @@ struct GateApprovalTests {
         #expect(drafts.unappliedCommand(against: original) == nil)
         drafts.isSeeded = true; drafts.discard(brief: original)
         #expect(drafts.unappliedCommand(against: original) == nil)
-        drafts.editedMission = "Festival short"
+        drafts.editedMission = .own("Festival short")
         #expect(drafts.unappliedCommand(against: original)?.contains("Festival short") == true)
         drafts.discard(brief: original)
         #expect(drafts.unappliedCommand(against: original) == nil)
@@ -977,6 +1003,53 @@ struct GateApprovalTests {
         drafts.settleSentEdits(brief: written)
         #expect(drafts.unappliedCommand(against: written) == nil)
         #expect(drafts.sentEdits == nil)
+    }
+
+    @Test("Each Brief field settles on its own: a written one stays written, an open one and a newer edit stay with the user")
+    func briefEditsMergeFieldByField() throws {
+        let original = try JSONDecoder().decode(BriefData.self, from: Data(#"{"mission":"single_release","target_platform":"Cinema","aspect_ratio":"16:9","project_mode":"generic"}"#.utf8))
+        let drafts = StoryPanelDrafts()
+        drafts.isSeeded = true; drafts.discard(brief: original)
+        drafts.editedMission = .listed("social_post")
+        drafts.editedPlatform = "Festival"
+        drafts.send(brief: original)
+        drafts.editedAspect = "9:16"
+        var written = original; written.mission = "social_post"
+        let waiting = try #require(drafts.unappliedCommand(against: written))
+        #expect(waiting.contains("9:16") && !waiting.contains("mission"))
+        drafts.settleSentEdits(brief: written)
+        let open = try #require(drafts.unappliedCommand(against: written))
+        #expect(open.contains("Festival") && open.contains("9:16") && !open.contains("mission"))
+        #expect(drafts.editedMission == .listed("social_post"))
+
+        // A newer Brief moves the untouched fields of an edited form along.
+        var newer = written; newer.projectMode = "multicam"
+        drafts.rebase(onto: newer)
+        #expect(drafts.command(against: newer)?.contains("project_mode") == false)
+        #expect(drafts.editedPlatform == "Festival")
+    }
+
+    @Test("A Brief edited while its approval is checked is not approved")
+    func briefEditDuringTheCheckStopsTheApproval() async throws {
+        let context = try await ProductionPlanningAcceptanceFixture.makeScript()
+        defer { context.document.close() }
+        let editor = context.editor, home = try #require(editor.workingRoot)
+        let coordinator = editor.pipelinePhaseRunCoordinator
+        try NativeGateWriter.rewind(projectDir: home, targetPhase: "brief", declaredPack: nil,
+            declaredProductionContract: .current, executionCoordinator: coordinator)
+        await editor.refreshEngineState()
+        let brief = try #require(editor.brief)
+        editor.storyPanelDrafts.rebase(onto: brief)
+        let approval = Task {
+            try await NativeGateWriter.approve(projectDir: home, phase: "brief", declaredPack: nil,
+                declaredProductionContract: .current, editor: editor, executionCoordinator: coordinator)
+        }
+        while coordinator.activeMutation(projectRoot: context.dataRoot) == nil { await Task.yield() }
+        editor.storyPanelDrafts.editedPlatform = "Festival"
+        await #expect(throws: GateBlocked.self) { try await approval.value }
+        #expect(try YAMLArtifactStore(dataRoot: context.dataRoot).load(Gates.self, at: PipelineLayout.gatesFile).get("brief").approved == false)
+        #expect(throws: GateBlocked.self) { try editor.requireAppliedBriefEdits(phase: "brief") }
+        try editor.requireAppliedBriefEdits(phase: "treatment")
     }
 
     @Test("Direction drafts retain phase, action and original base across navigation")

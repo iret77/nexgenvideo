@@ -229,6 +229,74 @@ struct MCPBearerRenewalTests {
         #expect(unavailable.authorizationHeader(for: endpoint) == "Bearer expired")
     }
 
+    /// One transport request: its steps run in order on one task, interleaved with other requests by the test.
+    private struct LegacyRequest: Sendable {
+        private let steps: AsyncStream<@Sendable () async -> Void>.Continuation
+        private let credential: MCPBearerCredential
+        private let endpoint = URL(string: "https://provider.example/mcp")!
+
+        init(_ credential: MCPBearerCredential) {
+            self.credential = credential
+            let (stream, continuation) = AsyncStream.makeStream(of: (@Sendable () async -> Void).self)
+            steps = continuation
+            Task { for await step in stream { await step() } }
+        }
+
+        private func run<Result: Sendable>(_ body: @escaping @Sendable () async -> Result) async -> Result {
+            await withCheckedContinuation { continuation in
+                steps.yield { continuation.resume(returning: await body()) }
+            }
+        }
+
+        func prepare() async {
+            await run { [credential, endpoint] in _ = try? await credential.prepareAuthorization(for: endpoint, session: .shared) }
+        }
+
+        func header() async -> String? {
+            await run { [credential, endpoint] in credential.authorizationHeader(for: endpoint) }
+        }
+
+        func rejected() async -> Bool {
+            await run { [credential, endpoint] in
+                let handled = try? await credential.handleChallenge(
+                    statusCode: 401, headers: [:], endpoint: endpoint, operationKey: "tools/call", session: .shared)
+                return handled == true
+            }
+        }
+
+        func finish() { steps.finish() }
+    }
+
+    @Test("requests under way at the same time each have their own renewal")
+    func concurrentLegacyRequestsRenewIndependently() async throws {
+        let recorder = RenewalRecorder()
+        let credential = MCPBearerCredential(token: "expired") { rejected in
+            await recorder.record(rejected)
+            return rejected == "expired" ? "renewed" : "renewed-again"
+        }
+        let first = LegacyRequest(credential), second = LegacyRequest(credential), third = LegacyRequest(credential)
+        defer { first.finish(); second.finish(); third.finish() }
+        for request in [first, second] {
+            await request.prepare()
+            #expect(await request.header() == "Bearer expired")
+        }
+
+        #expect(await first.rejected())
+        #expect(await first.header() == "Bearer renewed")
+        // Sent with the old token: it retries with the new one instead of failing or renewing that too.
+        #expect(await second.rejected())
+        #expect(await second.header() == "Bearer renewed")
+        #expect(await recorder.rejected == ["expired"])
+
+        // A request that starts now does not give the retry under way another renewal.
+        await third.prepare()
+        #expect(await third.header() == "Bearer renewed")
+        #expect(await !first.rejected())
+        #expect(await recorder.rejected == ["expired"])
+        #expect(await third.rejected())
+        #expect(await recorder.rejected == ["expired", "renewed"])
+    }
+
     @Test("a stored token the server rejected is refreshed although it has not expired")
     func rejectedTokenRequiresRefresh() {
         let now = Date(timeIntervalSince1970: 1_000)

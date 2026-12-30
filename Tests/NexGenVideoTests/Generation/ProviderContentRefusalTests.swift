@@ -1,4 +1,5 @@
 import Foundation
+import MCP
 import NexGenEngine
 import Testing
 @testable import NexGenVideo
@@ -449,6 +450,29 @@ struct ProviderContentRefusalTests {
         #expect(try released.refusalHold(itemID: newer.payload.items[0].id, home: home) == nil)
     }
 
+    @Test func aDamagedJournalAsksTheUserUnlessThisMacsRecordTells() async throws {
+        let (root, editor, package, _) = try await preparedProject()
+        defer { cleanup(root) }
+        let home = try #require(editor.workingRoot), dataRoot = try #require(DataRootResolver.dataRoot(of: home))
+        let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: package.payload.binding.projectKey, phase: nil, items: [
+            .init(id: UUID().uuidString, purpose: "Anna, front", package: package),
+        ]))
+        _ = try await GenerationBatchStore.approve(batch, editor: editor)
+        try ProductionPlanningAcceptanceFixture.pin(.v3_8_2, dataRoot: dataRoot)
+        func permits() -> Bool { ProviderRefusalLog.permitsAutomaticStart(of: [package.refusalScope()], approvedAt: nil, home: home) }
+        #expect(permits())
+
+        let journal = home.appendingPathComponent("generation-batches/\(batch.id)/journal.json")
+        let bytes = try Data(contentsOf: journal)
+        try bytes.prefix(bytes.count / 2).write(to: journal)
+        #expect(permits())
+
+        try GenerationExecutionAuthorityStore.live().removeForTesting(projectKey: batch.payload.projectKey, batchID: batch.id)
+        #expect(!permits())
+        try bytes.write(to: journal)
+        #expect(permits())
+    }
+
     @Test func aNewerRefusalBindsItsShotAndNoAutomaticStartOverridesIt() throws {
         let current = try dataRoot(.v3_8_2), older = try dataRoot(.v3_6_0)
         defer {
@@ -497,24 +521,119 @@ struct ProviderContentRefusalTests {
         #expect(try ProviderRefusalLog.append(record(transaction: "refused", input: shotInput(), at: refusedAt), dataRoot: dataRoot))
         editor.generationService.reconciliation.providerKey = { _ in nil }
         let target = ResolvedGenerationTarget(modelId: "seedance", provider: .fal, endpoint: Self.endpoint, binding: nil)
-        for (transaction, offset) in [("released-before", -1.0), ("released-after", 1.0)] {
+        for (transaction, offset) in [("released-before", -1.0), ("released-after", 1.0), ("never-released", nil)] as [(String, Double?)] {
+            // Pricing and checks can write the reservation long after the user's decision.
             editor.generationLog.spendEvents.append(GenerationSpendEvent(transactionId: transaction, kind: .reserved,
                 model: target.modelId, provider: target.provider, transport: target.transport, endpoint: target.endpoint,
-                createdAt: refusedAt.addingTimeInterval(offset)))
+                createdAt: refusedAt.addingTimeInterval(2)))
+            var authorization = GenerationAuthorization(transactionId: transaction, target: target, estimate: nil)
+            authorization.approvedAt = offset.map { refusedAt.addingTimeInterval($0) }
             let id = editor.generationService.generate(genInput: shotInput(), assetType: .image, placeholderDuration: 1,
                 buildParams: { _ in .image(.init(prompt: "The mouse turns left.", aspectRatio: "16:9", resolution: nil,
                     quality: nil, imageURLs: [], numImages: 1)) },
                 fileExtension: "png", projectURL: editor.workingRoot, editor: editor,
-                authorization: GenerationAuthorization(transactionId: transaction, target: target, estimate: nil))
+                authorization: authorization)
             await editor.generationService.waitForGeneration(placeholderId: id)
             let asset = try #require(editor.mediaAssets.first { $0.id == id })
             guard case .failed(let message) = asset.generationStatus else {
                 Issue.record("Neither request can finish without a provider key.")
                 continue
             }
-            #expect(message.contains("Not sent. The provider's content check refused “Close-up”") == (offset < 0))
+            #expect(message.contains("Not sent. The provider's content check refused “Close-up”") == (offset != 1.0))
         }
         #expect(!editor.generationLog.spendEvents.contains { $0.kind == .submitted })
+    }
+
+    /// Runs `beforeSend` while the provider's tools are read, and counts what is sent.
+    private actor WaitingMCPClient: MCPStatusClient {
+        private(set) var sent = 0
+        private let beforeSend: @Sendable () throws -> Void
+
+        init(beforeSend: @escaping @Sendable () throws -> Void) { self.beforeSend = beforeSend }
+
+        func callTool(name: String, arguments: [String: Value]) async throws -> [String] {
+            sent += 1
+            return [#"{"status":"failed","message":"Fixture"}"#]
+        }
+
+        func discoverTools() async throws -> [MCPProviderClient.DiscoveredTool] {
+            try beforeSend()
+            let text: Value = .object(["type": .string("string")])
+            return [MCPProviderClient.DiscoveredTool(name: "generate_image", description: nil,
+                inputSchema: .object(["type": .string("object"), "properties": .object(["prompt": text, "aspect_ratio": text])]),
+                outputSchema: .object(["type": .string("object"), "properties": .object([
+                    "result": .object(["type": .string("object"), "properties": .object(["url": text])]),
+                ])]))]
+        }
+
+        func disconnect() async {}
+    }
+
+    @Test(arguments: [true, false])
+    func aRefusalDuringThePreparationStopsTheSend(refusedMeanwhile: Bool) async throws {
+        let (root, editor, dataRoot) = try pipelineEditor(.v3_8_2)
+        defer { cleanup(root) }
+        let approvedAt = Date()
+        let refusal = record(transaction: "refused", input: shotInput(), at: approvedAt.addingTimeInterval(1))
+        let client = WaitingMCPClient { if refusedMeanwhile { _ = try ProviderRefusalLog.append(refusal, dataRoot: dataRoot) } }
+        editor.generationService.reconciliation = ProviderRunReconciliation(mcpClient: { _ in client })
+        let target = ResolvedGenerationTarget(modelId: "seedance", provider: .higgsfield, endpoint: "generate_image",
+            binding: ProviderBinding(provider: .higgsfield, transport: .mcp, kind: .generation, providerRef: "generate_image", billing: .perCall))
+        editor.generationLog.spendEvents = [GenerationSpendEvent(transactionId: "run", kind: .reserved, model: target.modelId,
+            provider: target.provider, transport: target.transport, endpoint: target.endpoint)]
+        var authorization = GenerationAuthorization(transactionId: "run", target: target, estimate: nil)
+        authorization.approvedAt = approvedAt
+        let id = editor.generationService.generate(genInput: shotInput(), assetType: .image, placeholderDuration: 1,
+            buildParams: { _ in .image(.init(prompt: "The mouse turns left.", aspectRatio: "16:9", resolution: nil,
+                quality: nil, imageURLs: [], numImages: 1)) },
+            fileExtension: "png", projectURL: editor.workingRoot, editor: editor, authorization: authorization)
+        await editor.generationService.waitForGeneration(placeholderId: id)
+
+        #expect(await client.sent == (refusedMeanwhile ? 0 : 1))
+        #expect(editor.generationLog.spendEvents.contains { $0.kind == .released } == refusedMeanwhile)
+    }
+
+    @Test func aRunWithoutItsPlaceholderKeepsWhatWasRefused() async throws {
+        let (root, editor, package, _) = try await preparedProject()
+        defer { cleanup(root) }
+        let home = try #require(editor.workingRoot), dataRoot = try #require(DataRootResolver.dataRoot(of: home))
+        try package.persist(editor: editor)
+        try ProductionPlanningAcceptanceFixture.pin(.v3_8_2, dataRoot: dataRoot)
+        editor.generationLog.spendEvents = [
+            GenerationSpendEvent(transactionId: "run", kind: .reserved, model: Self.endpoint, provider: .fal,
+                transport: .api, endpoint: Self.endpoint),
+            GenerationSpendEvent(transactionId: "run", kind: .submitted, model: Self.endpoint, provider: .fal,
+                transport: .api, endpoint: Self.endpoint, providerRequestId: "lost", providerRequestResumable: true,
+                generationPackageID: package.id),
+        ]
+        let session = HTTPFixture.session([
+            "GET \(Self.queue)lost/status": .init(status: 200, body: #"{"status":"COMPLETED"}"#),
+            "GET \(Self.queue)lost": .init(status: 422, body: Self.refusalBody),
+        ])
+        defer { session.invalidateAndCancel() }
+        editor.generationService.reconciliation = ProviderRunReconciliation(session: session, providerKey: { _ in "provider-key" },
+            falCharge: { _, _, _ in nil }, mcpClient: { _ in nil })
+        let before = Date().addingTimeInterval(-1)
+
+        #expect(await editor.generationService.reconcileOpenRuns(editor: editor) == 1)
+        let row = try #require(try ProviderRefusalLog.load(dataRoot: dataRoot).records.first)
+        #expect(row.requestSHA256 == package.requestSHA256)
+        #expect(try ProviderRefusalLog.refusal(binding: package.refusalScope(), approvedAt: before, home: home)?.transactionID == "run")
+    }
+
+    @Test func aRefusalOfAnUnknownRequestStopsEveryStartWithoutACard() throws {
+        let root = try dataRoot(.v3_8_2)
+        defer { try? FileManager.default.removeItem(at: root.deletingLastPathComponent()) }
+        let home = root.deletingLastPathComponent(), refusedAt = Date()
+        #expect(try ProviderRefusalLog.append(record(transaction: "lost", input: nil, at: refusedAt), dataRoot: root))
+        let shot = ProviderRefusalScope(shotID: "s001", sheetSubject: nil, requestSHA256: "request")
+        let before = refusedAt.addingTimeInterval(-1), after = refusedAt.addingTimeInterval(1)
+
+        #expect(!ProviderRefusalLog.permitsAutomaticStart(of: [shot], approvedAt: nil, home: home))
+        #expect(!ProviderRefusalLog.permitsAutomaticStart(of: [shot], approvedAt: before, home: home))
+        #expect(ProviderRefusalLog.permitsAutomaticStart(of: [shot], approvedAt: after, home: home))
+        // The user released this request; an unknown refusal elsewhere does not undo that.
+        #expect(try ProviderRefusalLog.refusal(binding: shot, approvedAt: before, home: home) == nil)
     }
 
     @Test func anInterruptedFalRunKeepsItsRefusalAndNoSecondRow() async throws {

@@ -1200,6 +1200,7 @@ struct ProjectWorkingCopyTests {
         ("ngv.json", #"{"productionContract":{"id":"core.production.v2","version":"2.1.0"}}"#),
         ("media.json", #"{"version":99,"entries":[],"folders":[],"laterField":"kept"}"#),
         ("pipeline/production-knowledge-pin.json", #"{"revision":"99.0.0"}"#),
+        ("pipeline/production-knowledge-pin.json", #"{"revision":"3.8.1"}"#),
     ])
     func newerProjectStaysUnchanged(path: String, contents: String) async throws {
         let pkg = try tempPackage()
@@ -1602,6 +1603,16 @@ struct ProjectWorkingCopyTests {
         let file = working.appendingPathComponent(path)
         try Data(contents.utf8).write(to: file)
         let before = try packageFiles(pkg)
+        if path == Project.manifestFilename {
+            // Every edit and chat draft writes this checkpoint, long before the next save or refresh.
+            #expect(throws: ProjectWorkingCopy.PersistError.self) { try document.checkpointForProductionUpgrade() }
+            let key = try #require(document.editorViewModel.openWorkingCopyKey)
+            let list = try JSONEncoder().encode(MediaManifest())
+            #expect(throws: ProjectWorkingCopy.PersistError.self) {
+                try ProjectWorkingCopy.commit(key: key, change: .init(files: [(path, list)]))
+            }
+            #expect(try Data(contentsOf: file) == Data(contents.utf8))
+        }
 
         let error: (any Error)? = await withCheckedContinuation { continuation in
             document.save(to: pkg, ofType: VideoProject.typeIdentifier, for: .saveOperation) { continuation.resume(returning: $0) }

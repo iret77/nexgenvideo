@@ -72,7 +72,7 @@ enum ProductionPlanPresentation {
         }
     }
 
-    static func continuity(projection: ProductionPlanProjectionV1, plan: SceneContinuityPlanV1?, waivers: [ScenePlanWaiverV1],
+    static func continuity(projection: ProductionPlanProjectionV1, plan: SceneContinuityPlanV1?, waivers: [String: ScenePlanWaiverV1],
                            sceneTitles: [String: String], bible: Bible?) -> Continuity {
         guard plan != nil || !waivers.isEmpty else { return .init() }
         var result = Continuity()
@@ -82,7 +82,7 @@ enum ProductionPlanPresentation {
             guard result.scenes[id] == nil else { continue }
             if let scene = plan?.scenes.first(where: { $0.sceneID == id }) {
                 result.scenes[id] = .init(id: id, title: title, groundPlan: scene.groundPlan, timeAndLight: scene.timeAndLight, waiver: nil)
-            } else if let waiver = waivers.first(where: { $0.sceneIDs.contains(id) }) {
+            } else if let waiver = waivers[id] {
                 result.scenes[id] = .init(id: id, title: title, groundPlan: nil, timeAndLight: nil, waiver: waiver.directorWords)
             }
         }
@@ -173,7 +173,7 @@ enum ProductionPlanPresentation {
     private static func snapshot(_ projection: ProductionPlanProjectionV1, draft: ShotPlanningDraftV1, board: StoryboardBundleSnapshot,
                                  inventory: PipelineProductionPlanReadStore.Inventory, dataRoot: URL) throws -> Snapshot {
         let plan = try SceneContinuityPlanStoreV1.loadIfPresent(dataRoot: dataRoot)
-        let waivers = try SceneContinuityPlanStoreV1.waivers(dataRoot: dataRoot)?.entries ?? []
+        let waivers = try SceneContinuityPlanStoreV1.waivers(dataRoot: dataRoot)?.inForce ?? [:]
         let titles = Dictionary(try PlanningWriterIO.script(dataRoot: dataRoot).scenes.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
         return Snapshot(projection: projection, draft: draft, storyboard: board, inventory: inventory,
             names: try ProductionReferenceNames.bible(dataRoot: dataRoot),

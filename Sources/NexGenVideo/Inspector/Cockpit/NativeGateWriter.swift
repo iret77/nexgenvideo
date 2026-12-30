@@ -90,9 +90,7 @@ enum NativeGateWriter {
         executionCoordinator: PipelinePhaseRunCoordinator,
         notes: String? = nil
     ) async throws {
-        if phase == "brief", editor?.pendingBriefEdits != nil {
-            throw WriteError.failed("Apply or discard the Brief changes before approving.")
-        }
+        try editor?.requireAppliedBriefEdits(phase: phase)
         let lease = try beginGateMutation(
             projectDir: projectDir,
             label: "Approve \(phase)",
@@ -114,6 +112,8 @@ enum NativeGateWriter {
             executionCoordinator: executionCoordinator,
             mutationID: lease.id
         )
+        // The form stays editable while the check runs.
+        try editor?.requireAppliedBriefEdits(phase: phase)
         try mutate(
             projectDir: projectDir,
             declaredPack: declaredPack,

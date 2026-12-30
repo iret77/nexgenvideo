@@ -35,6 +35,18 @@ enum AspectPreset: CaseIterable {
         case .twoPointFourOne: 1080
         }
     }
+
+    /// This aspect ratio at the current short edge, so a new ratio never changes the chosen resolution.
+    func resolution(currentWidth: Int, currentHeight: Int) -> (width: Int, height: Int) {
+        let scale = Double(min(currentWidth, currentHeight)) / Double(min(width, height))
+        let even = { (edge: Int) in Int((Double(edge) * scale / 2).rounded()) * 2 }
+        return (even(width), even(height))
+    }
+
+    /// Edges are whole pixels, so equal ratios can differ slightly.
+    func matches(width: Int, height: Int) -> Bool {
+        height > 0 && abs(Double(width) / Double(height) - Double(self.width) / Double(self.height)) < 0.01
+    }
 }
 
 enum QualityPreset: CaseIterable {

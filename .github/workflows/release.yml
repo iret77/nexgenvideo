@@ -316,13 +316,6 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-      - name: Validate prior signed build
-        if: inputs.signed_build_run_id != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SIGNED_BUILD_RUN: ${{ inputs.signed_build_run_id }}
-        run: python3 scripts/release_checkpoint.py prepare --run-id "$SIGNED_BUILD_RUN" --root "$RUNNER_TEMP/prior-release-signed-input"
-
       - name: Validate prior notarization
         id: prior-notary
         if: inputs.notary_progress_run_id != ''
@@ -330,6 +323,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NOTARY_PROGRESS_RUN: ${{ inputs.notary_progress_run_id }}
         run: python3 scripts/release_checkpoint.py prepare-notary --run-id "$NOTARY_PROGRESS_RUN" --root "$RUNNER_TEMP/prior-notary"
+
+      - name: Validate prior signed build and its Release tests
+        if: inputs.signed_build_run_id != '' || inputs.notary_progress_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNED_BUILD_RUN: ${{ steps.prior-notary.outputs.build_run_id || inputs.signed_build_run_id }}
+          RELEASE_NOTARY_BINDING: ${{ inputs.notary_progress_run_id != '' && format('{0}/prior-notary', runner.temp) || '' }}
+        run: python3 scripts/release_checkpoint.py prepare --run-id "$SIGNED_BUILD_RUN" --root "$RUNNER_TEMP/prior-release-signed-input"
 
       - name: Enforce AppTheme
         if: inputs.verified_pr_run_id == ''
@@ -509,6 +510,10 @@ jobs:
             "$REL_VERSION" "$BUILD_NUMBER" "$DMG_LENGTH" "$DMG_SHA256" \
             "$ED_SIGNATURE" "$TAG" "$SOURCE_SHA"
 
+          # Every step up to the completion marker can be repeated, so a failed source download is resumed here.
+          python3 scripts/consume_bpy_distributable_source.py --published-tag "$TAG" \
+            --output-directory "$RUNNER_TEMP/published-bpy-source" --source-sha "$SOURCE_SHA"
+
           cp "$PENDING" "$STATE_DIR/catalog.json"
           for ATTEMPT in 1 2 3 4 5; do
             if gh release upload plugins \
@@ -525,8 +530,6 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             "$STATE_DIR/$COMPLETE_ASSET" \
             --clobber
-          python3 scripts/consume_bpy_distributable_source.py --published-tag "$TAG" \
-            --output-directory "$RUNNER_TEMP/published-bpy-source" --source-sha "$SOURCE_SHA"
           echo "resumed=true" >> "$GITHUB_OUTPUT"
           echo "Publication for $REL_VERSION resumed without allocating a macOS runner"
 
@@ -788,6 +791,7 @@ jobs:
     timeout-minutes: 240
     outputs:
       dmg_sha256: ${{ steps.gui-input.outputs.dmg_sha256 }}
+      diagnostic_app_tree_sha256: ${{ steps.gui-input.outputs.diagnostic_app_tree_sha256 }}
       workspace_artifact_id: ${{ steps.workspace-artifact.outputs.artifact-id }}
       workspace_artifact_sha256: ${{ steps.workspace-artifact.outputs.artifact-digest }}
     permissions:
@@ -1464,6 +1468,8 @@ jobs:
           DMG_SHA256="$(shasum -a 256 .build/NexGenVideo.dmg | awk '{print $1}')"
           [ "$(jq -r .dmgSHA256 .build/release-workspace-producer.json)" = "$DMG_SHA256" ]
           echo "dmg_sha256=$DMG_SHA256" >> "$GITHUB_OUTPUT"
+          DIAGNOSTIC_TREE="$(jq -er '.diagnosticAppTreeSHA256 | select(test("^[0-9a-f]{64}$"))' .build/release-workspace-producer.json)"
+          echo "diagnostic_app_tree_sha256=$DIAGNOSTIC_TREE" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-user-journey-input
@@ -1931,6 +1937,7 @@ jobs:
       artifact: diagnostic-release-evidence
       app_zip: diagnostic-app.zip
       distribution: true
+      expected_app_tree_sha256: ${{ needs.release.outputs.diagnostic_app_tree_sha256 }}
 
   external-user-acceptance:
     needs: [release, candidate-seal]
@@ -2052,7 +2059,7 @@ jobs:
 
   ci-time-budget:
     # Reports an internal image run over its stage budget or slower than its recorded baseline.
-    needs: [release-gate, release-tests, release, candidate-seal]
+    needs: [release-gate, release-tests, release, candidate-seal, sealed-image]
     if: ${{ always() && inputs.internal_image_only }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -2190,6 +2197,14 @@ jobs:
             "v$REL_VERSION" \
             "$(jq -r .source_sha "$TRANSACTION")"
 
+      - name: Prove the corresponding source in the public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_VERSION: ${{ inputs.version }}
+        run: |
+          python3 scripts/consume_bpy_distributable_source.py --published-tag "v$REL_VERSION" \
+            --output-directory "$RUNNER_TEMP/published-bpy-source" --source-sha "$GITHUB_SHA"
+
       - name: Promote stable plugin catalog
         env:
           GH_TOKEN: ${{ github.token }}
@@ -2216,11 +2231,3 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             "$PUBLICATION_DIR/$COMPLETE_ASSET" \
             --clobber
-
-      - name: Prove the corresponding source in the public release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REL_VERSION: ${{ inputs.version }}
-        run: |
-          python3 scripts/consume_bpy_distributable_source.py --published-tag "v$REL_VERSION" \
-            --output-directory "$RUNNER_TEMP/published-bpy-source" --source-sha "$GITHUB_SHA"

@@ -38,6 +38,7 @@ struct DecisionHistoryProjection {
                 replacement.history = answers[index].history + [answers[index].value]
                 replacement.userText = answer.userText ?? answers[index].userText
                 replacement.userNotes = answers[index].userNotes
+                replacement.materials = answers[index].materials
                 answers[index] = replacement
             } else { answers.append(answer) }
         }
@@ -46,11 +47,14 @@ struct DecisionHistoryProjection {
             if let choice = presentation?.choiceRecord {
                 let task = choice.selections.contains { $0.label == "Task" }
                 let legacy = choice.phase == nil
+                let materials = Self.materials(of: choice)
                 if task {
-                    if let text = presentation?.typedText, !text.isEmpty {
+                    let text = presentation?.typedText.flatMap { $0.isEmpty ? nil : $0 }
+                    if text != nil || !materials.isEmpty {
                         let phase = choice.phase ?? choice.selections.first { $0.label == "Phase" }?.values.first
                         append(Answer(id: message.id.uuidString, phase: phase, label: String(localized: "Direction"),
-                            values: [], userText: text, scope: nil, isEarlier: phase == nil && choice.decisionContextVersion == nil), replace: false)
+                            values: [], userText: text, scope: nil, isEarlier: phase == nil && choice.decisionContextVersion == nil,
+                            materials: materials), replace: false)
                     }
                 } else if legacy {
                     let values = choice.selections.map { selection in
@@ -60,13 +64,15 @@ struct DecisionHistoryProjection {
                             .filter { $0.0.trimmingCharacters(in: .whitespacesAndNewlines) != written }.map(\.1)
                         return ([selection.visibleLabel] + (chosen.isEmpty ? [] : [chosen.joined(separator: ", ")])).joined(separator: ": ")
                     }
+                    let words = Self.words(in: choice, typedText: presentation?.typedText)
+                    let onlyConfirmed = values.isEmpty && words == nil && choice.confirmed
                     append(Answer(id: message.id.uuidString, phase: nil,
-                        label: Self.title(choice), values: values,
-                        userText: Self.words(in: choice, typedText: presentation?.typedText),
+                        label: Self.title(choice), values: onlyConfirmed ? [String(localized: "Confirmed")] : values,
+                        userText: words,
                         scope: nil, isEarlier: !choice.recordsItsQuestion,
-                        materials: choice.attachmentNames.isEmpty ? [] : [.init(title: String(localized: "Attachments"),
-                            symbol: "paperclip", detail: nil, attachmentNames: choice.attachmentNames, outcome: .attached)]), replace: false)
+                        materials: materials), replace: false)
                 } else {
+                    let earlierCount = answers.count
                     for (index, selection) in choice.selections.enumerated() {
                         if selection.questionKey == ProjectModelChoicePlan.scopeSection,
                            choice.scope != nil || selection.subject.flatMap(GenerationTask.init(rawValue:)) != nil { continue }
@@ -78,6 +84,7 @@ struct DecisionHistoryProjection {
                                 var changed = answer
                                 let earlier = answers[position]
                                 changed.history = earlier.history
+                                changed.materials = earlier.materials
                                 if earlier.values != answer.values || earlier.userText != answer.userText {
                                     changed.history.append(Self.distinct([earlier.value, earlier.userText ?? ""]).joined(separator: " · "))
                                 }
@@ -114,6 +121,12 @@ struct DecisionHistoryProjection {
                         append(Answer(id: message.id.uuidString, phase: choice.phase,
                             label: Self.title(choice),
                             values: [String(localized: "Confirmed")], scope: choice.scope), replace: false)
+                    }
+                    if !materials.isEmpty, answers.count > earlierCount {
+                        answers[answers.count - 1].materials += materials
+                    } else if !materials.isEmpty {
+                        append(Answer(id: message.id.uuidString + "-attachments", phase: choice.phase, label: Self.title(choice),
+                            values: [], scope: nil, materials: materials), replace: false)
                     }
                 }
             }
@@ -169,6 +182,12 @@ struct DecisionHistoryProjection {
     private static func distinct(_ texts: [String]) -> [String] {
         var seen: Set<String> = []
         return texts.filter { !$0.isEmpty && seen.insert($0.trimmingCharacters(in: .whitespacesAndNewlines)).inserted }
+    }
+
+    private static func materials(of choice: AgentChoiceRecord) -> [AgentWorkflowRecord] {
+        guard !choice.attachmentNames.isEmpty else { return [] }
+        return [.init(title: choice.dialogTitle ?? String(localized: "Attachments"), symbol: "paperclip", detail: nil,
+            attachmentNames: choice.attachmentNames, outcome: .attached)]
     }
 
     private static func title(_ choice: AgentChoiceRecord) -> String {

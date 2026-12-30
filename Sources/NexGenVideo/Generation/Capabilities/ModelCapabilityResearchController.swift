@@ -407,6 +407,8 @@ final class ModelCapabilityResearchController {
                 }.value
                 try Task.checkCancellation()
                 guard self.operationID == operationID else { return }
+                // The user may have switched the agent to an API key during the check.
+                guard unavailableReason == nil else { throw CancellationError() }
                 phase = .researching
                 let progressTask = Task { @MainActor [weak self] in
                     while !Task.isCancelled {

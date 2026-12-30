@@ -76,9 +76,11 @@ struct TakeReview: Codable, Sendable, Equatable {
     static let directory = "renders/takes/reviews"
     static func path(takeID: String) -> String { "\(directory)/\(takeID)/current.v1.json" }
 
-    static func capture(takeID: String, home: URL) async throws -> Snapshot {
-        try await Task.detached(priority: .userInitiated) {
-            guard ProjectPluginSettings.productionContractResolution(projectURL: home) != .unreadable else { throw ProjectFormatSettingsUnavailableError() }
+    @MainActor
+    static func capture(takeID: String, home: URL, editor: EditorViewModel) async throws -> Snapshot {
+        let declared = editor.declaredProductionContract, declaredPack = editor.declaredPluginName
+        return try await Task.detached(priority: .userInitiated) {
+            try ProjectPluginSettings.requireProductionContract(projectURL: home, declared: declared, declaredPack: declaredPack)
             guard let root = DataRootResolver.dataRoot(of: home) else { throw ToolError("Open the take's project before reviewing it.") }
             let take = try PipelineRenderTakeStore.take(id: takeID, dataRoot: root)
             let proof = try JSONDecoder().decode(RenderShotProvenanceProofV1.self,
@@ -183,7 +185,7 @@ struct TakeReview: Codable, Sendable, Equatable {
         }
         try PipelinePhaseAccess.requireCurrentPhaseAndIntake("render", dataRoot: root,
             declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
-        let source = try await capture(takeID: take.id, home: home)
+        let source = try await capture(takeID: take.id, home: home, editor: editor)
         _ = try await retainedAsset(snapshot: source, editor: editor)
         try await PipelineProductionRenderWriter.selectNative(snapshot: source, editor: editor)
     }
@@ -196,7 +198,7 @@ struct TakeReview: Codable, Sendable, Equatable {
             throw ToolError("The results required in this shot changed. Reopen the take review.")
         }
         try validate(findings, requirements: requirements, duration: snapshot.durationSeconds)
-        let refreshed = try await capture(takeID: snapshot.take.id, home: snapshot.home)
+        let refreshed = try await capture(takeID: snapshot.take.id, home: snapshot.home, editor: editor)
         guard refreshed.take == snapshot.take, refreshed.durationValue == snapshot.durationValue,
               refreshed.durationTimescale == snapshot.durationTimescale, refreshed.requirements == snapshot.requirements,
               editor.workingRoot == snapshot.home else {

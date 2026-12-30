@@ -28,6 +28,19 @@ struct BriefResolutionBindingTests {
         #expect(offered(production: false, model: ["720p"]) == QualityPreset.allCases)
     }
 
+    @Test func aNewAspectRatioKeepsTheChosenResolution() {
+        for aspect in AspectPreset.allCases {
+            for quality in [QualityPreset.hd720, .fullHD, .fourK] {
+                let current = quality.resolution(currentWidth: 1920, currentHeight: 1080)
+                let next = aspect.resolution(currentWidth: current.width, currentHeight: current.height)
+                #expect(quality.matches(width: next.width, height: next.height), "\(aspect) \(quality) \(next)")
+                #expect(AspectPreset.allCases.filter { $0.matches(width: next.width, height: next.height) } == [aspect])
+            }
+        }
+        let portrait = AspectPreset.nineSixteen.resolution(currentWidth: 1280, currentHeight: 720)
+        #expect(portrait.width == 720 && portrait.height == 1280)
+    }
+
     @Test func writeBriefTakesTheProjectResolution() throws {
         let omitted = try BriefResolutionBinding.bind(["mission": "demo"], width: 1280, height: 720)
         #expect(omitted["final_resolution"] as? String == "720p")

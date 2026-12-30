@@ -68,8 +68,8 @@ enum TreatmentDocumentReader {
               let regex = try? NSRegularExpression(pattern: #"^(.+?)\s*\((\d+:\d{2})(?:\s*[–—-]\s*(\d+:\d{2}))?\)"#),
               let match = regex.firstMatch(in: heading, range: NSRange(heading.startIndex..., in: heading)),
               let name = Range(match.range(at: 1), in: heading),
-              let start = Range(match.range(at: 2), in: heading), let startSeconds = seconds(String(heading[start])) else { return nil }
-        let end = Range(match.range(at: 3), in: heading).flatMap { seconds(String(heading[$0])) }
+              let start = Range(match.range(at: 2), in: heading), let startSeconds = seconds(heading[start]) else { return nil }
+        let end = Range(match.range(at: 3), in: heading).flatMap { seconds(heading[$0]) }
         return (String(heading[name]).trimmingCharacters(in: .whitespaces), startSeconds, end)
     }
 
@@ -79,9 +79,10 @@ enum TreatmentDocumentReader {
         return String(source.dropFirst(hashes.count)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func seconds(_ clock: String) -> Double? {
+    /// The seconds of an `m:ss` text; one of a day or more is no song position.
+    static func seconds(_ clock: Substring) -> Double? {
         let parts = clock.split(separator: ":").compactMap { Double($0) }
-        guard parts.count == 2, parts[1] < 60 else { return nil }
+        guard parts.count == 2, parts[1] < 60, parts[0] < 24 * 60 else { return nil }
         return parts[0] * 60 + parts[1]
     }
 
@@ -132,7 +133,7 @@ struct TreatmentSummary: Equatable {
         let scenes = sceneLines(treatment.review?.sceneLines ?? [], sections: valid)
         let rows = valid.map { section in
             let heading = headingBlock(for: section, in: blocks, sections: valid)
-            return Row(section: section, beat: heading.map { beatLine(in: blocks.dropFirst($0 + 1)) } ?? scenes[section.index])
+            return Row(section: section, beat: heading.flatMap { beatLine(in: blocks.dropFirst($0 + 1)) } ?? scenes[section.index])
         }
         let lookFact = blocks.lazy.compactMap { block -> String? in
             guard case .facts(let facts) = block.kind else { return nil }

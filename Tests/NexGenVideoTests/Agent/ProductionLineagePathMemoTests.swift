@@ -34,4 +34,37 @@ struct ProductionLineagePathMemoTests {
         try FileManager.default.removeItem(at: added)
         #expect(try ProductionPlanningLineageV2.snapshot(phase: "script", dataRoot: root) == plain)
     }
+
+    @Test func aSpatialInventoryWrittenInsideOnePassCounts() async throws {
+        let context = try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession)
+        defer { context.document.close() }
+        let root = context.dataRoot
+        let project = try YAMLArtifactStore(dataRoot: root).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
+        try ProductionPlanningLineageV2.$pathMemo.withValue(ProductionPlanningLineagePathMemo()) {
+            let before = try ProductionPlanningLineageV2.snapshot(phase: "production_design", dataRoot: root)
+            let index = "production_design/spatial/index.v1.json"
+            let inventory = root.appendingPathComponent(ProductionSpatialInventoryV1.currentPath)
+            try FileManager.default.createDirectory(at: inventory.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("{}".utf8).write(to: root.appendingPathComponent(index))
+            try JSONEncoder().encode(ProductionSpatialInventoryV1(projectID: project, references: [
+                .init(id: "spatial-index", role: "core.spatial-index", path: index, sha256: FileDigest.sha256(of: Data("{}".utf8))),
+            ])).write(to: inventory)
+            let after = try ProductionPlanningLineageV2.snapshot(phase: "production_design", dataRoot: root)
+            #expect(after.artifactFingerprint != before.artifactFingerprint)
+        }
+    }
+
+    @Test func aScenePlanWaiverWrittenInsideOnePassCounts() async throws {
+        let context = try await ProductionPlanningAcceptanceFixture.makePromotion(knowledge: .v3_8_2)
+        defer { context.document.close() }
+        let root = context.dataRoot
+        let waivers = root.appendingPathComponent(ScenePlanWaiverLogV1.relativePath)
+        #expect(!FileManager.default.fileExists(atPath: waivers.path))
+        try ProductionPlanningLineageV2.$pathMemo.withValue(ProductionPlanningLineagePathMemo()) {
+            let before = try HostProductionPhaseLineage.snapshot(phase: "shotlist", dataRoot: root)
+            try Data("{}".utf8).write(to: waivers)
+            let after = try HostProductionPhaseLineage.snapshot(phase: "shotlist", dataRoot: root)
+            #expect(after.artifactFingerprint != before.artifactFingerprint)
+        }
+    }
 }

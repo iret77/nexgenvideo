@@ -307,6 +307,8 @@ struct ProductionDesignSummary: Equatable, Sendable {
             seen[name] = occurrence
             let suffixes = names.filter { $0 == name }.count > 1 ? [" \(occurrence)", ""] : ["", " \(occurrence)"]
             result[section.index] = suffixes.lazy.compactMap { suffix -> String? in
+                // A numbered key belongs to the section that carries that name itself.
+                guard suffix.isEmpty || !names.contains(name + suffix) else { return nil }
                 if let label = section.label, exact.contains(label + suffix) { return label + suffix }
                 guard spellings[name] == 1, let found = byName[name + suffix], found.count == 1 else { return nil }
                 return found.first

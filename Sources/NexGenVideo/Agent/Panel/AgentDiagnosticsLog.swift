@@ -163,10 +163,7 @@ enum AgentDiagnosticsLog {
             if !record.attachmentNames.isEmpty { facts.append(fact(String(localized: "Files"), DecisionText.files(record.attachmentNames))) }
         }
         if let record = presentation.choiceRecord {
-            facts += record.selections.map { selection in
-                let values = selection.values.isEmpty ? [selection.userText].compactMap { $0 } : selection.visibleValues
-                return fact(selection.visibleLabel, values.joined(separator: ", "))
-            }
+            facts += record.selections.map { fact($0.visibleLabel, $0.shownValues.joined(separator: ", ")) }
             if !record.attachmentNames.isEmpty { facts.append(fact(String(localized: "Files"), DecisionText.files(record.attachmentNames))) }
         }
         if let text = presentation.typedText, !text.isEmpty { facts.append(fact(String(localized: "You wrote"), text)) }

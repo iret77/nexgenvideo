@@ -264,6 +264,7 @@ struct PackSurfaceTests {
     func measuredHierarchyTimecodes() {
         #expect(PackSurfaceFormat.measuredTimecode(59.999) == "1:00.00")
         #expect(PackSurfaceFormat.measuredTimecode(71.234) == "1:11.23")
+        #expect(PackSurfaceFormat.mmss(1e20) == "0:00" && PackSurfaceFormat.measuredTimecode(1e18) == "0:00.00")
     }
 
     @Test("the analysis panel projects only its active project analysis run over last-known data")

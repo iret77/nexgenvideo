@@ -13,7 +13,7 @@ enum ProductionV2TakeAcceptance {
                     expectedPreviewTakeID: String = "", requiresImageInspection: Bool = false) async throws -> ReviewedTakeRange.Stored {
         let editor = context.editor, root = context.dataRoot, window = driver.window
         guard let home = editor.workingRoot else { throw failed("The take project closed.") }
-        let snapshot = try await TakeReview.capture(takeID: takeID, home: home)
+        let snapshot = try await TakeReview.capture(takeID: takeID, home: home, editor: editor)
         let initial = try await Task.detached {
             (try PipelineRenderTakeStore.load(dataRoot: root, project: snapshot.take.project, phase: snapshot.take.phase),
              try TakeReview.load(take: snapshot.take, dataRoot: root))
@@ -30,12 +30,15 @@ enum ProductionV2TakeAcceptance {
         try await driver.wait("unreviewed take controls") {
             awaitsReview(snapshot, driver: driver, sheet: sheet) && driver.state("take.record-pass", in: sheet) != true
         }
+        try await requireReviewBeforeIteration(snapshot: snapshot, context: context, driver: driver, sheet: sheet)
+        try await ProductionNativePlayerAcceptance.playWholeTake(duration: snapshot.durationSeconds, driver: driver, sheet: sheet)
+        try await decideRequirements(of: snapshot, driver: driver, sheet: sheet)
         let referenceImage = ProductionImage.takeReferences(snapshot).first
         guard !requiresImageInspection || referenceImage != nil else {
             throw failed("This generated-take acceptance requires an actual recorded input image to inspect in the sheet.")
         }
         if let image = referenceImage {
-            // An edited, unsaved finding must survive the viewer; an empty form would hide a reset.
+            // The finding opens once the required results are decided; an empty form would hide a reset.
             let draft = "Unsaved observation kept across the image viewer."
             try await driver.fill("take.observation", value: draft, in: sheet, requireFocusExit: true)
             guard driver.text("take.observation", in: sheet) == draft else { throw failed("The take observation was not entered.") }
@@ -62,9 +65,6 @@ enum ProductionV2TakeAcceptance {
             try await driver.wait("take references collapsed") { driver.text("take.references", in: sheet) == "collapsed" }
             try await driver.fill("take.observation", value: "", in: sheet, requireFocusExit: true)
         }
-        try await requireReviewBeforeIteration(snapshot: snapshot, context: context, driver: driver, sheet: sheet)
-        try await ProductionNativePlayerAcceptance.playWholeTake(duration: snapshot.durationSeconds, driver: driver, sheet: sheet)
-        try await decideRequirements(of: snapshot, driver: driver, sheet: sheet)
         try await driver.picker("take.verdict", title: "Reject", expected: TakeReview.Verdict.rejected.rawValue, in: sheet)
         let rejection = "Native acceptance rejection: the complete candidate is not approved before the separate review."
         try await finding(rejection, start: 0, end: snapshot.durationSeconds, driver: driver, sheet: sheet)
@@ -263,13 +263,32 @@ enum ProductionV2TakeAcceptance {
         return range
     }
 
+    /// The take workspace opens a recorded input image in its own viewer, not in the review sheet's.
+    static func inspectInWorkspace(takeID: String, context: ProductionPlanningAcceptanceFixture.Context,
+                                   driver: ProductionVisualSourcesDriver) async throws {
+        let editor = context.editor, window = driver.window
+        guard let home = editor.workingRoot else { throw failed("The take project closed.") }
+        let snapshot = try await TakeReview.capture(takeID: takeID, home: home, editor: editor)
+        guard let image = ProductionImage.takeReferences(snapshot).first else { throw failed("The take recorded no input image.") }
+        try await driver.click("take.workspace.select.\(takeID)", in: window)
+        try await driver.wait("reviewed take in the workspace") { driver.text("take.workspace.player", in: window) == takeID }
+        try await driver.reveal("take.workspace.references", in: window)
+        try await driver.click("take.workspace.references", in: window)
+        try await driver.wait("workspace references expanded") { driver.text("take.workspace.references", in: window) == "expanded" }
+        try await ProductionImageViewerAcceptance.inspect(control: "take.reference.open.0", image: image, driver: driver, in: window,
+                                                          captureLabel: "take-reference-in-workspace")
+        guard window.attachedSheet == nil, driver.text("take.workspace.player", in: window) == takeID else {
+            throw failed("Inspecting a source image left the take workspace.")
+        }
+    }
+
     static func nextShot(firstTakeID: String, nextTakeID: String,
                          context: ProductionPlanningAcceptanceFixture.Context,
                          driver: ProductionVisualSourcesDriver) async throws {
         let editor = context.editor, root = context.dataRoot, window = driver.window
         guard let home = editor.workingRoot else { throw failed("The next-shot project closed.") }
-        let first = try await TakeReview.capture(takeID: firstTakeID, home: home)
-        let next = try await TakeReview.capture(takeID: nextTakeID, home: home)
+        let first = try await TakeReview.capture(takeID: firstTakeID, home: home, editor: editor)
+        let next = try await TakeReview.capture(takeID: nextTakeID, home: home, editor: editor)
         let initial = try await Task.detached {
             try PipelineRenderTakeStore.load(dataRoot: root, project: first.take.project, phase: "final")
         }.value

@@ -209,6 +209,36 @@ struct ProductionActivityHistoryTests {
         }
     }
 
+    @Test("Attached files and a plain confirmation appear in the history, with or without a phase")
+    func attachmentsAndConfirmationsAreKept() throws {
+        func answers(_ record: AgentChoiceRecord, typed: String? = nil) -> [DecisionHistoryProjection.Answer] {
+            DecisionHistoryProjection(messages: [AgentMessage(role: .user, blocks: [],
+                userPresentation: .init(choiceRecord: record, typedText: typed))]).answers
+        }
+        for phase in ["brief", nil] as [String?] {
+            let files = answers(.init(selections: [], attachmentNames: ["a.png", "b.png"], confirmed: false, dialogTitle: "Look photos", phase: phase))
+            #expect(files.count == 1 && files.first?.phase == phase)
+            #expect(files.first?.materials.map(DecisionHistoryProjection.line) == ["Look photos · Attached · 2 files"])
+        }
+        let both = answers(.init(selections: [.init(label: "Look", values: ["Warm"], questionKey: "look")],
+            attachmentNames: ["a.png"], confirmed: false, dialogTitle: "Look", phase: "brief"))
+        #expect(both.map(\.values) == [["Warm"]] && both.first?.materials.count == 1)
+        #expect(answers(.init(selections: [], attachmentNames: [], confirmed: true)).map(\.values) == [["Confirmed"]])
+        let reply = answers(.init(selections: [.init(label: "Task", values: ["Reply"])], attachmentNames: ["a.png"], confirmed: true,
+            decisionContextVersion: 1), typed: "The quiet one")
+        #expect(reply.first?.userText == "The quiet one" && reply.first?.materials.count == 1 && reply.first?.isEarlier == false)
+    }
+
+    @Test("An answer picked and typed shows both parts once")
+    func pickedAndTypedAnswersShowBoth() {
+        func summary(_ values: [String], _ typed: String?) -> String {
+            AgentChoiceRecord(selections: [.init(label: "Mood", values: values, userText: typed)], attachmentNames: [], confirmed: false).summary
+        }
+        #expect(summary(["Warm", "Quiet"], "Like a home movie") == "Mood: Warm, Quiet, Like a home movie")
+        #expect(summary(["Warm"], " Warm ") == "Mood: Warm")
+        #expect(summary([], "Cold") == "Mood: Cold")
+    }
+
     @Test("Text typed in the Inspector stays as typed in the history and the chat")
     func typedControlTextIsUnchanged() throws {
         let words = "Rotes Licht wie in Look.png, KAI_7"

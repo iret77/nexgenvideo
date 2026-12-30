@@ -39,7 +39,7 @@ enum PipelineTechniqueDecision {
             recommended: technique, reason: reason, phase: phase, answer: answer, dataRoot: dataRoot)
     }
 
-    /// Only whole sentences count, so a quote cannot drop a "not" or an "if".
+    /// Only whole sentences count, so a quote cannot drop a "not" or an "if". A line break ends none.
     private static func quotes(_ direction: String, _ authored: String) -> Bool {
         let quoted = sentences(direction), said = sentences(authored)
         guard !quoted.isEmpty else { return false }
@@ -49,9 +49,9 @@ enum PipelineTechniqueDecision {
     }
 
     private static func sentences(_ text: String) -> [String] {
-        text.replacingOccurrences(of: #"(?<=[.!?…])\s+"#, with: "\n", options: .regularExpression)
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .replacingOccurrences(of: #"(?<=[.!?…]) "#, with: "\n", options: .regularExpression)
             .components(separatedBy: .newlines)
-            .map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
             .filter { !$0.isEmpty }
     }
 }

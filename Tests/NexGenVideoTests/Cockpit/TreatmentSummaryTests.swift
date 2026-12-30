@@ -73,6 +73,8 @@ struct TreatmentSummaryTests {
         #expect(try rows([("chorus", "The band plays.")]) == [nil, nil, nil, nil], "One scene for two choruses names neither")
         #expect(try rows([("intro", "Dust blows.")], body: "## Intro (0:00–0:12)\n\nNoon.") == ["Noon.", nil, nil, nil],
                 "The Treatment's own passage wins")
+        #expect(try rows([("intro", "Dust blows.")], body: "## Intro (0:00–0:12)\n\n### Setting\n\nNoon.") == ["Dust blows.", nil, nil, nil],
+                "A section without a line of its own takes the scene's")
     }
 
     @Test func aHeadingMatchesTheMeasurementItRoundsTo() throws {
@@ -85,6 +87,7 @@ struct TreatmentSummaryTests {
         }
         #expect(try beat("0:13–0:30") == "The band plays.")
         #expect(try beat("0:12–0:30") == nil)
+        #expect(try beat("999999999999999999:00") == nil)
     }
 
     @Test func theSummaryShowsOneSentenceOfPremiseAndLook() throws {

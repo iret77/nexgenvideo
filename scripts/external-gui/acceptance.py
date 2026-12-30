@@ -31,10 +31,11 @@ sys.path.insert(0, str(REPOSITORY / 'scripts'))
 from verify_diagnostic_candidate import SIGNED_JOURNEY_HARNESS_PATHS
 import notarization_proof
 from isolated_test_home import environment as isolated_environment
+from pack_compatibility import app_version, compatible, engine_contracts, version
 TEST_INPUTS = ('acceptance.py', 'test_bundle.py', 'transport.py', 'project.yml', 'NexGenVideoExternalUITests/UserJourneyTests.swift')
 COLOR_HELPER = 'scripts/export_color_diagnostic.swift'
 SHARED_INPUTS = ('scripts/verify_diagnostic_candidate.py', 'scripts/isolated_test_home.py',
-                 'scripts/notarization_proof.py', COLOR_HELPER)
+                 'scripts/notarization_proof.py', 'scripts/pack_compatibility.py', COLOR_HELPER)
 CONFIG = Path('/tmp/nexgenvideo-external-gui-config.json')
 # ProjectScaffold drops an empty placeholder into every pipeline directory; the product ignores it as content.
 SCAFFOLD_PLACEHOLDERS = frozenset({'.gitkeep'})
@@ -455,18 +456,19 @@ def musicvideo_pack():
     return read_json(REPOSITORY / 'plugins/musicvideo.json')
 
 
-def pack_version(value):
-    require(isinstance(value, str) and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', value), 'Unsupported pack or app version')
-    return tuple(map(int, value.split('.')))
+def pack_configuration():
+    """The pack the installed app must end up with, for the XCTest client."""
+    pack = musicvideo_pack()
+    return {'packVersion': pack['version'], 'packSchema': pack['projectSchema'], 'packMinAppVersion': pack['minAppVersion']}
 
 
 def newest_compatible(plugins):
     """The Musicvideo entries of the highest version this app accepts."""
-    app = pack_version(plistlib.loads((REPOSITORY / 'Sources/NexGenVideo/Resources/Info.plist').read_bytes())['CFBundleShortVersionString'])
-    entries = [row for row in plugins if row.get('id') == 'musicvideo' and pack_version(row.get('minAppVersion')) <= app]
+    app, contracts = app_version(REPOSITORY), engine_contracts(REPOSITORY)
+    entries = [row for row in plugins if row.get('id') == 'musicvideo' and compatible(row, app, contracts)]
     require(entries, 'The catalog has no Musicvideo pack for this app')
-    newest = max(pack_version(row.get('version')) for row in entries)
-    return [row for row in entries if pack_version(row['version']) == newest]
+    newest = max(version(row.get('version')) for row in entries)
+    return [row for row in entries if version(row['version']) == newest]
 
 
 def fresh_catalog(raw, expected_catalog, expected_pack):
@@ -526,7 +528,7 @@ def local_catalog(raw, expected_catalog, expected_pack, *, mounted):
     value = json.loads(raw)
     require(value.get('schema') == 'plugins/v2' and isinstance(value.get('plugins'), list), 'Unsupported actual stable catalog')
     published, local = newest_compatible(value['plugins'])[0]['version'], musicvideo_pack()['version']
-    require(pack_version(published) < pack_version(local),
+    require(version(published) < version(local),
             f'This case requires a local pack newer than the catalog: local {local}, catalog {published}')
     return value
 
@@ -716,7 +718,7 @@ def run_fresh_musicvideo(args):
         write_json(evidence / 'identity.json', identity)
         config = {'scenario': FRESH_MUSICVIDEO, 'app': str(app), 'evidence': str(evidence), 'home': str((work / 'home').resolve()),
                   'bootstrapProject': str(evidence / 'Bootstrap.ngv'), 'project': str(evidence / 'Fresh Musicvideo.ngv'),
-                  'scaleLabel': SCALES[args.scale]}
+                  'scaleLabel': SCALES[args.scale], **pack_configuration()}
         with CONFIG.open('x') as stream: json.dump(config, stream)
         write_json(evidence / 'configuration.json', config)
         (evidence / 'test-bundle.sha256').write_text(sha256(xctestrun) + '\n')
@@ -785,7 +787,7 @@ def run_local_musicvideo(args):
         write_json(evidence / 'identity.json', identity)
         config = {'scenario': LOCAL_MUSICVIDEO, 'app': str(app), 'evidence': str(evidence), 'home': str((work / 'home').resolve()),
                   'externalPack': str(evidence / 'musicvideo.ngvpack'), 'project': str(evidence / 'Fresh Musicvideo.ngv'),
-                  'scaleLabel': SCALES[args.scale]}
+                  'scaleLabel': SCALES[args.scale], **pack_configuration()}
         with CONFIG.open('x') as stream: json.dump(config, stream)
         write_json(evidence / 'configuration.json', config)
         (evidence / 'test-bundle.sha256').write_text(sha256(xctestrun) + '\n')

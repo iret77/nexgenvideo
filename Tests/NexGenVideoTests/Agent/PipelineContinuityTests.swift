@@ -141,6 +141,26 @@ struct PipelineContinuityTests {
         #expect(anchors.allSatisfy { !$0.isRequired })
     }
 
+    @Test func aNeighbourWithAnotherViewIsNoReferenceForANewView() throws {
+        func shot(_ id: String, view: String) -> StoryboardTimingV1.PlannedShot {
+            .init(id: id, primaryStepID: "step", startTicks: 0, durationTicks: 24, cameraID: nil,
+                  framing: .init(scale: "wide", composition: id, cameraView: view), moments: [])
+        }
+        func anchors(_ views: [String]) throws -> [String] {
+            let shots = views.enumerated().map { shot("shot-\($0.offset + 1)", view: $0.element) }
+            let last = try #require(shots.last?.id)
+            let excluded = PipelineFrameContinuity.neighboursWithAnotherView(shotID: last, role: "start", shots: shots, endBoundaries: [:])
+            return PipelineFrameContinuity.anchors(shotID: last, role: "start", rows: shots.map { opening($0.id) }, order: shots.map(\.id),
+                predecessorShotID: shots.dropLast().last?.id, canon: try canon(), planned: [], excluding: excluded) { shotID, role in
+                    role == "start" ? Frame(shotID: shotID, role: role, path: "frames/\(shotID).png", sha256: "") : nil
+                }.map(\.path)
+        }
+        #expect(try anchors(["frontal", "Frontal"]) == ["frames/shot-1.png"])
+        #expect(try anchors(["frontal", "from behind"]).isEmpty)
+        // A frame that is not adjacent may still prove an identity.
+        #expect(try anchors(["frontal", "frontal", "from behind"]) == ["frames/shot-1.png"])
+    }
+
     @Test func eachBoundaryFrameUsesOnlyTheStateItShows() throws {
         let row = ContinuityRowV1(targetID: "shot-1", shows: opening("shot-1").shows, ends: [handedOver("shot-1").shows[3]])
         let bindings = [binding("mara", path: "bible/mara/front.png"), binding("parcel", path: "bible/parcel/front.png", role: "prop"),

@@ -1,4 +1,5 @@
 """Binds recorded Production approvals to the decision bar's own approve clicks."""
+import hashlib
 import re
 
 SHA256 = re.compile(r"[0-9a-f]{64}")
@@ -24,6 +25,15 @@ def native_approvals(interactions):
     return approvals
 
 
-def approved_documents(interactions, phase):
-    """The document hashes `phase` was natively approved for, in order."""
-    return [row["artifactSHA256"] for row in native_approvals(interactions) if row["phase"] == phase]
+def approval_sequence(interactions):
+    """(phase, document hash) of every native approval, in the order they were clicked."""
+    return [(row["phase"], row["artifactSHA256"]) for row in native_approvals(interactions)]
+
+
+# The approvals of a film that starts with its Script, in order; the app archives each document as `approved-<phase>`.
+FILM_PHASES = ("script", "storyboard", "shot_planning", "bible", "shotlist", "sanity", "frames", "render_review", "render")
+
+
+def film_approved(interactions, documents):
+    """True when the native approvals are exactly the film's phases in order, each for the document in `documents`."""
+    return approval_sequence(interactions) == [(phase, hashlib.sha256(documents(phase)).hexdigest()) for phase in FILM_PHASES]

@@ -82,8 +82,14 @@ enum ProductionV2FilmAcceptance {
                     == Set([song.clipID] + (additionalAudio.map { [$0.clip.id] } ?? [])) else {
                 throw failed("Assembly duplicated, moved or changed the original startup song instead of replacing its one track.")
             }
+            let songClip = track.clips[0]
+            guard let media = receipt.media.first(where: { $0.mediaID == songClip.mediaRef }),
+                  try await mediaSHA256(songClip.mediaRef, editor: editor) == media.source.sha256 else {
+                throw failed("The song clip plays another file than the prepared soundtrack.")
+            }
             try driver.record("original Music Video song occurs once", fields: ["startupTrackID": songAnchor.trackID,
                 "canonicalTrackID": song.trackID, "clipID": song.clipID, "sourceSHA256": song.source.sha256,
+                "mediaRef": songClip.mediaRef, "durationFrames": songClip.durationFrames, "volume": songClip.volume,
                 "startTicks": song.startTicks, "sourceInTicks": song.sourceInTicks, "durationTicks": song.durationTicks,
                 "activeAudioClipCount": 1 + (additionalAudio == nil ? 0 : 1)])
         }
@@ -93,11 +99,12 @@ enum ProductionV2FilmAcceptance {
                   track.clips.first(where: { $0.id == additionalAudio.clip.id }) == additionalAudio.clip,
                   let layer = receipt.additionalAudio?.first(where: { $0.clipID == additionalAudio.clip.id }),
                   receipt.additionalAudio?.count == 1, layer.trackID == additionalAudio.trackID,
-                  layer.source.sha256 == additionalAudio.sha256, layer.source.path == additionalAudio.path else {
+                  layer.source.sha256 == additionalAudio.sha256, layer.source.path == additionalAudio.path,
+                  try await mediaSHA256(additionalAudio.clip.mediaRef, editor: editor) == additionalAudio.sha256 else {
                 throw failed("Assembly did not preserve the actual natively inserted and levelled additional audio clip.")
             }
             try driver.record("native Music Video audio preserved by assembly", fields: ["clipID": additionalAudio.clip.id,
-                "trackID": additionalAudio.trackID, "sourceSHA256": additionalAudio.sha256,
+                "trackID": additionalAudio.trackID, "sourceSHA256": additionalAudio.sha256, "mediaRef": additionalAudio.clip.mediaRef,
                 "startFrame": additionalAudio.clip.startFrame, "trimStartFrame": additionalAudio.clip.trimStartFrame,
                 "durationFrames": additionalAudio.clip.durationFrames, "volume": additionalAudio.clip.volume])
         }
@@ -124,6 +131,11 @@ enum ProductionV2FilmAcceptance {
         let result = try await export(context: context, driver: driver, proof: proof, review: review, output: output, finishing: finishing)
         return result.merging(["reviewedBoundaries": review.cutFrames, "reviewFilmSHA256": review.reel.sha256,
             "styleFingerprint": style.fingerprint, "styleFindingCount": style.findings.count]) { _, new in new }
+    }
+
+    private static func mediaSHA256(_ id: String, editor: EditorViewModel) async throws -> String? {
+        guard let url = editor.mediaAssets.first(where: { $0.id == id })?.url else { return nil }
+        return try await Task.detached { try FileDigest.sha256(of: url) }.value
     }
 
     private static func reviewFilm(context: ProductionPlanningAcceptanceFixture.Context,

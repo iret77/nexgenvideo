@@ -18,8 +18,8 @@ def pack(version, contract, schema=SCHEMA):
             "minAppVersion": "0.8.0", "migratesFrom": ["musicvideo/2.0.0"], "engineContract": contract}
 
 
-def entry(version, contract):
-    value = {"id": "musicvideo", "version": version, "engineContract": contract}
+def entry(version, contract, schema=SCHEMA, minimum="0.8.0"):
+    value = {"id": "musicvideo", "version": version, "engineContract": contract, "projectSchema": schema, "minAppVersion": minimum}
     return {key: item for key, item in value.items() if item is not None}
 
 
@@ -28,13 +28,19 @@ class PublishedPackSelectionTests(unittest.TestCase):
 
     def select(self, *published):
         catalog = {"schema": "plugins/v2", "plugins": [{"id": "documentary", "version": "0.7.5"}, *(entry(*row) for row in published)]}
-        accepted, refused = preparer.select_published(preparer.older_entries(catalog, self.target["version"]), self.target, 14)
+        accepted, refused = preparer.select_published(preparer.older_entries(catalog, self.target["version"]), self.target, 14, (0, 8, 1))
         return accepted and accepted["version"], refused["version"]
 
     def test_the_newest_accepted_pack_is_the_baseline_and_the_newest_older_contract_is_refused(self):
         self.assertEqual(self.select(("0.7.1", 13), ("0.7.4", 14), ("0.7.10", 14), ("0.7.5", 14), ("0.7.2", 13)), ("0.7.5", "0.7.2"))
         # A later version with an older contract hides no accepted one below it.
         self.assertEqual(self.select(("0.7.5", 13), ("0.7.4", 14)), ("0.7.4", "0.7.5"))
+
+    def test_an_entry_the_app_cannot_use_hides_no_usable_older_one(self):
+        self.assertEqual(self.select(("0.7.5", 14, SCHEMA, "0.9.0"), ("0.7.4", 14), ("0.7.2", 13)), ("0.7.4", "0.7.2"))
+        self.assertEqual(self.select(("0.7.5", 14, "musicvideo/1.0.0"), ("0.7.4", 14, "musicvideo/2.0.0"), ("0.7.2", 13)), ("0.7.4", "0.7.2"))
+        # The refusal case needs a pack that only its contract rules out.
+        self.assertEqual(self.select(("0.7.4", 14), ("0.7.3", 13, SCHEMA, "0.9.0"), ("0.7.2", 13)), ("0.7.4", "0.7.2"))
 
     def test_without_an_accepted_pack_there_is_no_published_baseline(self):
         self.assertEqual(self.select(("0.5.8", None), ("0.6.0", None), ("0.7.6", 14)), (None, "0.6.0"))
@@ -80,8 +86,7 @@ class PreparationTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         self.source = json.loads(MANIFEST.read_text())
-        self.contract = int(preparer.re.search(r"minimumCompatible = (\d+)", (
-            preparer.ROOT / "Engine/Sources/NexGenEngine/Packs/EngineContract.swift").read_text()).group(1))
+        self.contract = preparer.engine_contracts()[0]
 
     def archive(self, path, version, contract):
         info = {"NGVPackID": "musicvideo", "NGVPackDisplayName": "Music Video", "CFBundleShortVersionString": version,
@@ -98,7 +103,7 @@ class PreparationTests(unittest.TestCase):
         for version, contract in published.items():
             path = self.archive(channel / f"musicvideo-{version}.ngvpack.zip", version, contract)
             if version not in unlisted:
-                rows.append({**entry(version, contract), "sha256": preparer.digest(path), **(listed or {}).get(version, {})})
+                rows.append({**entry(version, contract, self.source["projectSchema"], self.source["minAppVersion"]), "sha256": preparer.digest(path), **(listed or {}).get(version, {})})
         (channel / "catalog.json").write_text(json.dumps({"schema": "plugins/v2", "plugins": rows}))
         assets = [{"id": number, "name": path.name, "digest": "sha256:" + preparer.digest(path)}
                   for number, path in enumerate(sorted(channel.iterdir()), 1)]
@@ -149,7 +154,7 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual((evidence["baselineOrigin"], versions["refused"]), ("built from source", "0.7.2"))
 
     def test_a_pack_that_differs_from_its_catalog_entry_fails(self):
-        for listed in ({"sha256": "0" * 64}, {"engineContract": self.contract - 3}):
+        for listed in ({"sha256": "0" * 64}, {"engineContract": self.contract - 3}, {"minAppVersion": "0.0.1"}):
             with self.subTest(listed=listed), self.assertRaisesRegex(ValueError, "disagree"):
                 self.prepare({"0.7.2": self.contract - 1}, listed={"0.7.2": listed})
             self.root = self.root / "next"

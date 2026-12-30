@@ -1302,6 +1302,38 @@ struct MCPGenerationExecutorTests {
         #expect(await client.calledTools() == ["generate_video", "jobs_wait", "jobs_wait", "jobs_wait"])
     }
 
+    @Test("a refusal only the result tool reports is kept on every path")
+    func aRefusalInTheResultIsKept() async throws {
+        let job: [String: Value] = ["job_id": .object(["type": .string("string")])]
+        let generate = tool("generate_image", properties: ["prompt": .object(["type": .string("string")])])
+        let tools = [generate, tool("job_status", properties: job), tool("job_result", properties: job)]
+        let done = [#"{"job_id":"one","status":"completed"}"#]
+        let refused = [#"{"job_id":"one","status":"nsfw"}"#]
+        for acceptance in ["queued", "completed"] {
+            let client = StubClient(responses: [
+                "generate_image": [[#"{"job_id":"one","status":"\#(acceptance)"}"#]],
+                "job_status": [done, done, done],
+                "job_result": [refused, refused, refused],
+            ])
+            do {
+                _ = try await MCPGenerationExecutor.run(generationTool: generate, arguments: ["prompt": .string("compiled anchor")],
+                    tools: tools, provider: .higgsfield, client: client, maxPollAttempts: 1, pollIntervalNanoseconds: 0)
+                Issue.record("Expected the refused result to end the request")
+            } catch {
+                #expect(GenerationService.contentRefusal(in: error)?.code == "nsfw", "\(error.localizedDescription)")
+            }
+            let status = try await MCPGenerationExecutor.status(jobID: "one", provider: .higgsfield, tools: tools, client: client)
+            if case .refused(let refusal, _, _)? = status { #expect(refusal.code == "nsfw") }
+            else { Issue.record("Expected a refused status, got \(String(describing: status))") }
+            do {
+                _ = try await MCPGenerationExecutor.resumedOutput(jobID: "one", provider: .higgsfield, tools: tools, client: client)
+                Issue.record("Expected the resumed refused job to throw")
+            } catch {
+                #expect(GenerationService.contentRefusal(in: error)?.code == "nsfw")
+            }
+        }
+    }
+
     @Test func lifecycleGapNamesWhatBlocksTheResultPath() {
         let jobsWait = HiggsfieldMCPSurface.jobsWait
         let jobDisplay = HiggsfieldMCPSurface.jobDisplay

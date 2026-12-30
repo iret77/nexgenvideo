@@ -170,7 +170,10 @@ extension GenerationBatchFacts {
         let covered: Set<String>
         let coveredSketches: Set<String>
         let available: Set<ShotResult>
-        let failedDownloads: Set<String>
+        let library: [String: MediaAsset]
+        let libraryIDs: Set<String>
+        /// Outputs that exist at the provider but are not downloaded.
+        let downloads: [String: GenerationBatchPresentation.Download]
 
         @MainActor
         init?(editor: EditorViewModel) {
@@ -204,7 +207,10 @@ extension GenerationBatchFacts {
             self.covered = covered
             coveredSketches = sketches
             self.available = editor.availableShotResults()
-            failedDownloads = Set(editor.mediaAssets.filter(\.hasFailedDownload).map(\.id))
+            let library = Dictionary(editor.mediaAssets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            self.library = library
+            libraryIDs = Set(library.keys)
+            downloads = library.compactMapValues { $0.hasFailedDownload ? .failed : $0.isRetryingDownload ? .running : nil }
         }
     }
 
@@ -245,7 +251,7 @@ extension GenerationBatchFacts.Request {
             snapshot: snapshot, shotlist: project.shotlist, bible: project.bible, covered: project.covered,
             coveredSketches: project.coveredSketches, available: project.available,
             undelivered: Set(snapshot.journal.executions.filter { execution in
-                execution.state == .blocked && execution.placeholders.contains { project.failedDownloads.contains($0.id) }
+                execution.state == .blocked && execution.placeholders.contains { project.downloads[$0.id] == .failed }
             }.map(\.itemID)))
     }
 }

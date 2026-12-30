@@ -25,7 +25,7 @@ struct TempoBand: Sendable, Equatable {
 }
 
 enum PlanPacingChecksV1 {
-    static func tempo(_ shots: [PlannedShotV1], mode: Mode, bpm: Double?) -> [Finding] {
+    static func tempo(_ shots: [PlannedShotV1], mode: Mode, bpm: Double?, longTakesApart: Bool) -> [Finding] {
         guard mode != .multicam, let bpm, !shots.isEmpty else { return [] }
         let band = TempoBand.band(bpm: bpm, mode: mode)
         let over = shots.filter { $0.durationSeconds > band.hardCap }
@@ -34,8 +34,8 @@ enum PlanPacingChecksV1 {
                 format: "%.1f s is over %.1f s, the longest shot for %@ at %.1f BPM. Keep it as a deliberate breaker or split it.",
                 $0.durationSeconds, band.hardCap, band.label, bpm))
         }
-        // A declared long take is named above and says nothing about the pace of the other shots.
-        let paced = shots.filter { !($0.isDeclaredLongTake && $0.durationSeconds > band.hardCap) }
+        // Apart, a declared long take is named above and says nothing about the pace of the other shots.
+        let paced = shots.filter { !(longTakesApart && $0.isDeclaredLongTake && $0.durationSeconds > band.hardCap) }
         guard !paced.isEmpty else { return out }
         let breakers = paced.filter { $0.durationSeconds > band.hardCap }.count
         let average = paced.map(\.durationSeconds).reduce(0, +) / Double(paced.count)

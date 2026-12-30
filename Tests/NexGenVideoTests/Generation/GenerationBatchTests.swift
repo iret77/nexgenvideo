@@ -1010,6 +1010,41 @@ struct GenerationBatchTests {
         #expect((shown.waiting == nil) == (expected == .failed))
     }
 
+    @Test("a partly refused request stays open until the provider confirms the end of its other jobs", arguments: [true, false])
+    func aPartRefusalKeepsTheRunOpen(ended: Bool) async throws {
+        let (root, editor, authorization) = try await runningJob("job-one")
+        defer { cleanup(root) }
+        let transaction = try #require(authorization.transactionId)
+        editor.generationService.refusedTransactions.insert(transaction)
+        if ended { editor.generationService.markFinished(authorization: authorization, editor: editor) }
+        try await #require(authorization.batchItem).settle(editor: editor)
+        let execution = try stored(authorization, editor).journal.executions[0]
+        #expect(execution.state == (ended ? .failed : .blocked))
+        #expect(execution.refusal == .refused)
+    }
+
+    @Test("a request that started several jobs keeps every job ID")
+    func everyAcceptedJobIsKept() async throws {
+        let (root, _, batch) = try await fixture()
+        defer { cleanup(root) }
+        let item = batch.payload.items[0]
+        func journal(_ jobIDs: [String]) throws -> GenerationBatchJournal {
+            var journal = try GenerationBatchJournal(approving: batch, authorityID: "test-authority")
+            try journal.beginSubmission(itemID: item.id, packageID: item.package.id, transactionID: "one",
+                placeholders: placeholders(item, transaction: "one"), batch: batch)
+            try journal.recordProviderRequest(itemID: item.id, transactionID: "one", requestID: "job-a", jobIDs: jobIDs)
+            return journal
+        }
+        let several = try journal(["job-a", "job-b"])
+        try several.validate(batch: batch)
+        #expect(several.executions[0].providerJobIDs == ["job-a", "job-b"])
+        // A single job writes no new field, so older journals keep their bytes.
+        let single = try GenerationPackageV1.canonicalData(try journal(["job-a"]))
+        #expect(!String(decoding: single, as: UTF8.self).contains("providerJobIDs"))
+        let foreign = try journal(["job-b", "job-c"])
+        #expect(throws: (any Error).self) { try foreign.validate(batch: batch) }
+    }
+
     @Test("a resumed job takes the provider's final answer into the journal",
           arguments: [("job-failed", GenerationBatchJournal.State.failed), ("job-rejected", .failed), ("job-empty", .failed), ("job-unread", .blocked)])
     func aResumedJobThatEndedIsNotAskedAgain(requestID: String, expected: GenerationBatchJournal.State) async throws {
@@ -1690,6 +1725,9 @@ struct GenerationBatchTests {
         _ = try GenerationBatchStore.update(submitted, editor: editor) {
             try $0.stop(itemID: item.id, state: .blocked, detail: "Connection interrupted after download")
         }
+        // The stopped job keeps the result it delivered, so the inspector shows its file.
+        #expect(editor.mediaInspectorFacts(asset).execution?.hasVerifiedOutput == true)
+        #expect(MediaInspectorState.resolve(editor.mediaInspectorFacts(asset)) == .ready)
         let restored = try await Task.detached {
             try GenerationBatchOutput.load(authorization: authorization, assetID: entry.id, home: home)
         }.value

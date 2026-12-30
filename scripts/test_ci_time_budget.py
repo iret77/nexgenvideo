@@ -321,8 +321,8 @@ class RepositoryWiringTests(unittest.TestCase):
             needs = jobs[name].get("needs", [])
             needs = [needs] if isinstance(needs, str) else needs
             return set(needs).union(*(ancestors(parent) for parent in needs))
-        # The image stage is the candidate seal and every job it waits for.
-        self.assertEqual(set(stage), ancestors("candidate-seal") | {"candidate-seal"})
+        # The image stage ends when the sealed image has its final name.
+        self.assertEqual(set(stage), ancestors("sealed-image") | {"sealed-image"})
 
     def test_signed_checks_report_after_every_job_a_signed_kind_can_run(self):
         workflow = self.workflows["diagnostic-acceptance.yml"]

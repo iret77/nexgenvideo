@@ -252,6 +252,20 @@ enum RenderReviewPresentation {
             ? String(localized: "Claude plan · price unknown") : String(localized: "Anthropic API key · price unknown")
     }
 
+    /// How to start the review from its unreviewed page; a prepared AI review is started above it.
+    static func startHint(_ state: PipelineRenderReviewRun.State, isResume: Bool) -> String {
+        let own = String(localized: "To review it yourself, inspect every shot and record your inspection.")
+        switch state {
+        case .awaitingApproval:
+            return (isResume ? String(localized: "Resume review above continues the AI review.")
+                : String(localized: "Start review above hands the review to the AI.")) + " " + own
+        case .preparing, .running, .stopping:
+            return own
+        case .idle, .interrupted, .failed, .completed:
+            return String(localized: "Start below hands the review to the AI.") + " " + own
+        }
+    }
+
     // MARK: Labels
 
     static func label(_ kind: Finding.Kind) -> String {

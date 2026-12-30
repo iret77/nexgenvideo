@@ -232,6 +232,7 @@ enum ProductionBibleEntityAcceptance {
         }, in: context)
         try await ProductionGeneratedImagesAcceptance.inspectQuestion(batchID: batch.id, context: context,
             driver: driver, session: session)
+        try await ProductionGeneratedImagesAcceptance.walkBatchPictures(batchID: batch.id, context: context, driver: driver)
         return .init(id: id, role: "bible.reference", path: path, sha256: receipt.output.sha256)
     }
 

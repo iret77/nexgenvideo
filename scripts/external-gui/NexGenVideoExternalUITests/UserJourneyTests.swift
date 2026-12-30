@@ -176,15 +176,22 @@ final class UserJourneyTests: XCTestCase {
         try stage("export", fields: ["movieSHA256": try digest(movie)])
     }
 
-    private func verifyMusicvideoPack(_ infoURL: URL, origin: String) throws {
+    /// Returns the stage fields from the metadata of the pack that is really installed.
+    private func verifyMusicvideoPack(_ infoURL: URL, origin: String) throws -> [String: Any] {
         let appURL = URL(fileURLWithPath: try string("app"))
-        guard let version = Bundle(url: appURL)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
-              !version.isEmpty else { throw Failure(message: "Missing installed app version") }
+        guard let appVersion = Bundle(url: appURL)?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              !appVersion.isEmpty else { throw Failure(message: "Missing installed app version") }
         let info = try PropertyListSerialization.propertyList(from: Data(contentsOf: infoURL), options: [], format: nil) as? [String: Any]
-        try require(info?["NGVPackID"] as? String == "musicvideo"
-                    && info?["CFBundleShortVersionString"] as? String == "0.7.9"
-                    && info?["NGVProjectSchema"] as? String == "musicvideo/3.0.0"
-                    && info?["NGVMinAppVersion"] as? String == version, "The \(origin) installed a different pack")
+        guard let id = info?["NGVPackID"] as? String, let version = info?["CFBundleShortVersionString"] as? String,
+              let schema = info?["NGVProjectSchema"] as? String, let minimum = info?["NGVMinAppVersion"] as? String
+        else { throw Failure(message: "The \(origin) installed a pack without its metadata") }
+        let expectedVersion = try string("packVersion"), expectedSchema = try string("packSchema")
+        let expectedMinimum = try string("packMinAppVersion")
+        try require(id == "musicvideo" && version == expectedVersion && schema == expectedSchema && minimum == expectedMinimum,
+                    "The \(origin) installed a different pack")
+        try require(appVersion.compare(minimum, options: .numeric) != .orderedAscending,
+                    "The \(origin) installed a pack for a newer app")
+        return ["packID": id, "version": version, "schema": schema]
     }
 
     func testNormalFreshMusicvideoThroughInstalledApp() throws {
@@ -225,20 +232,21 @@ final class UserJourneyTests: XCTestCase {
         }
         try stage("catalog-card")
         try click(windowButtons["Activate"], "Activate Music Video")
-        let bundle = library.appendingPathComponent("musicvideo/0.7.9.ngvpack", isDirectory: true)
+        let packVersion = try string("packVersion"), packSchema = try string("packSchema")
+        let bundle = library.appendingPathComponent("musicvideo/\(packVersion).ngvpack", isDirectory: true)
         let infoURL = bundle.appendingPathComponent("Contents/Info.plist")
         try wait("downloaded exact Musicvideo pack", timeout: 120) { FileManager.default.fileExists(atPath: infoURL.path) }
-        try verifyMusicvideoPack(infoURL, origin: "public catalog")
+        let installedPack = try verifyMusicvideoPack(infoURL, origin: "public catalog")
         try wait("plugin picker closed") { !self.app.staticTexts["Format Plugins"].exists }
         try key("s", modifiers: .command)
         try wait("activated exact project binding") {
             guard let value = try? self.json(bootstrap.appendingPathComponent("ngv.json")) else { return false }
-            return value["activePlugin"] as? String == "musicvideo" && value["activePluginVersion"] as? String == "0.7.9"
-                && value["activePluginProjectSchema"] as? String == "musicvideo/3.0.0"
+            return value["activePlugin"] as? String == "musicvideo" && value["activePluginVersion"] as? String == packVersion
+                && value["activePluginProjectSchema"] as? String == packSchema
         }
         let bootstrapBinding = try json(bootstrap.appendingPathComponent("ngv.json"))
         try write(bootstrapBinding, to: output.appendingPathComponent("bootstrap-binding.json"))
-        try stage("installed-and-activated", fields: ["packID": "musicvideo", "version": "0.7.9", "schema": "musicvideo/3.0.0"])
+        try stage("installed-and-activated", fields: installedPack)
         let window = try documentWindow(bootstrap)
         try click(window.buttons[XCUIIdentifierCloseWindow], "native bootstrap close")
         try wait("bootstrap closed") { !window.exists }
@@ -257,10 +265,10 @@ final class UserJourneyTests: XCTestCase {
         try editor(project)
         try key("s", modifiers: .command)
         let binding = try json(project.appendingPathComponent("ngv.json"))
-        try require(binding["activePlugin"] as? String == "musicvideo" && binding["activePluginVersion"] as? String == "0.7.9"
-                    && binding["activePluginProjectSchema"] as? String == "musicvideo/3.0.0", "Fresh creation did not retain the exact catalog binding")
+        try require(binding["activePlugin"] as? String == "musicvideo" && binding["activePluginVersion"] as? String == packVersion
+                    && binding["activePluginProjectSchema"] as? String == packSchema, "Fresh creation did not retain the exact catalog binding")
         try write(binding, to: output.appendingPathComponent("fresh-binding.json"))
-        try stage("new-musicvideo-project", fields: ["packID": "musicvideo", "version": "0.7.9", "schema": "musicvideo/3.0.0"])
+        try stage("new-musicvideo-project", fields: installedPack)
         try click(windowButtons["Project settings"], "Project settings")
         try click(windowButtons["Start production"], "Start production")
         try wait("first required Track intake", timeout: 90) {
@@ -310,10 +318,11 @@ final class UserJourneyTests: XCTestCase {
         try stage("local-pack-panel", fields: ["packOrigin": "mounted-dmg", "packFilename": externalPack.lastPathComponent])
         try click(windowButtons["Install"], "Install format pack")
         try wait("local installer panel closed") { !self.windowButtons["Install"].exists }
-        let bundle = library.appendingPathComponent("musicvideo/0.7.9.ngvpack", isDirectory: true)
+        let packVersion = try string("packVersion"), packSchema = try string("packSchema")
+        let bundle = library.appendingPathComponent("musicvideo/\(packVersion).ngvpack", isDirectory: true)
         let infoURL = bundle.appendingPathComponent("Contents/Info.plist")
         try wait("locally installed exact Musicvideo pack", timeout: 90) { FileManager.default.fileExists(atPath: infoURL.path) }
-        try verifyMusicvideoPack(infoURL, origin: "local DMG")
+        let installedPack = try verifyMusicvideoPack(infoURL, origin: "local DMG")
         // Home keeps its own New Project behind the modal confirmation; only the confirmation offers the installed format.
         let message = "Create a project to use this format. Existing projects keep their current version."
         let dialogs = app.dialogs.containing(.staticText, identifier: message)
@@ -325,7 +334,7 @@ final class UserJourneyTests: XCTestCase {
                 .matching(identifier: "New Project").allElementsBoundByIndex.filter { $0.isHittable }
         }
         try wait("unique next step in successful local installation") { confirmationChoices().count == 1 }
-        try stage("installed-and-activated", fields: ["packID": "musicvideo", "version": "0.7.9", "schema": "musicvideo/3.0.0"])
+        try stage("installed-and-activated", fields: installedPack)
         let choices = confirmationChoices()
         try require(choices.count == 1, "Local installer next step is ambiguous")
         try click(choices[0], "Local installer New Project")
@@ -335,10 +344,10 @@ final class UserJourneyTests: XCTestCase {
         try editor(project)
         try key("s", modifiers: .command)
         let binding = try json(project.appendingPathComponent("ngv.json"))
-        try require(binding["activePlugin"] as? String == "musicvideo" && binding["activePluginVersion"] as? String == "0.7.9"
-                    && binding["activePluginProjectSchema"] as? String == "musicvideo/3.0.0", "Fresh creation did not retain the exact locally installed version")
+        try require(binding["activePlugin"] as? String == "musicvideo" && binding["activePluginVersion"] as? String == packVersion
+                    && binding["activePluginProjectSchema"] as? String == packSchema, "Fresh creation did not retain the exact locally installed version")
         try write(binding, to: output.appendingPathComponent("fresh-binding.json"))
-        try stage("new-musicvideo-project", fields: ["packID": "musicvideo", "version": "0.7.9", "schema": "musicvideo/3.0.0"])
+        try stage("new-musicvideo-project", fields: installedPack)
         try wait("unique Start production") { self.windowButtons.matching(identifier: "Start production").count == 1 }
         try click(windowButtons["Start production"], "Start production")
         let document = try documentWindow(project)

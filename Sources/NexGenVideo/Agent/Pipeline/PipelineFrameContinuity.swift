@@ -113,12 +113,15 @@ enum PipelineFrameContinuity {
     // MARK: - Earlier approved frames
 
     /// The predecessor frame plus, for every element it does not show in the same state, the first approved frame
-    /// that does. `approved` returns a frame only when it is current and its audit is resolved.
+    /// that does. `excluding` names frames by `frameID`. `approved` returns a frame only when it is current and its audit is resolved.
     static func anchors(shotID: String, role: String, rows: [ContinuityRowV1], order: [String], predecessorShotID: String?,
-                        canon: ContinuityCanonV1, planned: [FrameReferenceBindingV1],
+                        canon: ContinuityCanonV1, planned: [FrameReferenceBindingV1], excluding: Set<String> = [],
                         approved: (_ shotID: String, _ role: String) -> ApprovedFrame?) -> [FrameReferenceBindingV1] {
         let byShot = Dictionary(rows.map { ($0.targetID, $0) }, uniquingKeysWith: { first, _ in first })
         guard let index = order.firstIndex(of: shotID), let row = byShot[shotID] else { return [] }
+        func usable(_ earlier: String, _ role: String) -> ApprovedFrame? {
+            excluding.contains(frameID(earlier, role)) ? nil : approved(earlier, role)
+        }
         let shown = row.appearances(role: role)
         let subjects = shown.filter { $0.kind != .location }
         var used = Set(planned.map(\.path))
@@ -135,8 +138,8 @@ enum PipelineFrameContinuity {
 
         var covered = Set<String>()
         let predecessor: ApprovedFrame? = role == "end"
-            ? approved(shotID, "start") ?? predecessorShotID.flatMap { approved($0, "end") ?? approved($0, "start") }
-            : predecessorShotID.flatMap { approved($0, "end") ?? approved($0, "start") }
+            ? usable(shotID, "start") ?? predecessorShotID.flatMap { usable($0, "end") ?? usable($0, "start") }
+            : predecessorShotID.flatMap { usable($0, "end") ?? usable($0, "start") }
         if let predecessor, used.insert(predecessor.path).inserted {
             let kept = same(predecessor), differs = changed(predecessor)
             if !kept.isEmpty {
@@ -162,7 +165,7 @@ enum PipelineFrameContinuity {
                 for earlierRole in ["start", "end"] {
                     guard byShot[earlier]?.appearances(role: earlierRole).contains(where: { $0.entityID == subject.entityID
                         && $0.shownEntityID == subject.shownEntityID }) == true,
-                          let frame = approved(earlier, earlierRole), changed(frame).isEmpty else { continue }
+                          let frame = usable(earlier, earlierRole), changed(frame).isEmpty else { continue }
                     covered.formUnion(same(frame).map(\.entityID))
                     if used.insert(frame.path).inserted {
                         out.append(binding(frame, role: anchorRole, entityID: subject.shownEntityID,
@@ -175,9 +178,25 @@ enum PipelineFrameContinuity {
         return out
     }
 
+    static func frameID(_ shotID: String, _ role: String) -> String { "earlier-frame-" + shotID + "-" + role }
+
+    /// The frames of the shots right before and after this one that show another view: a full frame carries its composition over.
+    static func neighboursWithAnotherView(shotID: String, role: String, shots: [StoryboardTimingV1.PlannedShot],
+                                          endBoundaries: [String: ProductionFrameBoundaryV1]) -> Set<String> {
+        guard let index = shots.firstIndex(where: { $0.id == shotID }) else { return [] }
+        func view(_ shot: StoryboardTimingV1.PlannedShot, _ role: String) -> [String] {
+            let end = role == "end" ? endBoundaries[shot.id] : nil
+            return [end?.framing ?? shot.framing.scale, end?.cameraAngle ?? shot.framing.cameraView].map(ProductionIdentifierNormalizerV1.canonical)
+        }
+        let own = view(shots[index], role)
+        return Set([index - 1, index + 1].filter(shots.indices.contains).flatMap { neighbour in
+            ["start", "end"].filter { view(shots[neighbour], $0) != own }.map { frameID(shots[neighbour].id, $0) }
+        })
+    }
+
     private static func binding(_ frame: ApprovedFrame, role: String, entityID: String, purpose: String, priority: Int) -> FrameReferenceBindingV1 {
         .init(path: frame.path, sha256: frame.sha256, role: role, entityID: entityID, viewID: frame.role, purpose: purpose,
-            requirementIDs: ["earlier-frame-" + frame.shotID + "-" + frame.role], isRequired: false, priority: priority)
+            requirementIDs: [frameID(frame.shotID, frame.role)], isRequired: false, priority: priority)
     }
 
     /// The active frame of a shot when its evidence is current and it passes the per-frame checks of Frames approval, provenance included.
@@ -199,7 +218,7 @@ enum PipelineFrameContinuity {
         try recordedAnchors(plan) { value in
             _ = try ProjectLocalFile.requireHash(value.sha256, at: value.path, dataRoot: dataRoot)
             let known = try projection.shots.contains { shot in
-                guard value.requirementIDs == ["earlier-frame-" + shot.id + "-" + value.viewID],
+                guard value.requirementIDs == [frameID(shot.id, value.viewID)],
                       projection.requiredFrameRoles(for: shot.id).contains(value.viewID) else { return false }
                 let index = try PipelineProductionFrameCandidates.load(shotID: shot.id, role: value.viewID,
                     project: projection.header.projectID, dataRoot: dataRoot)

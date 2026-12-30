@@ -5,6 +5,14 @@ public enum ProductionPlanAuditV1 {
                            profileIDs: Set<ProductionProfileID>, routes: ProductionDisciplineSidecarV1,
                            renderability: ProductionRenderabilityContextV1 = .init(),
                            facts: ProductionPlanFactsV1 = .init()) throws -> SanityReport {
+        try run(projection: projection, timing: timing, profileIDs: profileIDs, routes: routes, renderability: renderability,
+                facts: facts, longTakesApart: false)
+    }
+
+    /// `longTakesApart` leaves declared long takes out of the pace of the other shots, as 3.8.2 projects do.
+    static func run(projection: ProductionPlanProjectionV1, timing: StoryboardTimingV1, profileIDs: Set<ProductionProfileID>,
+                    routes: ProductionDisciplineSidecarV1, renderability: ProductionRenderabilityContextV1,
+                    facts: ProductionPlanFactsV1, longTakesApart: Bool) throws -> SanityReport {
         try ProductionPlanProjectionValidatorV1.validate(projection)
         _ = try PlanningValidation.end(start: timing.rangeStartTicks, duration: timing.rangeDurationTicks)
         try PlanningValidation.require(projection.timebase == timing.timebase && projection.mode == timing.mode
@@ -64,8 +72,8 @@ public enum ProductionPlanAuditV1 {
         if profileIDs.contains(.narrativeStorytelling) {
             findings += narrative(projection, shots: shots)
         }
-        let tempo = PlanPacingChecksV1.tempo(shots, mode: projection.mode, bpm: facts.perceivedBPM)
-        findings += tempo + PlanPacingChecksV1.density(shots, named: Set(tempo.compactMap(\.shotId)))
+        let tempo = PlanPacingChecksV1.tempo(shots, mode: projection.mode, bpm: facts.perceivedBPM, longTakesApart: longTakesApart)
+        findings += tempo + PlanPacingChecksV1.density(shots, named: longTakesApart ? Set(tempo.compactMap(\.shotId)) : [])
         findings += PlanPictureChecksV1.variation(shots, mode: projection.mode)
         findings += PlanPictureChecksV1.redundancy(shots, mode: projection.mode)
         findings += PlanPictureChecksV1.composition(shots, mode: projection.mode)
@@ -117,12 +125,21 @@ public enum ProductionPlanAuditV1 {
         let inputs = try currentInputs(projection: projection, dataRoot: dataRoot)
         let reportReference = try ProductionPlanFilesV1.reference(PipelineLayout.sanityReportFile, dataRoot: dataRoot)
         let artifact = try SanityArtifactStore.load(dataRoot: dataRoot)
-        let actual = try run(projection: projection, inputs: inputs)
+        let isCurrent = try accepts(artifact.findings, revision: inputs.revision) {
+            try run(projection: projection, inputs: inputs, longTakesApart: $0).findings
+        }
         try PlanningValidation.require(artifact.schema == "sanity/v1" && artifact.project == projection.header.projectID
             && artifact.inputFingerprint == ProductionPlanFilesV1.fingerprint(inputs.references)
-            && artifact.findings == actual.findings && artifact.errors.isEmpty, "sanity.currentReport")
+            && isCurrent && artifact.errors.isEmpty, "sanity.currentReport")
         try ProductionPlanFilesV1.require(inputs.references + [reportReference], dataRoot: dataRoot)
         return artifact
+    }
+
+    /// A report saved before long takes were counted apart stays valid with the findings of its own calculation.
+    static func accepts(_ stored: [Finding], revision: ProductionKnowledgeRevisionV1,
+                        findings: (_ longTakesApart: Bool) throws -> [Finding]) rethrows -> Bool {
+        if revision.appliesEvidenceDoctrine, try stored == findings(true) { return true }
+        return try stored == findings(false)
     }
 
     public static func artifactReferences(projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> [CanonicalArtifactReferenceV1] {
@@ -141,9 +158,11 @@ public enum ProductionPlanAuditV1 {
         let revision: ProductionKnowledgeRevisionV1
     }
 
-    private static func run(projection: ProductionPlanProjectionV1, inputs: Inputs, shotListApproved: Bool = true) throws -> SanityReport {
+    private static func run(projection: ProductionPlanProjectionV1, inputs: Inputs, shotListApproved: Bool = true,
+                            longTakesApart: Bool? = nil) throws -> SanityReport {
         let report = try run(projection: projection, timing: inputs.timing, profileIDs: inputs.profiles, routes: inputs.routes,
-                             renderability: inputs.renderability, facts: inputs.facts)
+                             renderability: inputs.renderability, facts: inputs.facts,
+                             longTakesApart: longTakesApart ?? inputs.revision.appliesEvidenceDoctrine)
         guard inputs.revision.appliesEvidenceDoctrine else { return report }
         // The continuity plan judges the cuts it names an exception or an error for; the framing estimate stays for all others.
         let judged = Set((inputs.continuity.map { plan in

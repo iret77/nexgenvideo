@@ -21,7 +21,8 @@ CORE_SECTIONS = {
     "take": ({"generation-batch.approve", "take.record-pass", "take.save", "take.use", "take.range.play", "take.range.save",
               "take.range.add", "take.repair.save", "take.repair.continue"},
              {"inspected direction bound to submission", "real HTTP generation approved natively", "native take repair stop and rescue",
-              "native whole-take selection", "native reviewed range selected and inserted", "complete native take playback"}, ()),
+              "native whole-take selection", "native reviewed range selected and inserted", "complete native take playback",
+              "native Take Review image remains in its sheet"}, ()),
     "film": ({"production.assembly.keep", "production.assembly.rebuild", "production.assembly.build", "sequence.build",
               "sequence.play", "sequence.pause", "sequence.whole", "sequence.inspect-boundary", "sequence.adjacent",
               "sequence.record", "style.begin", "style.record", "export.start", "export.artwork.frame",
@@ -127,7 +128,8 @@ def _submission(states, lists, directory, upload=None):
             and take["shotID"] == shot and take["takeID"] == generated["takeID"] and take["output"]["sha256"] == generated["outputSHA256"]
             and package["id"] == generated.get("packageSHA256")
             and hashlib.sha256(payload["prompt"].encode()).hexdigest() == inspected["promptSHA256"]
-            and (upload is None or upload.get("audioSHA256") in [item.get("sourceSHA256") for item in payload["references"]]))
+            and (upload is None or [item.get("submittedSHA256") for item in payload["references"] if item.get("type") == "audio"]
+                 == [upload.get("audioSHA256")]))
 
 
 def _planning(section, single, lists, interactions):
@@ -186,11 +188,30 @@ def _planning(section, single, lists, interactions):
     return True
 
 
+def _take_images(states, interactions, take_id):
+    """The recorded input image opened and returned in the review sheet, then in the take workspace."""
+    from production_bible_entity_evidence import viewer_returns
+    control, image = "take.reference.open.0", states["native Take Review image remains in its sheet"].get("imageSHA256")
+    opened = [index for index, item in enumerate(interactions)
+              if item.get("kind") == "pointer" and item.get("id") == "take.workspace.references"]
+    if len(opened) != 1 or not checks.sha256_string(image):
+        return False
+    before, after = interactions[:opened[0]], interactions[opened[0]:]
+    selected = [item.get("id") for item in before if item.get("kind") == "pointer"
+                and str(item.get("id")).startswith("take.workspace.select.")]
+    try:
+        return (selected[-1:] == ["take.workspace.select." + take_id] and len(viewer_returns(before, control, image)) == 1
+                and len(viewer_returns(after, control, image)) == 1)
+    except ValueError:
+        return False
+
+
 def _take(states, directory, native, take_id):
     from production_take_repair_evidence import validate as validate_repair
     repair, ranged, whole = (states["native take repair stop and rescue"], states["native reviewed range selected and inserted"],
                              states["native whole-take selection"])
-    return (validate_repair(native, directory) and repair.get("takeID") == take_id
+    take = json.loads((directory / "owner-v2-take.json").read_text())
+    return (validate_repair(native, directory, take) and repair.get("takeID") == take_id
             and all(repair.get(key) is True for key in ("invalidLimitBlocked", "staleContinuationBlocked", "actualGenerationGuardBlocked"))
             and all(checks.sha256_string(repair.get(key)) for key in ("stopSHA256", "rescueSHA256", "reviewSHA256"))
             and repair["stopSHA256"] != repair["rescueSHA256"]
@@ -199,6 +220,7 @@ def _take(states, directory, native, take_id):
             and bool(ranged.get("reviewID")) and ranged.get("selectedRangeIDAfterUndo") == ranged["reviewID"]
             and whole.get("passes") == ["identity", "continuity", "timing", "camera", "audio", "style"]
             and whole.get("rejectedSelectionBlocked") is True
+            and _take_images(states, native["interactions"], take_id)
             and states["complete native take playback"].get("input") == "nativePointer"
             and checks.sha256_string(states["inspected direction bound to submission"].get("promptSHA256"))
             and checks.sha256_string(states["inspected direction bound to submission"].get("reviewFingerprint")))
@@ -345,13 +367,16 @@ def _musicvideo_timeline(states, directory):
         return False
     for moment in ("before", "after"):
         tracks = json.loads((directory / f"owner-v2-picture-{moment}.json").read_text())["tracks"]
-        heard = {clip["id"]: (track["id"], clip) for track in tracks if track["type"] == "audio" and not track["muted"] for clip in track["clips"]}
-        if sorted(heard) != sorted([song["clipID"], effect["clipID"]]):
+        audible = [(track["id"], clip) for track in tracks if track["type"] == "audio" and not track["muted"] for clip in track["clips"]]
+        if sorted(clip["id"] for _, clip in audible) != sorted([song["clipID"], effect["clipID"]]):
             return False
+        heard = {clip["id"]: (track, clip) for track, clip in audible}
         (song_track, song_clip), (effect_track, effect_clip) = heard[song["clipID"]], heard[effect["clipID"]]
+        # The recorded media IDs are the ones whose files the app hashed.
         if (song_track != song["canonicalTrackID"] or song_clip["startFrame"] != 0 or song_clip["trimStartFrame"] != 0
-                or effect_track != effect["trackID"]
-                or any(effect_clip[key] != effect.get(key) for key in ("startFrame", "trimStartFrame", "durationFrames", "volume"))):
+                or effect_track != effect["trackID"] or song_clip["mediaRef"] == effect_clip["mediaRef"]
+                or any(song_clip[key] != song.get(key) for key in ("mediaRef", "durationFrames", "volume"))
+                or any(effect_clip[key] != effect.get(key) for key in ("mediaRef", "startFrame", "trimStartFrame", "durationFrames", "volume"))):
             return False
     return True
 
@@ -372,7 +397,9 @@ def _musicvideo_audio(states, row):
     return (bool(song.get("startupTrackID")) and song["startupTrackID"] == song.get("canonicalTrackID") and bool(song.get("clipID"))
             and checks.sha256_string(song.get("sourceSHA256")) and song.get("startTicks") == 0 and song.get("sourceInTicks") == 0
             and type(song.get("durationTicks")) is int and song["durationTicks"] > 0 and song.get("activeAudioClipCount") == 2
+            and type(song.get("durationFrames")) is int and song["durationFrames"] > 0 and song.get("volume") == 1
             and bool(prepared.get("clipID")) and effect.get("clipID") == prepared["clipID"] and effect.get("trackID") == prepared.get("trackID")
+            and bool(prepared.get("mediaID")) and effect.get("mediaRef") == prepared["mediaID"]
             and checks.sha256_string(effect.get("sourceSHA256")) and effect["sourceSHA256"] == prepared.get("sha256")
             and effect.get("startFrame") == 0 and _ints(effect.get("trimStartFrame"), effect.get("durationFrames"))
             and effect["trimStartFrame"] > 0 and effect["durationFrames"] == 2 * effect["trimStartFrame"]
@@ -401,7 +428,7 @@ def validate_section(case, section, rows, output, scale):
     if case == "planning":
         from planning_section_evidence import validate
         return validate(section, rows, output, scale)
-    if case not in SECTIONS or section not in SECTIONS[case] or scale not in checks.SCALES:
+    if case not in SECTIONS or section not in SECTIONS[case] or scale not in checks.case_scales(case):
         return False, []
     variant = VARIANTS[case]
     workflow = "core" if variant == "core" else "musicvideo"

@@ -99,14 +99,17 @@ class MusicvideoRecordTests(unittest.TestCase):
         _, row = audio()
         states = {"original Music Video song occurs once": {"startupTrackID": "song-track", "canonicalTrackID": "song-track",
                       "clipID": "song-clip", "sourceSHA256": "b" * 64, "startTicks": 0, "sourceInTicks": 0, "durationTicks": 384000,
-                      "activeAudioClipCount": 2},
+                      "activeAudioClipCount": 2, "mediaRef": "song", "durationFrames": 192, "volume": 1.0},
                   "native Music Video audio preserved by assembly": {"clipID": "clip-1", "trackID": "track-1", "sourceSHA256": "a" * 64,
-                      "startFrame": 0, "trimStartFrame": 12, "durationFrames": 24, "volume": 10 ** (-6 / 20)}}
+                      "mediaRef": "media-1", "startFrame": 0, "trimStartFrame": 12, "durationFrames": 24, "volume": 10 ** (-6 / 20)}}
         self.assertTrue(sections._musicvideo_audio(states, row))
         for label, key, value in (("original Music Video song occurs once", "canonicalTrackID", "other"),
                                   ("original Music Video song occurs once", "activeAudioClipCount", 3),
                                   ("original Music Video song occurs once", "startTicks", 48000),
+                                  ("original Music Video song occurs once", "durationFrames", 0),
+                                  ("original Music Video song occurs once", "volume", 0.5),
                                   ("native Music Video audio preserved by assembly", "clipID", "clip-2"),
+                                  ("native Music Video audio preserved by assembly", "mediaRef", "song"),
                                   ("native Music Video audio preserved by assembly", "durationFrames", 25),
                                   ("native Music Video audio preserved by assembly", "volume", 1.0)):
             with self.subTest(label=label, key=key):

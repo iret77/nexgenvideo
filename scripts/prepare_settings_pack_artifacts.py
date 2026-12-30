@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 
+from pack_compatibility import app_version, contract, engine_contracts, runs_on, version
 from settings_baseline_pack import lower_version
 from settings_owner_acceptance import pack_metadata
 
@@ -19,12 +20,6 @@ CATALOG = "catalog.json"
 def command(arguments):
     return subprocess.run(arguments, stdin=subprocess.DEVNULL, capture_output=True,
                           text=True, check=True, timeout=90).stdout
-
-
-def version(value):
-    if not re.fullmatch(r"\d+\.\d+\.\d+", value):
-        raise ValueError("The actual pack has an invalid version")
-    return tuple(map(int, value.split(".")))
 
 
 def digest(path):
@@ -51,13 +46,17 @@ def older_entries(catalog, target_version):
                   key=lambda entry: version(entry["version"]), reverse=True)
 
 
-def select_published(entries, target, minimum_contract):
-    """The newest published pack this engine contract accepts, if any, and the newest one with an older contract."""
-    # A pack published before contracts were recorded has none.
-    contract = lambda entry: entry.get("engineContract", 0)
+def has_path(entry, target):
+    return entry.get("projectSchema") in (target["projectSchema"], *target["migratesFrom"])
+
+
+def select_published(entries, target, minimum_contract, app):
+    """The newest published pack this app can update from, if any, and the newest one only its older contract rules out."""
+    # An entry this app version does not run is refused for that reason and proves neither case.
+    entries = [entry for entry in entries if runs_on(entry, app)]
     if any(contract(entry) > target["engineContract"] for entry in entries):
         raise ValueError("A published pack below the target needs a newer engine contract")
-    accepted = [entry for entry in entries if contract(entry) >= minimum_contract]
+    accepted = [entry for entry in entries if contract(entry) >= minimum_contract and has_path(entry, target)]
     refused = [entry for entry in entries if contract(entry) < minimum_contract]
     if not refused:
         raise ValueError("No published pack has an older engine contract for the refusal case")
@@ -65,7 +64,7 @@ def select_published(entries, target, minimum_contract):
 
 
 def require_startable(baseline, target):
-    if baseline["projectSchema"] not in (target["projectSchema"], *target["migratesFrom"]):
+    if not has_path(baseline, target):
         raise ValueError("The baseline project schema has no path to the target")
 
 
@@ -102,10 +101,7 @@ def main():
     if (target["id"] != "musicvideo" or target["projectSchema"] != "musicvideo/3.0.0"
             or any(target[key] != manifest[key] for key in ("id", "version", "projectSchema", "minAppVersion", "migratesFrom"))):
         raise ValueError("The actual CI target does not match the current Musicvideo source declaration")
-    match = re.search(r"public static let minimumCompatible = (\d+)",
-                      (ROOT / "Engine/Sources/NexGenEngine/Packs/EngineContract.swift").read_text())
-    if not match:
-        raise ValueError("The source has no explicit minimum pack contract")
+    minimum_contract, _ = engine_contracts()
 
     def fetch(name):
         asset = release_asset(release, name)
@@ -120,13 +116,14 @@ def main():
         asset, archive = fetch(f"musicvideo-{entry['version']}.ngvpack.zip")
         pack = pack_metadata(archive)
         if (digest(archive) != entry["sha256"] or pack["id"] != target["id"] or pack["version"] != entry["version"]
-                or pack["engineContract"] != entry.get("engineContract", 0)):
+                or pack["engineContract"] != contract(entry)
+                or any(pack[key] != entry.get(key) for key in ("projectSchema", "minAppVersion"))):
             raise ValueError("The published catalog entry and the actual pack disagree")
         return asset, archive, pack
 
     release = json.loads(command(["gh", "api", f"repos/{REPOSITORY}/releases/tags/{TAG}"]))
     catalog = json.loads(fetch(CATALOG)[1].read_text())
-    accepted, older = select_published(older_entries(catalog, target["version"]), target, int(match.group(1)))
+    accepted, older = select_published(older_entries(catalog, target["version"]), target, minimum_contract, app_version())
     refused_asset, refused_zip, refused = fetch_pack(older)
     if accepted:
         asset, baseline_zip, baseline = fetch_pack(accepted)

@@ -27,18 +27,19 @@ struct BriefPresentationTests {
     }
 
     @Test func readableEditingDoesNotCreateAnUnappliedChange() {
-        #expect(BriefPresentation.missionDisplay("single_release") == "Single release")
-        #expect(BriefPresentation.editedMission("Single release", current: "single_release") == "single_release")
-        #expect(BriefPresentation.missionEdits("single_release", mission: "single_release", other: nil).isEmpty)
-        #expect(BriefPresentation.missionEdits("Social post", mission: "other", other: "Social post").isEmpty)
+        #expect(BriefPresentation.missionDisplay(.listed("single_release")) == "Single release")
+        #expect(BriefPresentation.editedMission("Single release", current: .listed("single_release")) == .listed("single_release"))
+        #expect(BriefPresentation.missionEdits(.listed("single_release"), mission: "single_release", other: nil).isEmpty)
+        #expect(BriefPresentation.missionEdits(.own("Social post"), mission: "other", other: "Social post").isEmpty)
         #expect(BriefPresentation.missionEdits(BriefPresentation.missionDraft("other", other: nil), mission: "other", other: nil).isEmpty)
         #expect(BriefPresentation.choice("section") == "Per song section")
         #expect(BriefPresentation.choices(["ironic", "other"], other: "Warm ending") == "Ironic, Warm ending")
     }
 
-    @Test(arguments: ["McQueen's iPhone premiere", "generic", "other", "live_action_realistic cut"])
+    @Test(arguments: ["McQueen's iPhone premiere", "generic", "other", "live_action_realistic cut", "demo"])
     func aCustomMissionKeepsItsTextWhileItIsTyped(_ text: String) {
-        #expect(BriefPresentation.missionDisplay(BriefPresentation.editedMission(text, current: "single_release")) == text)
+        #expect(BriefPresentation.missionDisplay(BriefPresentation.editedMission(text, current: .listed("single_release"))) == text)
+        #expect(BriefPresentation.missionDisplay(BriefPresentation.editedMission(text, current: .own("Gallery loop"))) == text)
     }
 
     @Test func aMissionEditNamesOnlyTheFieldItChanges() throws {
@@ -53,6 +54,8 @@ struct BriefPresentationTests {
         }
         let own = try #require(try command(#"{"mission":"other","mission_other":"Gallery loop"}"#, typing: "Gallery Loop II"))
         #expect(own.contains(#"brief: mission_other → "Gallery Loop II"."#))
+        let spelled = try #require(try command(#"{"mission":"other","mission_other":"Gallery loop"}"#, typing: "demo"))
+        #expect(spelled.contains(#"brief: mission_other → "demo"."#))
         let listed = try #require(try command(#"{"mission":"other","mission_other":"Gallery loop"}"#, typing: "Social post"))
         #expect(listed.contains(#"brief: mission → "social_post"."#))
         let custom = try #require(try command(#"{"mission":"single_release"}"#, typing: "Gallery loop"))

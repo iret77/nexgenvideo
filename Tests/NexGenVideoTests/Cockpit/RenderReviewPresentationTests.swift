@@ -26,6 +26,13 @@ struct RenderReviewPresentationTests {
             review: .init(shotID: "opening", evidence: evidence, conditioning: conditioning))
     }
 
+    @Test func theStartHintNamesTheActionThatIsShown() {
+        #expect(Presentation.startHint(.idle, isResume: false).hasPrefix("Start below"))
+        #expect(Presentation.startHint(.awaitingApproval, isResume: false).hasPrefix("Start review above"))
+        #expect(Presentation.startHint(.awaitingApproval, isResume: true).hasPrefix("Resume review above"))
+        #expect(!Presentation.startHint(.running, isResume: false).contains("Start"))
+    }
+
     @Test func redIsExactlyWhatKeepsTheReviewFromBeingApproved() {
         func weight(_ kind: RenderReviewV1.Finding.Kind, accepted: Bool = false, origin: Presentation.Row.Origin = .recorded) -> Presentation.Row.Weight {
             Presentation.Row(finding: finding("f", kind, shots: ["opening"], accepted: accepted), origin: origin).weight

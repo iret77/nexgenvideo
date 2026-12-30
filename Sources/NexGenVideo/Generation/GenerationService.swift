@@ -90,7 +90,7 @@ final class GenerationService {
     private var batchResumeTasks: [String: Task<Void, Error>] = [:]
     var reconciliation = ProviderRunReconciliation()
     /// Provider receipts whose write failed; retried before the run closes.
-    private var pendingReceipts: [String: (authorization: GenerationAuthorization, requestID: String, resumable: Bool)] = [:]
+    private var pendingReceipts: [String: (authorization: GenerationAuthorization, requestID: String, resumable: Bool, jobIDs: [String])] = [:]
     /// Batch transactions a provider's content check refused in this session; settling their items reads them.
     var refusedTransactions: Set<String> = []
     var lastReconciliation: [URL: Date] = [:]
@@ -1315,6 +1315,7 @@ final class GenerationService {
         authorization: GenerationAuthorization,
         providerRequestId: String,
         resumable: Bool = false,
+        jobIDs: [String] = [],
         editor: EditorViewModel
     ) -> Bool {
         do {
@@ -1332,7 +1333,7 @@ final class GenerationService {
             }
             if let transactionID = authorization.transactionId {
                 try authorization.batchItem?.recordProviderRequest(transactionID: transactionID,
-                    requestID: providerRequestId, resumable: resumable, editor: editor)
+                    requestID: providerRequestId, resumable: resumable, jobIDs: jobIDs, editor: editor)
                 pendingReceipts.removeValue(forKey: transactionID)
             }
             return true
@@ -1340,7 +1341,7 @@ final class GenerationService {
             if authorization.batchItem != nil {
                 do {
                     try GenerationExecutionAuthorityStore.live().recordAcceptedRequest(authorization: authorization,
-                        requestID: providerRequestId, resumable: resumable)
+                        requestID: providerRequestId, resumable: resumable, jobIDs: jobIDs)
                     if let transactionID = authorization.transactionId { pendingReceipts.removeValue(forKey: transactionID) }
                     return true
                 } catch {
@@ -1351,7 +1352,7 @@ final class GenerationService {
                 "could not record provider request \(providerRequestId): \(error.localizedDescription)"
             )
             if let transactionID = authorization.transactionId {
-                pendingReceipts[transactionID] = (authorization, providerRequestId, resumable)
+                pendingReceipts[transactionID] = (authorization, providerRequestId, resumable, jobIDs)
             }
             return false
         }
@@ -1368,7 +1369,7 @@ final class GenerationService {
                   pending.authorization.projectMutationScope.map({ (try? $0.requireCurrent(editor: editor)) != nil }) ?? true
             else { continue }
             if markSubmitted(authorization: pending.authorization, providerRequestId: pending.requestID,
-                resumable: pending.resumable, editor: editor) {
+                resumable: pending.resumable, jobIDs: pending.jobIDs, editor: editor) {
                 written += 1
             }
         }
@@ -1379,7 +1380,7 @@ final class GenerationService {
     private func retryPendingReceipt(for transactionID: String?, editor: EditorViewModel) {
         guard let transactionID, let pending = pendingReceipts[transactionID] else { return }
         markSubmitted(authorization: pending.authorization, providerRequestId: pending.requestID,
-            resumable: pending.resumable, editor: editor)
+            resumable: pending.resumable, jobIDs: pending.jobIDs, editor: editor)
     }
 
     func failSubmittedJob(
@@ -1732,6 +1733,8 @@ final class GenerationService {
                 try authorization.projectMutationScope?.requireCurrent(editor: editor)
             }
             try authorization.requireCurrentSource()
+            // The upload took time in which another request may have been refused.
+            try requireApprovalSinceRefusal(genInput: genInput, authorization: authorization, editor: editor)
             Log.generation.notice(
                 "MCP submit provider=\(provider.rawValue) tool=\(tool.name) model=\(modelParam ?? "<implicit>") fields=\(arguments.keys.sorted().joined(separator: ","))"
             )
@@ -1837,6 +1840,7 @@ final class GenerationService {
             authorization: authorization,
             providerRequestId: receipt.requestID,
             resumable: receipt.resumable,
+            jobIDs: jobIDs.filter { !$0.isEmpty },
             editor: editor
         ) {
             state.recordReceipt()
@@ -2122,6 +2126,7 @@ final class GenerationService {
                 try await GenerationPackageInputs.requireCurrentReferences(package: package, editor: editor)
                 try authorization.projectMutationScope?.requireCurrent(editor: editor)
             }
+            try requireApprovalSinceRefusal(genInput: placeholders.first?.generationInput, authorization: authorization, editor: editor)
         } catch {
             return failBeforeSubmission(
                 placeholders, error.localizedDescription,

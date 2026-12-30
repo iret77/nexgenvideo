@@ -208,14 +208,21 @@ struct GenerationExecutionAuthorityStore: Sendable {
             .sorted { $0.journal.approvedAt < $1.journal.approvedAt }
     }
 
-    /// Only the records that hold a refused item; the others are not decoded.
-    func refusedRecords(projectKey: String) throws -> [Record] {
+    /// Only the records that hold a refused item are verified; `readable` names every other batch whose record can be read.
+    func refusedRecords(projectKey: String) throws -> (records: [Record], readable: Set<String>, unreadable: Int) {
         let folder = try projectFolder(projectKey)
-        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
-        return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            .filter { !$0.lastPathComponent.hasPrefix(".") }
-            .filter { try GenerationBatchJournal.mentionsRefusal(Data(contentsOf: $0.appendingPathComponent("record.json"))) }
-            .map { try state(projectKey: projectKey, batchID: $0.lastPathComponent) }
+        guard FileManager.default.fileExists(atPath: folder.path) else { return ([], [], 0) }
+        var records: [Record] = [], readable: Set<String> = [], unreadable = 0
+        for batch in try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            where !batch.lastPathComponent.hasPrefix(".") {
+            let id = batch.lastPathComponent
+            switch GenerationBatchJournal.mentionsRefusal(try Data(contentsOf: batch.appendingPathComponent("record.json")), inRecord: true) {
+            case true?: records.append(try state(projectKey: projectKey, batchID: id))
+            case false?: readable.insert(id)
+            case nil: unreadable += 1
+            }
+        }
+        return (records, readable, unreadable)
     }
 
     func update(expected: Record, journal: GenerationBatchJournal,
@@ -281,7 +288,8 @@ struct GenerationExecutionAuthorityStore: Sendable {
     }
 
     @discardableResult
-    func recordAcceptedRequest(authorization: GenerationAuthorization, requestID: String, resumable: Bool) throws -> Record {
+    func recordAcceptedRequest(authorization: GenerationAuthorization, requestID: String, resumable: Bool,
+                               jobIDs: [String] = []) throws -> Record {
         guard let batchItem = authorization.batchItem, let package = authorization.generationPackage,
               let transactionID = authorization.transactionId, !requestID.isEmpty,
               authorization.target == package.payload.target else {
@@ -299,7 +307,7 @@ struct GenerationExecutionAuthorityStore: Sendable {
         }
         var journal = current.journal
         try journal.recordProviderRequest(itemID: batchItem.itemID, transactionID: transactionID,
-            requestID: requestID, resumable: resumable)
+            requestID: requestID, resumable: resumable, jobIDs: jobIDs)
         let events: [GenerationSpendEvent] = submitted.isEmpty ? [GenerationSpendEvent(
             transactionId: transactionID, kind: .submitted, model: authorization.target.modelId,
             provider: authorization.target.provider, transport: authorization.target.transport,

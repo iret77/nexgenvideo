@@ -849,16 +849,26 @@ struct StoryboardSketchRequestTests {
         try #require(!prepared.isError, "\(ToolHarness.textOf(prepared))")
         let package = try #require(editor.generationBatchCoordinator.pending?.payload.items.first).package
 
-        // The completed host generation of that request, without a provider.
+        let media = try await completedGeneration(package, id: "generated-sketch", editor: editor)
+
+        let anotherMoment = GateBlocked("This image was generated for another Storyboard moment or story action. Generate this moment's own sketch, then assign it.")
+        let path = try #require(other["storyboardCompileReceipt"] as? String)
+        #expect(throws: anotherMoment) {
+            try PipelineStoryboardSketchGeneration.assign(media: media, compilationPath: path, expectedFingerprint: board.fingerprint, editor: editor)
+        }
+    }
+
+    /// The completed host generation of a prepared request, without a provider.
+    private func completedGeneration(_ package: GenerationPackageV1, id: String, editor: EditorViewModel) async throws -> MediaAsset {
         try package.persist(editor: editor)
         var input = package.payload.generationInput
         input.generationPackageID = package.id
         input.spendTransactionId = "sketch"
         input.createdAt = Date()
-        let url = try #require(editor.workingRoot).appendingPathComponent(Project.mediaDirectoryName).appendingPathComponent("sketch.png")
+        let url = try #require(editor.workingRoot).appendingPathComponent(Project.mediaDirectoryName).appendingPathComponent(id + ".png")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Fixture.imageBytes(index: 0).write(to: url)
-        let media = MediaAsset(id: "generated-sketch", url: url, type: .image, name: "Sketch", generationInput: input)
+        let media = MediaAsset(id: id, url: url, type: .image, name: "Sketch", generationInput: input)
         editor.mediaAssets.append(media)
         let target = package.payload.target
         editor.generationLog.entries.append(.init(model: input.model, costCredits: nil, createdAt: input.createdAt, spendTransactionId: "sketch"))
@@ -867,12 +877,72 @@ struct StoryboardSketchRequestTests {
                 provider: target.provider, transport: target.transport, endpoint: target.endpoint, generationPackageID: package.id))
         }
         try await GenerationOutputReceipt.record(asset: media, editor: editor)
+        return media
+    }
 
-        let anotherMoment = GateBlocked("This image was generated for another Storyboard moment or story action. Generate this moment's own sketch, then assign it.")
-        let path = try #require(other["storyboardCompileReceipt"] as? String)
-        #expect(throws: anotherMoment) {
-            try PipelineStoryboardSketchGeneration.assign(media: media, compilationPath: path, expectedFingerprint: board.fingerprint, editor: editor)
+    @Test func anAssignedSketchReopensWhileTheBibleImageOfItsRequestIsChanged() async throws {
+        let followUps = HostFollowUps()
+        let context = try await Fixture.makeScript(agentService: AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,
+            embeddedHostFollowUpSender: followUps.send, runtimeReadinessOverride: { nil }))
+        defer { context.document.close() }
+        try await Fixture.approve("script", in: context)
+        _ = try await OwnerFlowData.writeStoryboard(in: context, variant: .core)
+        try await Fixture.approve("storyboard", in: context)
+        _ = try await Fixture.writeShotPlanning(in: context, continuity: { OwnerFlowData.continuity($0, variant: .core) })
+        try await Fixture.approve("shot_planning", in: context)
+        try await Fixture.writeBible(in: context)
+        try await OwnerFlowData.writeTypedEntities(in: context, sheet: try await OwnerFlowData.importedSheet(in: context))
+        try await OwnerFlowData.prepareReferences(in: context)
+        try await OwnerFlowData.resolveObligations(in: context, includingLook: true)
+        try await Fixture.approve("bible", in: context)
+
+        let editor = context.editor, root = context.dataRoot
+        let catalog = ModelCatalog()
+        let entries = FalModelRegistry.liveEntries(availableModelIds: ["fal-ai/nano-banana-2", "fal-ai/nano-banana-2/edit"])
+            .filter { $0.kind == .image }
+        catalog.load(entries: entries)
+        catalog.applyDiscovered(entries, for: .fal)
+        let executor = ToolExecutor(editor: editor,
+            providerActivation: { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) },
+            modelCatalog: catalog, catalogReadiness: { true }, catalogDiscoveryProgress: { .idle }, modelAvailability: ModelAvailabilityGate(),
+            isModelEnabled: { _ in true }, modelSetupChoices: { ModelSetupChoices() },
+            generationQuoteLoader: { _, _ in GenerationPackageFixture.money(0.1) })
+        editor.setPreferredModel("fal-ai/nano-banana-2", for: .imageConcept)
+        let board = try PlanningWriterIO.sketchedStoryboard(dataRoot: root)
+        let shot = try #require(board.timing.shots.first)
+        let result = await executor.execute(name: "compile_storyboard_sketch", args: ["shot_id": shot.id, "moment_id": "moment-1",
+            "expected_fingerprint": board.fingerprint])
+        try #require(!result.isError, "\(ToolHarness.textOf(result))")
+        let compiled = try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(result).utf8)) as? [String: Any])
+        let receipt = try #require(compiled["storyboardCompileReceipt"] as? String)
+        let request: [String: Any] = ["prompt": try #require(compiled["compiledPrompt"]), "compileToken": try #require(compiled["compileToken"]),
+            "shotId": "none", "storyboardCompileReceipt": receipt, "aspectRatio": "16:9", "numImages": 1]
+        let prepared = await executor.execute(name: "prepare_generation_batch", args: ["requestID": UUID().uuidString,
+            "items": [["tool": "generate_image", "purpose": "Shot 1, moment 1", "request": request]]])
+        try #require(!prepared.isError, "\(ToolHarness.textOf(prepared))")
+        let package = try #require(editor.generationBatchCoordinator.pending?.payload.items.first).package
+        let sent = try #require(package.payload.generationInput.frameReferencePlan?.bindings.first)
+        #expect(sent.entityID == ProductionBibleEntityAcceptance.performerID)
+        editor.generationBatchCoordinator.decline(editor: editor)
+
+        let media = try await completedGeneration(package, id: "performer-sketch", editor: editor)
+        try await ImageVerdictFixture.recordMatches([(media: media.id,
+            subject: .init(kind: .sketch, entityID: "moment-1", name: "moment-1"))], in: context)
+        func assigned(_ board: StoryboardBundleSnapshot) -> StoryboardTimingV1.SketchAsset? {
+            board.timing.shots.first?.moments.first { $0.id == "moment-1" }?.asset
         }
+        let accepted = try PipelineStoryboardSketchGeneration.assign(media: media, compilationPath: receipt,
+            expectedFingerprint: board.fingerprint, editor: editor)
+        let sketch = try #require(assigned(accepted))
+
+        let sheet = try ProjectLocalFile.resolve(sent.path, dataRoot: root)
+        let approved = try Data(contentsOf: sheet)
+        try Fixture.imageBytes(index: 0).write(to: sheet)
+        let changed = try PlanningWriterIO.sketchedStoryboard(dataRoot: root)
+        #expect(assigned(changed) == nil)
+        #expect(changed.sketchProblems["moment-1"] == nil)
+        try approved.write(to: sheet)
+        #expect(try assigned(PlanningWriterIO.sketchedStoryboard(dataRoot: root)) == sketch)
     }
 
     @Test func aPreparedSketchIsNotSentOnceTheUserChoseThatMomentsImage() async throws {

@@ -383,16 +383,21 @@ enum PipelineShotPlanningPromotionStore {
             at: ShotPlanningPromotionV1.versionPath(value.header.revision), dataRoot: dataRoot)
         guard value == version, value.header.revision == projection.header.revision else { throw changed() }
         guard let bible = try loadBible(dataRoot: dataRoot) else { throw GateBlocked("The production Bible is missing.") }
-        let graph = try plannedGraph(promotion: value, dataRoot: dataRoot)
+        let graph = try decode(AssetGraphV1.self, reference: value.assetGraph, dataRoot: dataRoot)
+        let damaged = try AssetGraphValidatorV1.damagedAssetIDs(graph, dataRoot: dataRoot)
+        let damagedPaths = Set(graph.assets.filter { damaged.contains($0.id) }.map(\.path))
+        var stale = Set(projection.shots.map(\.id).filter { id in
+            projection.source(for: id).map { damagedPaths.contains($0.path) } == true
+                || (try? plannedDemands(for: id, promotion: value, dataRoot: dataRoot))?.demands.contains { damaged.contains($0.assetID) } == true
+        })
         var musicvideo: MusicvideoProductionExtensionV2?
         if projection.executionPlan.extensionReferences.contains(where: { $0.id == MusicvideoProductionExtensionV2.artifactID }) {
             // Without the song plan no shot's inputs can be compared.
             guard let current = try? MusicvideoProductionExtensionStoreV2.requireCurrent(projection: projection, dataRoot: dataRoot) else {
-                return (value, [])
+                return (value, stale)
             }
             musicvideo = current
         }
-        var stale = Set<String>()
         for (shot, intent) in zip(projection.shots, draft.shots) {
             do {
                 try requirePlannedInputs(shot: shot, intent: intent, projection: projection, promotion: value, graph: graph,

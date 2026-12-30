@@ -4,6 +4,7 @@ public typealias BiblePlanningEvidenceReferences = @Sendable (Bible, URL) throws
 
 /// Phase artifact paths of one synchronous read pass. A phase's artifacts are read and checked once per pass; every
 /// snapshot looks for the optional files again and hashes each file, so a change inside the pass changes the fingerprint.
+/// A listing is read again when a file it was built around appeared or disappeared.
 public final class ProductionPlanningLineagePathMemo: @unchecked Sendable {
     private let lock = NSLock()
     private var listings: [String: ProductionPlanningLineageV2.PathListing] = [:]
@@ -13,7 +14,7 @@ public final class ProductionPlanningLineagePathMemo: @unchecked Sendable {
     func listing(profile: String, phase: String, dataRoot: URL,
                  compute: () throws -> ProductionPlanningLineageV2.PathListing) throws -> ProductionPlanningLineageV2.PathListing {
         let key = profile + "\u{0}" + dataRoot.standardizedFileURL.path + "\u{0}" + phase
-        if let cached = lock.withLock({ listings[key] }) { return cached }
+        if let cached = lock.withLock({ listings[key] }), cached.isCurrent(dataRoot: dataRoot) { return cached }
         let value = try compute()
         lock.withLock { listings[key] = value }
         return value
@@ -104,6 +105,17 @@ public enum ProductionPlanningLineageV2 {
     struct PathListing: Sendable {
         var required: [String]
         var optional: [String] = []
+        /// Files whose presence decided what the listing holds, with that presence.
+        var decidedBy: [String: Bool] = [:]
+
+        static func presence(_ paths: [String], dataRoot: URL) -> [String: Bool] {
+            Dictionary(paths.map { ($0, FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent($0).path)) },
+                       uniquingKeysWith: { first, _ in first })
+        }
+
+        func isCurrent(dataRoot: URL) -> Bool {
+            Self.presence(Array(decidedBy.keys), dataRoot: dataRoot) == decidedBy
+        }
 
         func existing(dataRoot: URL) throws -> [String] {
             let paths = required + optional.filter { FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent($0).path) }
@@ -117,6 +129,7 @@ public enum ProductionPlanningLineageV2 {
                                         bibleEvidenceReferences: BiblePlanningEvidenceReferences?) throws -> PathListing {
         var paths: [String]
         var optional: [String] = []
+        var decidedBy: [String: Bool] = [:]
         switch phase {
         case "project_init": paths = [PipelineLayout.projectFile]
         case "brief":
@@ -129,6 +142,7 @@ public enum ProductionPlanningLineageV2 {
         case "production_design":
             let design = try YAMLArtifactStore(dataRoot: dataRoot).load(ProductionDesign.self, at: PipelineLayout.productionDesignFile)
             try design.validate()
+            decidedBy = PathListing.presence([ProductionSpatialInventoryV1.directory], dataRoot: dataRoot)
             let spatial = try ProductionSpatialInventoryV1.loadIfPresent(dataRoot: dataRoot)
             paths = [PipelineLayout.productionDesignFile] + design.refs.map(\.path)
                 + (design.lightingAnchor.isEmpty ? [] : [design.lightingAnchor])
@@ -155,6 +169,7 @@ public enum ProductionPlanningLineageV2 {
             for reference in evidence {
                 _ = try ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: dataRoot)
             }
+            decidedBy = PathListing.presence([BibleReferenceLineageV1.path], dataRoot: dataRoot)
             paths = evidence.map(\.path) + [PipelineLayout.bibleFile] + BibleViewProvenanceRequirementsV1.make(bible: bible).map(\.path)
                 + (BibleReferenceLineageV1.isEnabled(dataRoot: dataRoot) ? BibleReferenceLineageV1.referenceImagePaths(bible) : [])
             optional = [PipelineLayout.assetProofFile(scope: "bible"), PipelineLayout.bibleIdentityVariantsFile,
@@ -172,8 +187,12 @@ public enum ProductionPlanningLineageV2 {
                 ShotPlanningPromotionV1.versionPath(promotion.header.revision)] + projection.header.inputs.map(\.path)
                 + projection.sourceBindings.map(\.path) + [projection.executionPlan.creativeContext.path]
                 + projection.executionPlan.extensionReferences.map(\.path) + promotion.artifactReferences.map(\.path)
+            decidedBy = PathListing.presence(SceneContinuityPlanStoreV1.possiblePaths(projection: projection), dataRoot: dataRoot)
             paths += try SceneContinuityPlanStoreV1.artifactPaths(projection: projection, dataRoot: dataRoot)
-        case "sanity": paths = [PipelineLayout.sanityReportFile] + (try ProductionPlanAuditV1.artifactReferences(projection: projection(dataRoot: dataRoot), dataRoot: dataRoot)).map(\.path)
+        case "sanity":
+            let projection = try projection(dataRoot: dataRoot)
+            decidedBy = PathListing.presence(SceneContinuityPlanStoreV1.possiblePaths(projection: projection), dataRoot: dataRoot)
+            paths = [PipelineLayout.sanityReportFile] + (try ProductionPlanAuditV1.artifactReferences(projection: projection, dataRoot: dataRoot)).map(\.path)
         case "frames":
             let frames = try loadFramesManifest(dataRoot: dataRoot)
             paths = [PipelineLayout.framesManifestFile] + frames.shots.flatMap(\.frames).map(\.path)
@@ -187,9 +206,13 @@ public enum ProductionPlanningLineageV2 {
                     for input in receipt.inputs { _ = try ProjectLocalFile.requireHash(input.sha256, at: input.path, dataRoot: dataRoot) }
                     paths += [receiptPath, FrameReferenceUsageStoreV1.path(shotID: shot.shotId, role: frame.role)] + receipt.inputs.map(\.path)
                     let image = try ProjectLocalFile.resolve(frame.path, dataRoot: dataRoot), sha256 = try FileDigest.sha256(of: image)
-                    optional += FrameAuditFile.allCases.map {
-                        $0.path(shotId: shot.shotId, role: frame.role, image: image, sha256: sha256, dataRoot: dataRoot)
+                    func file(_ kind: FrameAuditFile) -> String {
+                        kind.path(shotId: shot.shotId, role: frame.role, image: image, sha256: sha256, dataRoot: dataRoot)
                     }
+                    let evidence = file(.evidence)
+                    decidedBy.merge(PathListing.presence([evidence], dataRoot: dataRoot)) { _, new in new }
+                    optional += FrameAuditFile.allCases.map(file)
+                        + (try FrameAuditEvidenceV1.loadIfPresent(at: evidence, dataRoot: dataRoot)?.paths ?? [])
                 }
             }
         case "render_review":
@@ -202,7 +225,7 @@ public enum ProductionPlanningLineageV2 {
                 + manifest.entries.values.compactMap(\.output)
         default: throw ProductionPlanningError.invalid("lineage.phase")
         }
-        return PathListing(required: paths, optional: optional)
+        return PathListing(required: paths, optional: optional, decidedBy: decidedBy)
     }
 
     public static func script(dataRoot: URL) throws -> ScriptV1 {
@@ -230,10 +253,13 @@ public enum ProductionPlanningLineageV2 {
         let directory = dataRoot.appendingPathComponent("shotlist")
         let values = try directory.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard values.isDirectory == true, values.isSymbolicLink != true else { throw ProductionPlanningError.invalid("productionPlan.directory") }
-        return try FileManager.default.contentsOfDirectory(atPath: directory.path).compactMap { name -> Int? in
-            guard name.hasPrefix("v"), name.hasSuffix(".v5.yaml") else { return nil }
-            return Int(name.dropFirst().dropLast(".v5.yaml".count))
-        }.filter { $0 > 0 }.max()
+        return try FileManager.default.contentsOfDirectory(atPath: directory.path).compactMap { projectionRevision(filename: $0) }.max()
+    }
+
+    static func projectionRevision(filename: String) -> Int? {
+        guard filename.hasPrefix("v"), filename.hasSuffix(".v5.yaml"),
+              let revision = Int(filename.dropFirst().dropLast(".v5.yaml".count)), revision > 0 else { return nil }
+        return revision
     }
 
     public static func projection(dataRoot: URL) throws -> ProductionPlanProjectionV1 {

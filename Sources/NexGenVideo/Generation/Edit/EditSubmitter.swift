@@ -206,6 +206,7 @@ enum EditSubmitter {
         replacementTarget: GenerationClipReplacement.Snapshot? = nil,
         services: GenerationPanelServices = .live
     ) async throws -> String? {
+        let approvedAt = Date()
         let services = services.scoped(to: editor)
         await services.awaitModelIndex()
         guard let stored = asset.generationInput else { throw RerunError.notGenerated }
@@ -296,6 +297,7 @@ enum EditSubmitter {
             let billedSeconds = videoDuration.seconds ?? max(1, gen.duration)
             let authorization = try await authorizeRerun(
                 gen: gen,
+                approvedAt: approvedAt,
                 modality: .video,
                 durationSeconds: Double(max(1, billedSeconds)),
                 generateAudio: generateAudio,
@@ -355,6 +357,7 @@ enum EditSubmitter {
             }
             let authorization = try await authorizeRerun(
                 gen: gen,
+                approvedAt: approvedAt,
                 modality: .image,
                 outputCount: count,
                 referenceCount: refCount,
@@ -432,6 +435,7 @@ enum EditSubmitter {
             }
             let authorization = try await authorizeRerun(
                 gen: gen,
+                approvedAt: approvedAt,
                 modality: .audio,
                 durationSeconds: params.durationSeconds.map(Double.init),
                 editor: editor,
@@ -506,6 +510,7 @@ enum EditSubmitter {
 
     private static func authorizeRerun(
         gen: GenerationInput,
+        approvedAt: Date,
         modality: GenerationRequest.Modality,
         durationSeconds: Double? = nil,
         outputCount: Int = 1,
@@ -516,7 +521,7 @@ enum EditSubmitter {
         target: ResolvedGenerationTarget? = nil
     ) async throws -> GenerationAuthorization {
         do {
-            return try await GenerationBudgetGuard.authorize(
+            var authorization = try await GenerationBudgetGuard.authorize(
                 input: GenerationPricingInput(
                     modelId: gen.model,
                     modality: modality,
@@ -534,6 +539,8 @@ enum EditSubmitter {
                 editor: editor,
                 quoteLoader: quoteLoader
             )
+            authorization.approvedAt = approvedAt
+            return authorization
         } catch {
             throw RerunError.budget(error.localizedDescription)
         }

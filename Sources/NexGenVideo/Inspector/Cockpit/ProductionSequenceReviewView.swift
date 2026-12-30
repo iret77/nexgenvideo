@@ -449,7 +449,7 @@ struct ProductionSequenceReviewView: View {
         let previousInput = snapshot?.input
         let previousFindings = findings
         let previousCoverage = musicObservations
-        let previousCuts = draft.cuts
+        let previousCuts = draft.cuts, previousMirrors = draft.mirrors
         player?.pause(); busyLabel = String(localized: "Preparing film review…"); busy = true; stale = true; message = nil
         Task {
             defer { if operationID == operation { busy = false } }
@@ -472,7 +472,7 @@ struct ProductionSequenceReviewView: View {
                     if previousInput == value.input, row.verdict == .open { row.observation = previousCuts.first { $0.cut == row.cut }?.observation ?? "" }
                     return row
                 }
-                draft.mirrors = value.mirrors
+                draft.mirrors = ProductionCutChecksV1.mirrors(value.mirrors, keeping: previousInput == value.input ? previousMirrors : [])
                 var retained = Dictionary(uniqueKeysWithValues: (recorded?.1.writtenFindings ?? []).map { ($0.id, $0) })
                 if previousInput == value.input { for finding in previousFindings where retained[finding.id] == nil { retained[finding.id] = finding } }
                 findings = retained.values.sorted { $0.id < $1.id }

@@ -121,11 +121,16 @@ struct AgentResultSummary: Equatable, Sendable {
         return AgentResultSummary(title: title, outcome: outcome, facts: facts)
     }
 
-    /// Approval wording stays visible after the approval, so only a given approval ("approved") may be named.
+    /// Approval wording stays visible after the approval, so only a given approval ("approved", "approval recorded") may be named.
     static func requestsApproval(_ text: String) -> Bool {
-        let request = #"\bapprov(?!ed\b)\w*|\b(?:not|un|yet to be|awaiting|pending)\W*(?:yet\W*)?approved\b"#
-            + #"|\b(?:to|must|should|can)\s+be\s+(?:approved|signed\W?off)\b|\bsign\W?off\b|\bsign\s+(?:this|that|it|them|(?:the|your)\s+[\w-]+)\s+off\b"#
-            + #"|\b(?:awaiting|waiting\s+(?:for|on)|await|awaits)\s+(?:you|the\s+user)\b|\b(?:awaiting|awaits?)\s+(?:(?:a|the|your|final)\s+)?(?:ok|okay|go-ahead|review|decision|confirmation)\b"#
+        let given = #"als?(?:\s+(?:is|was|has\s+been))?\s+(?:recorded|completed?|given|granted|confirmed|received|saved)\b(?!\s*\?)"#
+        let request = [
+            #"\bapprov(?!ed\b|\#(given))\w*"#,
+            #"\b(?:no|missing|await|awaits|awaiting|waiting\s+(?:for|on)|pending|needs?|requires?|until|once|before|after|if|when)\s+(?:[\w-]+\s+){0,2}approvals?\b"#,
+            #"\b(?:not|un|yet to be|awaiting|pending)\W*(?:yet\W*)?approved\b"#,
+            #"\b(?:to|must|should|can)\s+be\s+(?:approved|signed\W?off)\b|\bsign\W?off\b|\bsign\s+(?:this|that|it|them|(?:the|your)\s+[\w-]+)\s+off\b"#,
+            #"\b(?:awaiting|waiting\s+(?:for|on)|await|awaits)\s+(?:you|the\s+user)\b|\b(?:awaiting|awaits?)\s+(?:(?:a|the|your|final)\s+)?(?:ok|okay|go-ahead|review|decision|confirmation)\b"#,
+        ].joined(separator: "|")
         return text.range(of: request, options: [.regularExpression, .caseInsensitive]) != nil
     }
 

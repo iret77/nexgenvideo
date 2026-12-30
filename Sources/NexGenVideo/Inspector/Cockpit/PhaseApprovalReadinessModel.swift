@@ -113,7 +113,7 @@ final class PhaseApprovalReadinessModel {
 
     private static func shownVerdict(_ verdict: PhaseApprovalVerdict, phase: String, rewind: Bool,
                                      editor: EditorViewModel) -> PhaseApprovalVerdict {
-        guard verdict == .ready, !rewind, let block = editor.shownTreatmentBlock(phase: phase) else { return verdict }
+        guard verdict == .ready, !rewind, let block = editor.shownDocumentBlock(phase: phase) else { return verdict }
         return .blocked(block)
     }
 

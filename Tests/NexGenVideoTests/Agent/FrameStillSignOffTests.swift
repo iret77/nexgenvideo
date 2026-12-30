@@ -204,7 +204,17 @@ struct FrameStillSignOffTests {
         let receiptID = try #require(stored.checks[FrameObservationStoreV1.auditKey]?.observed)
         let coverage = root.appendingPathComponent(FrameInspectionCoverageV1.path(receiptID: receiptID))
         #expect(FileManager.default.fileExists(atPath: coverage.path))
+        // Every inspection file belongs to the Frames lineage; an audit from before that keeps the lineage it was approved with.
+        let inspection = [".json", ".image", ".coverage.json"].map { "frames/observations/" + receiptID + $0 }
+        let evidence = try FrameAuditFile.evidence.path(of: stored, dataRoot: root)
+        let bound = try ProductionPlanningLineageV2.artifactPaths(phase: "frames", dataRoot: root)
+        #expect(Set(inspection + [evidence]).isSubset(of: Set(bound)))
+        let names = try Data(contentsOf: root.appendingPathComponent(evidence))
+        try FileManager.default.removeItem(at: root.appendingPathComponent(evidence))
+        #expect(try Set(ProductionPlanningLineageV2.artifactPaths(phase: "frames", dataRoot: root)) == Set(bound).subtracting(inspection + [evidence]))
+        try names.write(to: root.appendingPathComponent(evidence))
         try FileManager.default.removeItem(at: coverage)
+        #expect(try !ProductionPlanningLineageV2.artifactPaths(phase: "frames", dataRoot: root).contains(inspection[2]))
         #expect(throws: (any Error).self) { try FrameAuditExpectations.requireCurrent(stored, dataRoot: root) }
         #expect(throws: GateBlocked.self) { try PipelineFrameCandidateAudit.requireComplete(audited.candidate, dataRoot: root) }
     }

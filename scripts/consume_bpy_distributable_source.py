@@ -202,6 +202,15 @@ def released(public):
     raise ValueError('Source release listing exceeds its bound')
 
 
+def tagged_release(public, tag):
+    """The public app release with this tag, which must carry the source pair itself."""
+    require(RELEASE_TAG.fullmatch(tag), 'A published app release tag is required')
+    release = api('/releases/tags/' + urllib.parse.quote(tag, safe=''))
+    require(release.get('tag_name') == tag and published_pair(release, public),
+            'The published release does not carry the corresponding source')
+    return release
+
+
 def copy_release(release, public, directory):
     for asset in published_pair(release, public):
         size = 0
@@ -465,9 +474,7 @@ def consume(directory, source_sha, receipt_path=None, published_tag=None):
         directory.mkdir(parents=True, exist_ok=True)
     if any((directory / public[key]).exists() for key in ('filename', 'manifestFilename')):
         raise ValueError('Source output already exists; refusing to replace or trust partial bytes')
-    release = released(public)
-    if published_tag is not None and (release is None or release['tag_name'] != published_tag):
-        raise ValueError('The published release does not carry the corresponding source')
+    release = released(public) if published_tag is None else tagged_release(public, published_tag)
     if handoff is None:
         origin = copy_release(release, public, directory) if release else copy_actions(public, directory)
     else:

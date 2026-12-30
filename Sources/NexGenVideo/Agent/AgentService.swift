@@ -7,7 +7,14 @@ import Observation
 @MainActor
 final class AgentService {
 
-    private var apiKey: String = "" { didSet { noteBackendReadiness() } }
+    private var apiKey: String = "" {
+        didSet {
+            if apiKey != oldValue { apiKeyRevision &+= 1 }
+            noteBackendReadiness()
+        }
+    }
+    /// Counts the different keys this session has used; reading the same key again changes nothing.
+    private var apiKeyRevision = 0
     private var apiKeyObserver: NSObjectProtocol?
     private var backendObserver: NSObjectProtocol?
     private var claudeStatusObserver: NSObjectProtocol?
@@ -1163,7 +1170,11 @@ final class AgentService {
                 )
                 var answered = result
                 answered.selectedOptionIDs = selectedOptionIDs
-                try editor.pipelineAgentHarness.recordPhaseAnswer(dialog, result: answered, editor: editor)
+                if dialog.workflowDecision == .scenePlanWaiver {
+                    try editor.pipelineAgentHarness.recordScenePlanAnswer(dialog, result: answered, editor: editor)
+                } else {
+                    try editor.pipelineAgentHarness.recordPhaseAnswer(dialog, result: answered, editor: editor)
+                }
                 if let question = dialog.generatedImageQuestion,
                    let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
                     try question.recordAnswered(dataRoot: root)
@@ -1171,7 +1182,6 @@ final class AgentService {
                 if let question = dialog.generatedImageQuestion, editor.generatedImageQuestion?.batchID == question.batchID {
                     editor.generatedImageQuestion?.regenerating = result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []
                 }
-                try editor.pipelineAgentHarness.recordScenePlanWaiver(dialog, result: answered, editor: editor)
             } catch {
                 dialogSubmissionError = error.localizedDescription
                 return
@@ -2738,7 +2748,7 @@ final class AgentService {
                   ProviderRefusalLog.permitsAutomaticStart(of: [selected.generationPackage].compactMap { $0?.refusalScope() },
                       approvedAt: grant.grantedAt, home: editor.workingRoot) else { return }
             await self.approveSpendRecordingPhaseRun(selected, approvalID: approvalID, editor: editor,
-                recordSelection: false)
+                recordSelection: false, approvedAt: grant.grantedAt)
         }
     }
 
@@ -2757,10 +2767,11 @@ final class AgentService {
         _ option: SpendOption,
         approvalID: String,
         editor: EditorViewModel,
-        recordSelection: Bool
+        recordSelection: Bool,
+        approvedAt: Date = Date()
     ) async {
         let label = pendingSpendApproval?.actionLabel ?? option.modelName
-        await approveSpend(option, recordSelection: recordSelection)
+        await approveSpend(option, recordSelection: recordSelection, approvedAt: approvedAt)
         guard runningSpendStatus?.id == approvalID else { return }
         editor.phaseSpendApproval.recordRun(id: approvalID, label: label,
             detail: "\(option.modelName) via \(option.providerLabel)",
@@ -2819,7 +2830,7 @@ final class AgentService {
         }
     }
 
-    func approveSpend(_ option: SpendOption, recordSelection: Bool = true) async {
+    func approveSpend(_ option: SpendOption, recordSelection: Bool = true, approvedAt: Date = Date()) async {
         guard runningSpendTask == nil else { return }
         guard let approval = pendingSpendApproval,
               approval.options.contains(option) else {
@@ -2892,7 +2903,8 @@ final class AgentService {
                     approvalID: approval.id,
                     option: option,
                     operation: operation,
-                    pipelineLease: pipelineLease
+                    pipelineLease: pipelineLease,
+                    approvedAt: approvedAt
                 )
             }
         }
@@ -2903,7 +2915,8 @@ final class AgentService {
         approvalID: String,
         option: SpendOption,
         operation: PendingSpendOperation,
-        pipelineLease: SpendPipelineMutationLease?
+        pipelineLease: SpendPipelineMutationLease?,
+        approvedAt: Date
     ) async {
         defer {
             if let pipelineLease {
@@ -2926,7 +2939,7 @@ final class AgentService {
             return
         }
         do {
-            let result = try await operation.execute(option)
+            let result = try await GenerationController.$approvedAt.withValue(approvedAt) { try await operation.execute(option) }
             guard runningSpendStatus?.id == approvalID else { return }
             let message = result.content.compactMap { block -> String? in
                 guard case .text(let text) = block else { return nil }
@@ -3800,10 +3813,10 @@ final class AgentService {
                 phase: approval.phase,
                 toolName: approval.sourceToolName,
                 action: kind.hostAction,
-                artifactPath: nil,
+                artifactPath: approval.versionedArtifactPath ?? approval.artifactFingerprint?.path,
                 byteComparison: nil,
                 previousSHA256: nil,
-                currentSHA256: nil
+                currentSHA256: approval.artifactFingerprint?.sha256
             ),
             origin: origin,
             toolUseID: approval.sourceToolUseID,
@@ -4510,14 +4523,15 @@ final class AgentService {
         let presentation = AgentUserPresentation(
             choiceRecord: AgentChoiceRecord(selections: [.init(label: "Task", values: [function.title])]
                 + (function.phase.map { [.init(label: "Phase", values: [$0])] } ?? []),
-                attachmentNames: mentions.map(\.displayName), confirmed: true),
+                attachmentNames: mentions.map(\.displayName), confirmed: true, decisionContextVersion: 1),
             typedText: note.isEmpty ? nil : note
         )
         let prompt: String
         if let replyID = function.replyToMessageID,
            let index = messages.firstIndex(where: { $0.id == replyID }) {
-            // An interrupted answer is not part of the agent's context, so it is not quoted either.
-            let question = messages[index...].filter { $0.role == .assistant && !$0.isIncompleteAPIResponse }
+            // An interrupted answer is not part of the agent's context, so it is not quoted either; nor is a later turn.
+            let end = messages[(index + 1)...].firstIndex(where: AgentTranscriptProjection.beginsTurn) ?? messages.endIndex
+            let question = messages[index..<end].filter { $0.role == .assistant && !$0.isIncompleteAPIResponse }
                 .flatMap(\.blocks).compactMap { block -> String? in
                     if case .text(let text) = block { return text }
                     return nil
@@ -5725,7 +5739,7 @@ final class AgentService {
             let contract = try PhaseContractRuntime.contract(workflow: workflow)
             let state = try ProjectStateBuilder.buildSnapshot(dataRoot: root, order: contract.order)
             guard state.nextPhase == "render_review" else { throw ToolError("Reach Render Review before starting the review.") }
-            return try contract.instructions(for: "render_review")
+            return try contract.renderReviewInstructions(revision: ProductionKnowledgePinStoreV1.revision(dataRoot: root))
         }
         let instructions = try await withTaskCancellationHandler {
             try await preparation.value
@@ -5744,6 +5758,15 @@ final class AgentService {
         return .init(interfaceLanguage: language,
             baseInstructions: "You are reviewing one host-bound production context. Use only the two supplied review tools. Do not request detail tools or access project files.\n\n" + language.instruction,
             pack: pack, phaseInstructions: instructions, toolSchemas: tools, authority: [.toolSchemas, .toolExecution])
+    }
+
+    /// The API key a review bills to; nil where the backend uses no key.
+    var reviewChildAccount: Int? { backend == .anthropicAPI ? apiKeyRevision : nil }
+
+    func requireReviewChildAccount(_ approved: Int?) throws {
+        guard reviewChildAccount == approved else {
+            throw GateBlocked("The Anthropic API key changed. Prepare the review again to continue with the new key.")
+        }
     }
 
     var reviewChildModelID: String? { backend == .anthropicAPI ? effectiveModel?.id : nil }

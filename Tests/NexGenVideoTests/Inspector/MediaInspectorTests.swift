@@ -71,6 +71,18 @@ struct MediaInspectorTests {
         #expect(resumed(.running) == .working("Generating..."))
     }
 
+    @Test("an open request that nothing works on is paused, not generating")
+    func unattendedRequest() {
+        for status in [MediaAsset.GenerationStatus.none, .generating] {
+            for execution in [GenerationBatchJournal.State.queued, .submitting, .running] {
+                #expect(State.resolve(.init(status: status, isRequest: true, fileMissing: true,
+                    execution: .init(state: execution, detail: nil, hasVerifiedOutput: false, isAttended: false))) == .paused)
+            }
+        }
+        #expect(!State.paused.isWorking && !State.paused.isProblem && !State.paused.hasMeasuredFile)
+        #expect(State.paused.line(loss: nil) == "Paused" && State.paused.actions.isEmpty)
+    }
+
     @Test("chips name the size or duration and the model, never an ID")
     func chips() {
         func values(_ type: ClipType, _ state: State, _ origin: MediaInspectorOrigin?) -> [String] {
@@ -133,7 +145,7 @@ struct MediaInspectorTests {
             url: URL(fileURLWithPath: "/fixture/front.png"), name: "front.png", type: .image, sha256: "used")
         let current = [MediaInspectorInputs.Subject(id: "ben", name: "Ben"), .init(id: "mara", name: "Mara")]
         #expect(MediaInspectorInputs.subject(of: current, status: .verified(file), recordedID: "mara") == "Mara")
-        #expect(MediaInspectorInputs.subject(of: current, status: .verified(file), recordedID: nil) == "Ben")
+        #expect(MediaInspectorInputs.subject(of: current, status: .verified(file), recordedID: nil) == nil)
         #expect(MediaInspectorInputs.subject(of: current, status: .verified(file), recordedID: "removed") == nil)
         #expect(MediaInspectorInputs.subject(of: current, status: .changed, recordedID: "mara") == nil)
         #expect(MediaInspectorInputs.subject(of: current, status: nil, recordedID: nil) == nil)

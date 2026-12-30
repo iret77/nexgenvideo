@@ -179,7 +179,7 @@ extension OwnerFlowData {
             throw GateBlocked("The V2 writer rejected actual generated output: " + detail)
         }
         let takeID = PipelineRenderTakeStore.identity(eventID: assetID, outputSHA256: FileDigest.sha256(of: outputBytes))
-        let take = try await TakeReview.capture(takeID: takeID, home: home)
+        let take = try await TakeReview.capture(takeID: takeID, home: home, editor: editor)
         guard abs(take.durationSeconds - 8) <= 1 / Double(editor.timeline.fps), take.take.output.sha256 == FileDigest.sha256(of: outputBytes) else {
             throw GateBlocked("The recorded take differs from the submitted complete provider duration and bytes.")
         }
@@ -245,7 +245,7 @@ extension OwnerFlowData {
     static func plannedRange(takeID: String, context: Context) async throws -> ReviewedTakeRange.Range {
         let editor = context.editor, root = context.dataRoot
         guard let home = editor.workingRoot else { throw GateBlocked("The take project closed.") }
-        let snapshot = try await TakeReview.capture(takeID: takeID, home: home)
+        let snapshot = try await TakeReview.capture(takeID: takeID, home: home, editor: editor)
         let projection = try await Task.detached { try ProductionPlanningLineageV2.projection(dataRoot: root) }.value
         guard let timing = projection.timing(for: snapshot.take.shotID), editor.timeline.fps > 0 else {
             throw GateBlocked("The selected take has no canonical planned duration.")
@@ -266,7 +266,7 @@ extension OwnerFlowData {
     static func reviewTake(_ takeID: String, context: Context) async throws -> String {
         let editor = context.editor
         guard let home = editor.workingRoot else { throw GateBlocked("The take project closed.") }
-        let snapshot = try await TakeReview.capture(takeID: takeID, home: home)
+        let snapshot = try await TakeReview.capture(takeID: takeID, home: home, editor: editor)
         try await TakeReview.save(snapshot: snapshot, requirements: takeRequirements(snapshot),
             findings: takeFindings(seconds: snapshot.durationSeconds), editor: editor)
         await editor.refreshEngineState()

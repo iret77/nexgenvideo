@@ -176,6 +176,22 @@ struct GenerationBatchConsentTests {
         #expect(priced.hasPrefix("Fixture image · fal.ai API · Estimated total: "))
     }
 
+    @Test func unknownCostsAreNamedOnceAndLongDescriptionsStayShort() async throws {
+        let (root, editor, original) = try await fixture()
+        defer { cleanup(root) }
+        #expect(GenerationBatchCard.unknownCostLine(.init(batch: original), compact: false) == nil)
+        let mixed = try await unpricedBatch(original, editor: editor)
+        for compact in [true, false] {
+            #expect(GenerationBatchCard.unknownCostLine(.init(batch: mixed), compact: compact)?.hasPrefix("Cost unknown for 1 of 3 requests.") == true)
+        }
+        let unpriced = try #require(mixed.payload.items.first { $0.package.payload.estimate == nil })
+        let all = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: mixed.payload.projectKey, phase: nil, items: [unpriced]))
+        #expect(GenerationBatchCard.unknownCostLine(.init(batch: all), compact: false)?.hasPrefix("Cost unknown. ") == true)
+        #expect(GenerationBatchCard.unknownCostLine(.init(batch: all), compact: true) == nil)
+        #expect(GenerationBatchCard.purposeLines(isExpanded: false) == 2)
+        #expect(GenerationBatchCard.purposeLines(isExpanded: true) == nil)
+    }
+
     @Test func theCompactCardShowsItsModelProviderAndCostLine() async throws {
         let (root, editor, batch) = try await fixture()
         defer { cleanup(root) }

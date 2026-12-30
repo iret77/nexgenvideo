@@ -124,10 +124,15 @@ ENTRY_GRACE_SECONDS = 300
 MODEL_LIMIT_SECONDS = 1200
 SWEEP_TERM_SECONDS = 10
 SWEEP_KILL_SECONDS = 5
+SWEEP_LIST_SECONDS = 30
+# A process query that starts at the end of a wait may still take this long.
+SWEEP_QUERY_SECONDS = 1
+SWEEP_SECONDS = SWEEP_LIST_SECONDS + SWEEP_TERM_SECONDS + SWEEP_KILL_SECONDS + 2 * SWEEP_QUERY_SECONDS
 STOP_SECONDS = 10
-ARCHIVE_SECONDS = 60
+PREFERENCE_SECONDS = 60
+ARCHIVE_SECONDS = 180
 # Per entry outside its own limit: a sweep before and after, TERM and KILL of a hung case, and its evidence archive.
-ENTRY_OVERHEAD_SECONDS = 2 * (SWEEP_TERM_SECONDS + SWEEP_KILL_SECONDS) + 2 * STOP_SECONDS + ARCHIVE_SECONDS
+ENTRY_OVERHEAD_SECONDS = 2 * SWEEP_SECONDS + 2 * STOP_SECONDS + ARCHIVE_SECONDS
 # Runtime restore (45), setup (8), file dialog restore and parser environment (10), upload (2).
 LANE_PREPARATION_MINUTES = 65
 
@@ -148,7 +153,8 @@ def inner_limit(case, section=None):
 
 
 def entry_ceiling(case, section=None):
-    return inner_limit(case, section) + ENTRY_GRACE_SECONDS + ENTRY_OVERHEAD_SECONDS + (MODEL_LIMIT_SECONDS if case in MODEL_CASES else 0)
+    return (inner_limit(case, section) + ENTRY_GRACE_SECONDS + ENTRY_OVERHEAD_SECONDS
+            + (MODEL_LIMIT_SECONDS if case in MODEL_CASES else 0) + (PREFERENCE_SECONDS if case == 'generationbatch' else 0))
 
 
 # A section without a measurement: it prepares its project without clicks (about a minute) before its own native part.
@@ -600,6 +606,18 @@ def relative(name):
     return value
 
 
+class TimedReader:
+    """Hands a file to the archive until the time reserved for the archive is used up."""
+    def __init__(self, stream, deadline):
+        self.stream, self.deadline = stream, deadline
+
+    def read(self, size=-1):
+        import time
+        if time.monotonic() >= self.deadline:
+            raise TimeoutError(f'The evidence archive exceeded its {ARCHIVE_SECONDS} seconds')
+        return self.stream.read(size)
+
+
 def archive_evidence(directory, identity_file, case, scale, destination, section=None):
     if any(name.startswith('NGV_EXAMPLE_') for name in os.environ):
         raise ValueError('Private example inputs cannot be published with synthetic native evidence')
@@ -617,6 +635,8 @@ def archive_evidence(directory, identity_file, case, scale, destination, section
                 'runID': int(os.environ['GITHUB_RUN_ID']), 'attempt': int(os.environ['GITHUB_RUN_ATTEMPT']), 'files': []}
     if section is not None:
         manifest['section'] = section
+    import time
+    deadline = time.monotonic() + ARCHIVE_SECONDS
     archive = destination / 'evidence.tar.gz'
     with tarfile.open(archive, 'w:gz', compresslevel=1) as bundle:
         for path in sorted(directory.rglob('*')):
@@ -632,11 +652,12 @@ def archive_evidence(directory, identity_file, case, scale, destination, section
                 if (current.st_ino, current.st_dev, current.st_size) != (info.st_ino, info.st_dev, info.st_size):
                     raise ValueError('Evidence file changed during publication')
                 digest = hashlib.sha256()
-                for block in iter(lambda: stream.read(1024 * 1024), b''):
+                timed = TimedReader(stream, deadline)
+                for block in iter(lambda: timed.read(1024 * 1024), b''):
                     digest.update(block)
                 stream.seek(0)
                 entry = tarfile.TarInfo(name); entry.size = info.st_size; entry.mode = 0o644
-                bundle.addfile(entry, stream)
+                bundle.addfile(entry, timed)
                 after = os.fstat(stream.fileno())
                 if (after.st_size, after.st_mtime_ns) != (current.st_size, current.st_mtime_ns):
                     raise ValueError('Evidence bytes changed during publication')
@@ -689,10 +710,10 @@ def verify_result(record, root, expected_identity, case, scale, section=None):
             and validate_case(case, rows, root, scale)[0])
 
 
-def lane_processes(roots):
+def lane_processes(roots, limit=SWEEP_LIST_SECONDS):
     """Processes of this lane's app, XCTest or entry paths, never this runner itself or its ancestors."""
     listing = subprocess.run(['/bin/ps', '-axww', '-o', 'pid=,ppid=,command='], stdin=subprocess.DEVNULL,
-                             capture_output=True, text=True, timeout=30, check=True).stdout
+                             capture_output=True, text=True, timeout=limit, check=True).stdout
     parents, rows = {}, []
     for line in listing.splitlines():
         parts = line.split(None, 2)
@@ -716,10 +737,14 @@ def stop_leftovers(roots, phase):
         except ProcessLookupError:
             record['signal'] = None
     deadline = time.monotonic() + SWEEP_TERM_SECONDS
+    left = lambda: max(SWEEP_QUERY_SECONDS, deadline - time.monotonic())
     remaining = [record for record in records if record['signal']]
     while remaining and time.monotonic() < deadline:
         time.sleep(0.2)
-        alive = {pid for pid, _ in lane_processes(roots)}
+        try:
+            alive = {pid for pid, _ in lane_processes(roots, left())}
+        except subprocess.TimeoutExpired:
+            continue  # Unknown counts as alive.
         remaining = [record for record in remaining if record['pid'] in alive]
     for record in remaining:
         try:
@@ -728,7 +753,7 @@ def stop_leftovers(roots, phase):
             pass
     # A killed process stays listed until it is reaped.
     deadline = time.monotonic() + SWEEP_KILL_SECONDS
-    while lane_processes(roots):
+    while lane_processes(roots, left()):
         if time.monotonic() >= deadline:
             raise RuntimeError('A native process of this lane survived SIGKILL')
         time.sleep(0.2)
@@ -739,7 +764,7 @@ def provide_models(cache, home, limit):
     import shutil
     import time
     deadline = time.monotonic() + limit
-    left = lambda: max(1, deadline - time.monotonic())
+    left = lambda: deadline - time.monotonic()
     if not (cache / 'Library').exists():
         cache.mkdir(parents=True, exist_ok=True)
         subprocess.run([sys.executable, str(ROOT / 'scripts/analysis_models.py'), 'provide', str(cache)],
@@ -749,7 +774,7 @@ def provide_models(cache, home, limit):
                        check=True, timeout=left())
     except (OSError, subprocess.SubprocessError):
         shutil.rmtree(home / 'Library', ignore_errors=True)
-        shutil.copytree(cache / 'Library', home / 'Library')
+        subprocess.run(['/bin/cp', '-R', str(cache / 'Library'), str(home)], stdin=subprocess.DEVNULL, check=True, timeout=left())
     # The installer accepts the copies only after their pinned size and SHA-256 check in this home.
     subprocess.run([sys.executable, str(ROOT / 'scripts/analysis_models.py'), 'provide', str(home)],
                    stdin=subprocess.DEVNULL, check=True, timeout=left())
@@ -779,7 +804,7 @@ def run_entry(row, executable, identity_file, root, publication, bible_python, c
             provide_models(cache, home, MODEL_LIMIT_SECONDS)
         if case == 'generationbatch':
             subprocess.run(['defaults', 'write', '-g', 'AppleKeyboardUIMode', '-int', '2'], env=environment,
-                           stdin=subprocess.DEVNULL, check=True, timeout=60)
+                           stdin=subprocess.DEVNULL, check=True, timeout=PREFERENCE_SECONDS)
             command = [sys.executable, str(ROOT / 'scripts/workspace_native_case.py'), str(executable), str(evidence)]
         else:
             python = bible_python if case in BIBLE_CASES else sys.executable

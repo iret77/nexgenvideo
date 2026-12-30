@@ -81,7 +81,14 @@ struct ScriptPanelView: View {
         .reviewAcceptanceProbe("script.workspace")
         .sheet(item: $editing) { item in ScriptSceneEditor(script: item.script, scene: item.scene, home: item.home).environment(editor) }
         .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") { await load() }
+        .onChange(of: [editor.workingRoot?.path, shownSHA256], initial: true) { _, _ in
+            editor.storyPanelDrafts.shownScript = .init(sha256: shownSHA256)
+        }
+        .onDisappear { editor.storyPanelDrafts.shownScript = nil }
     }
+
+    /// The Script file on screen, nil while none of this project is.
+    private var shownSHA256: String? { reviewHome == editor.workingRoot ? review?.sha256 : nil }
 
     private func load() async {
         let home = editor.workingRoot

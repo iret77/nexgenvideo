@@ -187,9 +187,13 @@ class Section:
                                                    "passes": ["identity", "continuity", "timing", "camera", "audio", "style"]})
         self.state("native reviewed range selected and inserted", {"takeID": take, "reviewID": "range1", "selectedRangeIDAfterUndo": "range1"})
         self.state("complete native take playback", {"input": "nativePointer"})
+        self.viewed_take_image()
+        self.state("native Take Review image remains in its sheet", {"takeID": take, "imageSHA256": "4" * 64})
+        self.pointer("take.workspace.select." + take, "take.workspace.references")
+        self.viewed_take_image()
         self.state("native take repair stop and rescue", {"providerRequestsBefore": 4, "providerRequestsAfter": 4,
                                                           "spendEventsBefore": 1, "spendEventsAfter": 1, "takeID": take})
-        repair_fixture(self.directory, self.native)
+        repair_fixture(self.directory, self.native, shot_id="shot-1", output="5" * 64)
         if self.workflow == "musicvideo":
             self.state("actual Music Video visual arc compiled", {"sectionID": "section1", "visualFunction": "Show the planned shapes",
                 "changeExplanation": "The cut changes shape", "compiledSHA256": digest(prompt), "providerPromptMatched": True})
@@ -198,8 +202,14 @@ class Section:
                 "audioSHA256": "e" * 64, "byteCount": 768044, "modeID": "offered-mode"})
         self.write("owner-v2-take.json", {"takeID": take, "shotID": "shot-1", "output": {"sha256": "5" * 64}})
         self.write("owner-v2-generation-package.json", {"id": package, "payload": {"prompt": prompt, "references":
-            [{"sourceSHA256": "4" * 64}, {"sourceSHA256": "e" * 64}]}})
+            [{"assetID": "picture", "type": "image", "sourceSHA256": "4" * 64, "submittedSHA256": "4" * 64},
+             {"assetID": "phrase", "type": "audio", "sourceSHA256": "e" * 64, "submittedSHA256": "e" * 64}]}})
         self.row.update(takeID=take, rangeID="range1")
+
+    def viewed_take_image(self):
+        self.state("image viewer real click and return", {"control": "take.reference.open.0", "sourceSHA256": "4" * 64, "scrollRestored": True,
+            "fit": {"oneToOne": False, "imageWidthPt": 640, "imageHeightPt": 360, "viewportWidthPt": 640, "viewportHeightPt": 480,
+                    "sourcePixelWidth": 320, "sourcePixelHeight": 180}})
 
     def alignment(self):
         from test_production_performance_evidence import fixture
@@ -242,11 +252,12 @@ class Section:
                 "verifiedFrames": 6, "verifiedAudioClips": 2, "decodedAudioSamples": 384000, "audioCorrelation": 0.999, "audioRMS": 0.12}}
         if self.workflow == "core":
             return
-        self.row["additionalAudio"] = {"sha256": "a" * 64, "trackID": "effect-track", "clipID": "effect-clip"}
+        self.row["additionalAudio"] = {"sha256": "a" * 64, "mediaID": "media-1", "trackID": "effect-track", "clipID": "effect-clip"}
         self.state("original Music Video song occurs once", {"startupTrackID": "song-track", "canonicalTrackID": "song-track",
-            "clipID": "song-clip", "sourceSHA256": "b" * 64, "startTicks": 0, "sourceInTicks": 0, "durationTicks": 384000, "activeAudioClipCount": 2})
+            "clipID": "song-clip", "sourceSHA256": "b" * 64, "startTicks": 0, "sourceInTicks": 0, "durationTicks": 384000, "activeAudioClipCount": 2,
+            "mediaRef": "soundtrack", "durationFrames": 240, "volume": 1})
         self.state("native Music Video audio preserved by assembly", {"clipID": "effect-clip", "trackID": "effect-track",
-            "sourceSHA256": "a" * 64, "startFrame": 0, "trimStartFrame": 12, "durationFrames": 24, "volume": LEVEL})
+            "sourceSHA256": "a" * 64, "mediaRef": "media-1", "startFrame": 0, "trimStartFrame": 12, "durationFrames": 24, "volume": LEVEL})
         self.write("owner-v2-assembly.json", {"audio": {"trackID": "song-track", "clipID": "song-clip", "source": {"sha256": "b" * 64},
                                                        "startTicks": 0, "sourceInTicks": 0, "durationTicks": 384000}})
         picture_finishing_fixture(self.directory, self.row)
@@ -273,9 +284,9 @@ def picture_finishing_fixture(directory, row):
     before = {"tracks": [{"id": "picture-track", "type": "video", "muted": False, "clips": [{"id": "picture-clip", "mediaRef": "source-video",
         "startFrame": 0, "durationFrames": 120, "transform": {"centerX": 0.5, "centerY": 0.5,
         "width": 1, "height": 1, "rotation": 0, "flipHorizontal": False, "flipVertical": False}}]},
-        {"id": "song-track", "type": "audio", "muted": False, "clips": [{"id": "song-clip", "startFrame": 0,
+        {"id": "song-track", "type": "audio", "muted": False, "clips": [{"id": "song-clip", "mediaRef": "soundtrack", "startFrame": 0,
             "trimStartFrame": 0, "durationFrames": 240, "volume": 1}]},
-        {"id": "effect-track", "type": "audio", "muted": False, "clips": [{"id": "effect-clip", "startFrame": 0,
+        {"id": "effect-track", "type": "audio", "muted": False, "clips": [{"id": "effect-clip", "mediaRef": "media-1", "startFrame": 0,
             "trimStartFrame": 12, "durationFrames": 24, "volume": LEVEL}]}]}
     after = copy.deepcopy(before)
     after["tracks"][0]["clips"][0]["transform"]["flipHorizontal"] = True
@@ -390,6 +401,8 @@ class SectionEvidenceTests(unittest.TestCase):
             rows, output, _ = self.fixture("core", "prerender", scale)
             self.assertTrue(self.valid("core", "prerender", rows, output, scale))
             self.assertFalse(self.valid("core", "prerender", rows, output, 2.5 - scale))
+        rows, output, _ = self.fixture("core", "prerender", 1.25)
+        self.assertFalse(self.valid("core", "prerender", rows, output, 1.25))
 
     def test_the_run_is_the_reported_section_film_and_window(self):
         for key, value in (("executionFixture", "private_song_imported"), ("phases", PHASES[:5] + PHASES[6:]), ("variant", "core"),
@@ -480,6 +493,35 @@ class SectionEvidenceTests(unittest.TestCase):
             "review of other shots": self.edited("owner-v2-render-review.json", lambda value: value["shots"].pop()),
             "no stored review": lambda _, directory: (directory / "owner-v2-render-review.json").unlink()})
 
+    def test_the_input_image_opens_in_the_sheet_and_in_the_workspace(self):
+        def last_view(key, value):
+            return lambda row, _: [item for item in row["nativeEvidence"]["interactions"]
+                                   if item.get("label") == "image viewer real click and return"][-1]["evidence"].__setitem__(key, value)
+        def without(*ids):
+            return lambda row, _: row["nativeEvidence"].__setitem__("interactions",
+                [item for item in row["nativeEvidence"]["interactions"] if item.get("id") not in ids])
+        self.assertFalse(self.refused("core", "take", lambda *_: None))
+        self.assert_refused("core", "take", {
+            "another image in the workspace": last_view("sourceSHA256", "7" * 64),
+            "workspace scroll lost": last_view("scrollRestored", False),
+            "workspace references not opened": without("take.workspace.references"),
+            "take not chosen in the workspace": without("take.workspace.select." + "a" * 64),
+            "another image in the sheet": self.recorded("native Take Review image remains in its sheet", "imageSHA256", "7" * 64)})
+
+    def test_later_and_keep_each_leave_their_own_record(self):
+        from workspace_ui_acceptance import kept_decision_records
+        later = {"state": "declined", "phase": "treatment", "toolName": "approve_gate", "artifactPath": "treatment/v1.md", "currentSHA256": "a" * 64}
+        keep = {"state": "declined", "phase": "treatment", "toolName": "rewind", "resetPhases": ["treatment"],
+                "note": "Follow the singer. Her return needs a clearer setup."}
+        self.assertTrue(kept_decision_records([later, keep], [later], "a" * 64))
+        for name, records, first in (("no Later", [keep], []), ("Later lost from the chat", [keep], [later]), ("no Keep", [later], [later]),
+                ("Later on other bytes", [dict(later, currentSHA256="b" * 64), keep], [dict(later, currentSHA256="b" * 64)]),
+                ("Later as a change request", [dict(later, note="x"), keep], [dict(later, note="x")]),
+                ("Keep reopened", [later, dict(keep, state="rewound")], [later]),
+                ("Keep loses the refused change", [later, dict(keep, note=None)], [later]), ("Keep names no approval", [later, dict(keep, resetPhases=[])], [later])):
+            with self.subTest(name):
+                self.assertFalse(kept_decision_records(records, first, "a" * 64))
+
     def test_the_take_is_the_submission_of_the_reviewed_direction(self):
         inspected, generated, repair = ("inspected direction bound to submission", "real HTTP generation approved natively",
                                         "native take repair stop and rescue")
@@ -501,7 +543,23 @@ class SectionEvidenceTests(unittest.TestCase):
             "generation allowed": self.recorded(repair, "actualGenerationGuardBlocked", False),
             "stale continuation": self.recorded(repair, "staleContinuationBlocked", False),
             "rescue equals stop": lambda row, _: self.state(row, repair).__setitem__("rescueSHA256", self.state(row, repair)["stopSHA256"])})
+        def repaired(**changes):
+            def change(row, directory):
+                from test_production_take_repair_evidence import repair_fixture
+                native = row["nativeEvidence"]
+                begin = next(i for i, item in enumerate(native["interactions"]) if item.get("label") == "native take repair decisions begin")
+                native["interactions"] = [item for item in native["interactions"][:begin] if item.get("label") != repair]
+                native["screenshots"] = [name for name in native["screenshots"] if "take-repair" not in name]
+                repair_fixture(directory, native, **{"shot_id": "shot-1", "output": "5" * 64, **changes})
+                self.state(row, repair).update(providerRequestsBefore=4, providerRequestsAfter=4, spendEventsBefore=1, spendEventsAfter=1)
+            return change
+        self.assertFalse(self.refused("core", "take", repaired()))
+        self.assert_refused("core", "take", {"repair of another shot": repaired(shot_id="shot-2"), "repair of another output": repaired(output="6" * 64)})
         self.assert_refused("performance", "take", {
+            "a picture carries the audio's bytes": self.edited("owner-v2-generation-package.json",
+                                                               lambda value: value["payload"]["references"][1].update(type="image")),
+            "other audio submitted": self.edited("owner-v2-generation-package.json",
+                                                 lambda value: value["payload"]["references"][1].update(submittedSHA256="6" * 64)),
             "uploaded audio is not in the package": self.edited("owner-v2-generation-package.json",
                                                                 lambda value: value["payload"]["references"].pop()),
             "audio not approved": self.recorded("real performance timing audio uploaded", "nativeBatchApproved", False)})
@@ -558,6 +616,11 @@ class SectionEvidenceTests(unittest.TestCase):
         self.assertFalse(self.refused("mixed", "film", timeline(lambda tracks: None)))
         self.assert_refused("mixed", "film", {
             "song twice": timeline(lambda tracks: tracks[1]["clips"].append({**tracks[1]["clips"][0], "id": "song-copy"})),
+            "song twice under one ID": timeline(lambda tracks: tracks[1]["clips"].append(dict(tracks[1]["clips"][0]))),
+            "another song source": timeline(lambda tracks: tracks[1]["clips"][0].__setitem__("mediaRef", "other")),
+            "another effect source": timeline(lambda tracks: tracks[2]["clips"][0].__setitem__("mediaRef", "other")),
+            "song cut short": timeline(lambda tracks: tracks[1]["clips"][0].__setitem__("durationFrames", 120)),
+            "song level changed": timeline(lambda tracks: tracks[1]["clips"][0].__setitem__("volume", 0.5)),
             "song muted": timeline(lambda tracks: tracks[1].__setitem__("muted", True)),
             "song moved": timeline(lambda tracks: tracks[1]["clips"][0].__setitem__("startFrame", 1)),
             "effect level lost": timeline(lambda tracks: tracks[2]["clips"][0].__setitem__("volume", 1)),

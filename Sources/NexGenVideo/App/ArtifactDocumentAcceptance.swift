@@ -157,7 +157,7 @@ enum ArtifactDocumentAcceptance {
             let viewport = try ProductionV2OwnerAcceptance.actualViewport(window)
             guard try Data(contentsOf: root.appendingPathComponent("treatment/v1.md")) == treatmentBytes,
                   try Data(contentsOf: root.appendingPathComponent("brief.yaml")) == briefBytes,
-                  editor.storyPanelDrafts.editedMission == "single_release",
+                  editor.storyPanelDrafts.editedMission == .listed("single_release"),
                   editor.storyPanelDrafts.editedMode == "generic" else {
                 throw GateBlocked("Reading the documents or displaying the Brief changed its stored values or drafts.")
             }

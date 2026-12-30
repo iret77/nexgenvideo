@@ -146,6 +146,9 @@ enum ProductionAnimatedStillOwnerAcceptance {
             try bytes.write(to: output.appendingPathComponent(name), options: .atomic)
             files[name] = FileDigest.sha256(of: bytes)
         }
+        for (phase, path) in ProductionV2PlanningAcceptance.approvedDocuments(revision: projection.header.revision) {
+            try Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: root)).write(to: output.appendingPathComponent("approved-" + phase))
+        }
         let auditBytes = try PlanningWriterIO.json(audit)
         try auditBytes.write(to: output.appendingPathComponent("actual-frame-audit.json"), options: .atomic)
         files["actual-frame-audit.json"] = FileDigest.sha256(of: auditBytes)

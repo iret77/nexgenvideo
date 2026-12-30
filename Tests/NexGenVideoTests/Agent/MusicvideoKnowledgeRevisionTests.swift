@@ -6,6 +6,15 @@ import Testing
 
 @Suite("Music Video phase documents per production knowledge revision")
 struct MusicvideoKnowledgeRevisionTests {
+    @Test func aSeparateReviewCallGetsTheReviewRulesOfItsRevision() throws {
+        let contract = try CoreProductionPhaseContract.resolve()
+        let document = try contract.instructions(for: "render_review")
+        #expect(try contract.renderReviewInstructions(revision: .v3_6_0) == document)
+        let current = try contract.renderReviewInstructions(revision: .v3_8_2)
+        #expect(current.hasPrefix(document))
+        for rule in ProductionKnowledgePhaseRulesV1.rules(revision: .v3_8_2, knowledgePhase: "review") { #expect(current.contains(rule)) }
+    }
+
     @Test("a pinned project reads the phase document followed by the pack's overlay for its revision",
           arguments: [ProductionKnowledgeRevisionV1.v3_6_0, .v3_8_2])
     func currentAppendsTheOverlay(revision: ProductionKnowledgeRevisionV1) throws {

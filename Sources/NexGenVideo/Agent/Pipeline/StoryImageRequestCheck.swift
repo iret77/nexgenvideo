@@ -43,19 +43,37 @@ struct StoryImageRequestInput: Sendable, Equatable {
             referencePaths: args["referenceProjectPaths"] as? [String] ?? [])
     }
 
-    /// The end of a sentence and the start of another; a title, an initial or a number before the period ends none.
+    /// The end of a sentence and the start of another, in capitals or not. A title, an initial or an ordinal before the period ends none.
     static func isOneSentence(_ text: String) -> Bool {
         let abbreviations: Set<String> = ["dr", "mr", "mrs", "ms", "prof", "st", "jr", "sr", "no", "nr", "vs", "ca", "approx", "fig", "hr", "fr", "ing",
-            "sgt", "capt", "lt", "col", "gen", "rev", "hon", "mt", "ave", "etc", "bzw", "inkl"]
-        guard let end = try? NSRegularExpression(pattern: #"(\S*?)([.!?…]+)["”’»)]*\s+["“‘«(]*(?=[\p{Lu}\p{Lt}\p{Lo}\p{Nd}])"#) else { return true }
+            "sgt", "capt", "lt", "col", "gen", "rev", "hon", "mt", "ave", "etc", "bzw", "inkl", "usw", "evtl", "ggf", "vgl", "max", "min", "sog", "str",
+            "blvd", "rd", "bldg", "inc", "ltd", "vol", "jh", "geb"]
+        guard let end = try? NSRegularExpression(pattern: #"(\S*?)([.!?…]+)["”’»)]*\s+["“‘«(]*(?=([\p{L}\p{Nd}]+))"#) else { return true }
         // What the image shows in writing is no sentence of this line.
         let text = text.replacingOccurrences(of: #"“[^”]*”|„[^“”]*[“”]|«[^»]*»|"[^"]*""#, with: "“”", options: .regularExpression)
         return end.matches(in: text, range: NSRange(text.startIndex..., in: text)).allSatisfy { match in
-            guard let mark = Range(match.range(at: 2), in: text), let before = Range(match.range(at: 1), in: text) else { return false }
-            guard text[mark] == "." else { return false }
+            guard let mark = Range(match.range(at: 2), in: text), let before = Range(match.range(at: 1), in: text),
+                  let after = Range(match.range(at: 3), in: text) else { return false }
+            guard text[mark] == "." else { return text[mark].allSatisfy { ".…".contains($0) } && text[after].first?.isLowercase == true }
             let word = text[before].drop { !$0.isLetter && !$0.isNumber }
-            return word.count == 1 || word.allSatisfy(\.isNumber) || word.contains(".") || abbreviations.contains(word.lowercased())
+            if !word.isEmpty, word.allSatisfy(\.isNumber) {
+                return isOrdinal(after: text[..<before.lowerBound].split(whereSeparator: \.isWhitespace).last, before: text[after])
+            }
+            return word.count == 1 || word.contains(".") || abbreviations.contains(word.lowercased())
         }
+    }
+
+    /// Whether a number with a period counts what follows ("am 12. März", "The 2. Etage") instead of ending its sentence.
+    private static func isOrdinal(after previous: Substring?, before next: Substring) -> Bool {
+        let openers: Set<String> = ["der", "die", "das", "den", "dem", "des", "am", "im", "zum", "zur", "vom", "beim", "ins", "ein", "eine", "einen",
+            "einem", "einer", "eines", "ihr", "ihre", "ihrem", "ihren", "ihrer", "sein", "seine", "seinem", "seinen", "seiner", "jede", "jeder", "jedes",
+            "und", "oder", "bis", "the", "a", "his", "her", "its", "their"]
+        let starters: Set<String> = ["der", "die", "das", "den", "dem", "ein", "eine", "einer", "einem", "einen", "es", "er", "sie", "im", "in", "am", "an",
+            "auf", "aus", "bei", "mit", "unter", "über", "vor", "hinter", "neben", "zwischen", "daneben", "dahinter", "davor", "darunter", "darüber",
+            "darauf", "darin", "dazu", "dort", "hier", "links", "rechts", "oben", "unten", "dann", "the", "a", "it", "he", "she", "they", "there",
+            "this", "these", "on", "at", "by", "with", "behind", "beside", "next", "above", "below", "under", "over", "then"]
+        guard let previous else { return true }
+        return openers.contains(previous.lowercased()) && !starters.contains(next.lowercased())
     }
 }
 

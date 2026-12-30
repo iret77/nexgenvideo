@@ -20,6 +20,7 @@ import zipfile
 
 import yaml
 
+import candidate_seal
 import release_checkpoint as checkpoint
 from test_release_workflow import APP_VERSION, active_publication_steps, condition_enabled
 
@@ -265,7 +266,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
         return responses, sources, job
 
     def test_signed_input_roundtrips_exact_bytes(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, self.passed_tests():
             root = Path(directory)
             manifest, archive = self.signed(root)
             manifest_path = root / "original/manifest.json"
@@ -321,7 +322,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
                             checkpoint.signed_manifest_bytes(archive)
 
     def test_signed_input_rejects_foreign_source_or_producer(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, self.passed_tests():
             root = Path(directory)
             manifest, archive = self.signed(root)
             checkpoint.verify_manifest(manifest, SOURCE, 123, 1)
@@ -649,7 +650,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
                     checkpoint.verify_manifest(value, SOURCE, 123, 1)
 
     def test_continuation_accepts_a_parallel_signer_only_with_its_recorded_steps_and_sealed_tests(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, self.passed_tests():
             root = Path(directory)
             manifest, archive = self.signed(root)
             run = {"id": 123, "head_sha": SOURCE, "repository": {"full_name": checkpoint.REPOSITORY},
@@ -821,9 +822,15 @@ class ReleaseRecoveryTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         checkpoint.internal_image_evidence(run, {'jobs': jobs}, SOURCE)
 
-    def continued_image(self, root, selector, retained=False):
+    @contextlib.contextmanager
+    def passed_tests(self):
+        """The Release tests of the signing run count as passed; the continuation tests check them for real."""
+        with patch.object(candidate_seal, "release_run", return_value=({}, [])), \
+                patch.object(candidate_seal, "signed_tests") as tests:
+            yield tests
+
+    def continued_image(self, root, selector, retained=False, before_continuing=lambda jobs, listed: None):
         """Run 123 signs and tests, run 456 continues it with `selector` and is sealed by the real seal."""
-        import candidate_seal
         import internal_release_tests
         from notarization_proof import summary
         from test_notarization_proof import sample_proof
@@ -886,6 +893,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
                     'version': manifest['identity']['version'], 'build': manifest['identity']['build']}}})
         else:
             add_artifact(123, 102, 'release-tests-result', {'suite.json': suite})
+        before_continuing(original, listed[123])
         environment = dict(GITHUB_SHA=SOURCE, GITHUB_REPOSITORY=checkpoint.REPOSITORY, GITHUB_RUN_ID='456', GITHUB_RUN_ATTEMPT='1',
                            GITHUB_JOB='candidate-seal', RUNNER_TEMP=str(root), GITHUB_OUTPUT=str(root / 'output'), INTERNAL_TEST_RUN='')
         github = lambda: (patch.dict(os.environ, environment), patch.object(checkpoint, 'api', side_effect=api),
@@ -951,6 +959,30 @@ class ReleaseRecoveryTests(unittest.TestCase):
                 self.assertEqual({name: (item['runID'], item['jobID']) for name, item in image['evidenceArtifacts'].items()},
                                  {'release-candidate-seal': (456, 7), 'release-workspace-producer': (456, 6),
                                   'release-signed-input-' + SOURCE + '-proof': (123, 5)})
+
+    def test_continuation_is_refused_before_packaging_when_its_build_has_no_passed_tests(self):
+        def failed(jobs, listed): jobs[0]['conclusion'] = 'failure'
+        def no_result(jobs, listed): listed.pop()
+        def failed_gate(jobs, listed): jobs[2]['conclusion'] = 'failure'
+        for selector in checkpoint.CONTINUATION_INPUTS:
+            for retained, change in ((False, failed), (False, no_result), (True, failed_gate), (True, no_result)):
+                with self.subTest(selector=selector, change=change.__name__, retained=retained), \
+                        tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    with self.assertRaises(ValueError):
+                        self.continued_image(root, selector, retained=retained, before_continuing=change)
+                    self.assertTrue((root / 'binding/proof.zip').exists())
+                    self.assertFalse((root / 'binding/binding.json').exists())
+                    self.assertFalse((root / 'seal').exists())
+
+    def test_gate_checks_the_build_behind_a_saved_notarization_too(self):
+        steps = yaml.safe_load((ROOT / '.github/workflows/release.yml').read_text())['jobs']['release-gate']['steps']
+        names = [step.get('name') for step in steps]
+        build = names.index('Validate prior signed build and its Release tests')
+        self.assertLess(names.index('Validate prior notarization'), build)
+        self.assertEqual(steps[build]['if'], "inputs.signed_build_run_id != '' || inputs.notary_progress_run_id != ''")
+        self.assertEqual(steps[build]['env']['SIGNED_BUILD_RUN'],
+                         '${{ steps.prior-notary.outputs.build_run_id || inputs.signed_build_run_id }}')
 
     def test_continued_internal_image_keeps_the_retained_tests_its_signing_run_bound(self):
         jobs = lambda responses: responses['actions/runs/123/attempts/1/jobs?per_page=100']['jobs']

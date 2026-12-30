@@ -128,9 +128,14 @@ enum PipelineProductionPromptCompiler {
             case .recorded(let plan):
                 bindings += try PipelineFrameContinuity.recordedAnchors(plan, projection: projection, dataRoot: dataRoot)
             case .current:
-                bindings += PipelineFrameContinuity.anchors(shotID: shotID, role: frameRole ?? "start", rows: context.shots ?? [],
+                let role = frameRole ?? "start"
+                let otherViews = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine
+                    ? PipelineFrameContinuity.neighboursWithAnotherView(shotID: shotID, role: role, shots: board.timing.shots,
+                                                                        endBoundaries: projection.endFrameBoundaries) : []
+                bindings += PipelineFrameContinuity.anchors(shotID: shotID, role: role, rows: context.shots ?? [],
                     order: board.timing.mode == .multicam ? [shotID] : board.timing.shots.map(\.id),
-                    predecessorShotID: continuity.predecessor?.shotID, canon: context.canon, planned: bindings) {
+                    predecessorShotID: continuity.predecessor?.shotID, canon: context.canon, planned: bindings,
+                    excluding: otherViews) {
                         PipelineFrameContinuity.approvedFrame(shotID: $0, role: $1, projection: projection, dataRoot: dataRoot)
                     }
             }

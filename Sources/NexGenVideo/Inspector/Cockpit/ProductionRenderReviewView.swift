@@ -68,7 +68,8 @@ struct ProductionRenderReviewView: View {
                     if let review {
                         recordedReview(review)
                     } else {
-                        Text("Start below hands the review to the AI. To review it yourself, inspect every shot and record your inspection.")
+                        Text(RenderReviewPresentation.startHint(editor.renderReviewRun.state,
+                            isResume: editor.renderReviewRun.proposal?.isResume == true))
                             .foregroundStyle(AppTheme.Text.secondaryColor)
                     }
                     ForEach(cards[String?.none] ?? []) { row in

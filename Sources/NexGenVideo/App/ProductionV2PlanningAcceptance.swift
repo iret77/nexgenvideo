@@ -111,6 +111,14 @@ enum ProductionV2PlanningAcceptance {
                                resettle: { settled = try await settledStatus() })
     }
 
+    /// The document each native approval from Script to Render names, in approval order.
+    nonisolated static func approvedDocuments(revision: Int) -> [(phase: String, path: String)] {
+        [("script", ScriptV1.currentPath), ("storyboard", StoryboardV2.currentPath), ("shot_planning", ShotPlanningDraftV1.currentPath),
+         ("bible", PipelineLayout.bibleFile), ("shotlist", ProductionPlanProjectionV1.versionPath(revision)),
+         ("sanity", PipelineLayout.sanityReportFile), ("frames", PipelineLayout.framesManifestFile),
+         ("render_review", RenderReviewV1.currentPath), ("render", PipelineLayout.renderManifestFile(phase: "final"))]
+    }
+
     static func approve(_ phase: String, artifact: String, next: String?, context: ProductionPlanningAcceptanceFixture.Context,
                         driver: ProductionVisualSourcesDriver, beforeCoreHandoff: (@MainActor () async throws -> Void)? = nil) async throws {
         if context.editor.declaredPluginBinding?.id == "musicvideo" {

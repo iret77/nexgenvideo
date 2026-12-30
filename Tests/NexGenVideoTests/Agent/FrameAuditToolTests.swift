@@ -104,7 +104,7 @@ struct FrameAuditToolTests {
         #expect(asks())
     }
 
-    @Test("every started repeat raises the attempt counter, audited or not, and a saved audit outlives an unreadable plan")
+    @Test("every audited correction raises the attempt counter, and a saved audit outlives an unreadable plan")
     func attemptsAndSavedAudit() async throws {
         let fixture = try await ProductionFramesFixture.make()
         defer { fixture.context.document.close() }
@@ -133,7 +133,11 @@ struct FrameAuditToolTests {
             #expect(first["verdict"] as? String == "RERENDER")
             #expect(first["auto_rerender_attempt"] as? Int == 0)
         }
-        _ = try render("second", width: 480, minute: 2)
+        let second = try render("second", width: 480, minute: 2)
+        #expect(try await audit(second)["auto_rerender_attempt"] as? Int == 1)
+        // An unaudited result is no correction round, and the first picture keeps its count after later runs.
+        _ = try render("unaudited", width: 400, minute: 2.5)
+        #expect(try await audit(image)["auto_rerender_attempt"] as? Int == 0)
         let newest = try render("third", width: 640, minute: 3)
         let third = try await audit(newest)
         #expect(third["auto_rerender_attempt"] as? Int == 2)

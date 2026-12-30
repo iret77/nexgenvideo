@@ -321,6 +321,19 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
         }
     }
 
+    /// Without a decision for the current plan, a new failed_batch steering rests on the batch of the take it follows.
+    static func requireObservedSteering(_ input: GenerationInput, shotID: String, result: TakeIterationAssessmentV1, dataRoot: URL) throws {
+        let claimed = (input.compileRecipe?.steering ?? []).filter { $0.reason == .failedBatch }
+        guard !claimed.isEmpty else { return }
+        let takes = try recordedTakes(shotID: shotID, dataRoot: dataRoot).filter { $0.generationInput.promptShotFingerprint == input.promptShotFingerprint }
+        let previous = takes.first { $0.generationEventID == input.retake?.previousAssetID } ?? takes.max { $0.recordedAt < $1.recordedAt }
+        let known = previous?.generationInput.compileRecipe?.steering ?? []
+        let revision = try previous.map { try PipelineRenderTakeStore.promptRevision($0.generationInput) }
+        for steered in claimed where !known.contains(steered) {
+            try requireFailedBatch(for: steered.axis, observed: result.iterations.first { $0.promptRevisionID == revision }?.failedAxis)
+        }
+    }
+
     /// Lines removed from and added to `old` to reach `new` (longest common subsequence of whole lines).
     static func lineEdits(from old: [String], to new: [String]) -> (removed: Int, added: Int) {
         var lengths = Array(repeating: Array(repeating: 0, count: new.count + 1), count: old.count + 1)
@@ -345,7 +358,7 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
                 try StoryEvidenceStore.imageRequest(packageID: $0, batch: batch, dataRoot: history.dataRoot)
             }
             if let target = GenerationRetakeTarget(type: type, input: input, frameRole: frameRole, story: request, dataRoot: history.dataRoot) {
-                try GenerationRetake.requireChecked(target: target, input: input, history: history)
+                try GenerationRetake.requireChecked(target: target, input: input, history: history, hasDecision: decision != nil)
             }
             return decision
         }.value
@@ -374,6 +387,8 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
                 try requireFailedBatch(for: steered,
                     observed: result.iterations.first { $0.promptRevisionID == repaired }?.failedAxis)
             }
+        } else if try ProductionKnowledgePinStoreV1.revision(dataRoot: root).appliesEvidenceDoctrine {
+            try requireObservedSteering(input, shotID: shotID, result: result, dataRoot: root)
         }
         if result.recommendation == .cleanRewriteAndChannelChange,
            applicable?.plan.operation.cleanRewrite != true {
@@ -391,7 +406,7 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
                      reviewSHA256 expectedReview: String, editor: EditorViewModel) async throws -> (id: String, plan: Self) {
         try policy.validate()
         guard !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ToolError("Explain the single change or the decision to stop.") }
-        let refreshed = try await TakeReview.capture(takeID: snapshot.take.id, home: snapshot.home)
+        let refreshed = try await TakeReview.capture(takeID: snapshot.take.id, home: snapshot.home, editor: editor)
         guard refreshed.take == snapshot.take, refreshed.durationValue == snapshot.durationValue,
               refreshed.durationTimescale == snapshot.durationTimescale, editor.workingRoot == snapshot.home,
               let root = DataRootResolver.dataRoot(of: snapshot.home), let key = editor.openWorkingCopyKey,

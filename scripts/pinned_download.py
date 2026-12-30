@@ -43,7 +43,7 @@ def download_file(open_response, destination, size, digest, limit, *, stall_seco
     value = hashlib.sha256()
     print(f"Pinned download of {size} bytes started", file=sys.stderr, flush=True)
     with destination.open("xb") as output:
-        attempt = attempted_at = 0
+        attempt = furthest = 0
         while True:
             try:
                 remaining = deadline - time.monotonic()
@@ -84,9 +84,10 @@ def download_file(open_response, destination, size, digest, limit, *, stall_seco
                 break
             except TransferInterrupted as interruption:
                 error = interruption.error
-                if stall_seconds is not None and output.tell() - attempted_at >= PROGRESS_BYTES:
+                # A server that ignores ranges starts over; only bytes beyond the furthest point are progress.
+                if stall_seconds is not None and output.tell() - furthest >= PROGRESS_BYTES:
                     attempt = 0
-                attempted_at = output.tell()
+                furthest = max(furthest, output.tell())
                 if attempt == 2:
                     raise ValueError(f"Pinned download failed ({type(error).__name__}); URL withheld") from None
                 if output.tell() == size:

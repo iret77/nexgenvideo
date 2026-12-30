@@ -130,6 +130,32 @@ struct TimelineRangeSourceTests {
         }
     }
 
+    @Test func onlyWhatTheRangeShowsMakesItStale() async throws {
+        let fixture = try await fixture()
+        defer { fixture.cleanup() }
+        let editor = fixture.editor
+        let range = try await TimelineRangeSource.render(startFrame: 0, endFrame: 60, seconds: 2, editor: editor)
+        defer { range.discard() }
+        let rendered = editor.timeline.tracks[0].clips[0]
+        func check(stale: Bool, sourceLocation: SourceLocation = #_sourceLocation, _ change: (inout Clip) -> Void) {
+            var clip = rendered
+            change(&clip)
+            editor.timeline.tracks[0].clips[0] = clip
+            let reason = range.staleReason(editor: editor)
+            #expect((reason != nil) == stale, sourceLocation: sourceLocation)
+        }
+        check(stale: false) { _ in }
+        check(stale: false) { $0.setDuration(200) }
+        check(stale: false) { $0.fadeOutFrames = 30 }
+        check(stale: false) { $0.opacityTrack = KeyframeTrack(keyframes: [Keyframe(frame: 100, value: 1), Keyframe(frame: 150, value: 0)]) }
+        check(stale: true) { $0.setDuration(50) }
+        check(stale: true) { $0.trimStartFrame = 1 }
+        check(stale: true) { $0.fadeInFrames = 10 }
+        check(stale: true) { $0.fadeOutFrames = 200 }
+        check(stale: true) { $0.opacityTrack = KeyframeTrack(keyframes: [Keyframe(frame: 20, value: 1), Keyframe(frame: 150, value: 0)]) }
+        check(stale: true) { $0.crop.left = 0.1 }
+    }
+
     @Test func aRangeChangedAfterApprovalIsRefusedAndNotImported() async throws {
         let fixture = try await fixture()
         defer { fixture.cleanup() }

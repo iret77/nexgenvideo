@@ -160,6 +160,12 @@ struct VideoStillTests {
         #expect(try await VideoStill.load(request(end: 20)).seconds > 3.9)
         // Now the picture comes from the cache.
         await #expect(throws: (any Error).self) { _ = try await VideoStill.load(request(end: 30)) }
+        let output = RenderPublishedArtifactV1(path: film.lastPathComponent, sha256: try FileDigest.sha256(of: film))
+        func tile(end: Int) -> VideoStill.Request {
+            TakeTilePresentation.still(of: output, range: .init(startFrame: 10, endFrame: end, fps: 10), home: film.deletingLastPathComponent())
+        }
+        #expect(try await VideoStill.load(tile(end: 20)).seconds > 3.9)
+        await #expect(throws: (any Error).self) { _ = try await VideoStill.load(tile(end: 30)) }
     }
 
     @Test func aCachedStillIsNotShownForChangedOrUnreadableBytes() async throws {

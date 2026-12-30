@@ -79,6 +79,13 @@ extension AgentChoiceRecord.Selection {
 
     var visibleLabel: String { DecisionText.visible(label) }
     var visibleValues: [String] { values.map(label == "Phase" ? PhaseDisplay.label : DecisionText.visible) }
+
+    /// The whole answer: what was picked, then what was typed.
+    var shownValues: [String] {
+        guard let typed = userText?.trimmingCharacters(in: .whitespacesAndNewlines), !typed.isEmpty,
+              !values.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == typed }) else { return visibleValues }
+        return visibleValues + [typed]
+    }
 }
 
 extension AgentWorkflowRecord.Outcome {

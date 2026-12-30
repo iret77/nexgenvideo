@@ -38,6 +38,9 @@ struct AgentSurfaceStateTests {
         let waiting = AgentSurfaceState.resolve(.init(hasHostFollowUp: true, needsBackendRecovery: true))
         #expect(waiting.dockOwner == .backendRecovery)
         #expect(waiting.statusOwner == .backendUnavailable)
+        // Production's decision dock has no composer, so the setup action shows in the dock itself.
+        #expect(waiting.dockLeads(inDecisionDock: true) && !waiting.dockLeads(inDecisionDock: false))
+        #expect(!AgentSurfaceState.resolve(.init()).dockLeads(inDecisionDock: true))
         #expect(AgentSurfaceState.resolve(.init(hasHostFollowUp: true, isStreaming: true, needsBackendRecovery: true)).dockOwner == .handover)
     }
 

@@ -279,6 +279,38 @@ struct GenerationBatchTilesTests {
         #expect(try covered().allSatisfy { !$0.contains(key) })
     }
 
+    @Test func allBatchesShareTheLibraryAndItsDownloadsUntilOneChanges() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let cache = stored.editor.generationBatchCoordinator.projectState
+        let output = MediaAsset(id: "output", url: stored.home.appendingPathComponent("lantern.png"), type: .image, name: "Lantern")
+        stored.editor.mediaAssets.append(output)
+        let before = cache.reads
+        for _ in 0..<3 {
+            let state = try #require(cache.state(of: stored.editor))
+            #expect(state.library["output"] === output && state.libraryIDs.contains("output") && state.downloads.isEmpty)
+        }
+        #expect(cache.reads == before + 1)
+        output.pendingDownloadURL = URL(string: "https://output.invalid/result.png")
+        output.generationStatus = .failed("The connection was lost.")
+        #expect(cache.state(of: stored.editor)?.downloads == ["output": .failed])
+        output.generationStatus = .downloading
+        #expect(cache.state(of: stored.editor)?.downloads == ["output": .running])
+    }
+
+    @Test func aRequestNothingWorksOnIsPausedInTheInspector() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        for authority in [false, true] {
+            let value = try snapshot([(item(stored.package), .running)], authority: authority)
+            stored.editor.generationBatchCoordinator.record(value)
+            let entry = try #require(value.journal.executions.first?.placeholders.first)
+            let asset = MediaAsset(entry: entry, resolvedURL: stored.home.appendingPathComponent("missing.png"))
+            stored.editor.mediaAssets.append(asset)
+            #expect(MediaInspectorState.resolve(stored.editor.mediaInspectorFacts(asset)) == .paused)
+        }
+    }
+
     // MARK: Which shots need a lost result
 
     @Test func aShotNeedsAnElementOnlyWhileTheReferencesHoldNoPictureOfIt() throws {

@@ -533,8 +533,11 @@ class NativeQualificationTests(unittest.TestCase):
         self.assertEqual(set(re.findall(r"'(\w+)'", scenarios)), set(ci.DIALOG_CASES))
         self.assertEqual(ci.entry_ceiling('performance', 'film'),
                          ci.inner_limit('performance', 'film') + ci.ENTRY_GRACE_SECONDS + ci.ENTRY_OVERHEAD_SECONDS + ci.MODEL_LIMIT_SECONDS)
-        self.assertGreater(ci.entry_ceiling('hoststates'), ci.inner_limit('hoststates') + ci.ENTRY_GRACE_SECONDS
-                           + 2 * (ci.SWEEP_TERM_SECONDS + ci.SWEEP_KILL_SECONDS + ci.STOP_SECONDS))
+        self.assertGreaterEqual(ci.entry_ceiling('hoststates'), ci.inner_limit('hoststates') + ci.ENTRY_GRACE_SECONDS
+                                + 2 * (ci.SWEEP_LIST_SECONDS + ci.SWEEP_TERM_SECONDS + ci.SWEEP_KILL_SECONDS + ci.STOP_SECONDS)
+                                + ci.ARCHIVE_SECONDS)
+        self.assertEqual(ci.entry_ceiling('generationbatch'), ci.inner_limit('generationbatch') + ci.ENTRY_GRACE_SECONDS
+                         + ci.ENTRY_OVERHEAD_SECONDS + ci.PREFERENCE_SECONDS)
 
     def test_artifact_identity_rejects_other_source_repository_and_workflow(self):
         run = {'id': 77, 'repository': {'full_name': 'iret77/nexgenvideo'}, 'head_sha': 'a' * 40,
@@ -805,6 +808,19 @@ class NativeQualificationTests(unittest.TestCase):
         self.assertEqual({row['path'] for row in manifest['files']}, {*names, 'case-result.json'})
         for name in names: self.assertEqual((restored / name).read_bytes(), name.encode())
         self.assertFalse(json.loads((restored / 'case-result.json').read_text())['completed'])
+
+    def test_archive_stops_when_its_reserved_time_is_used_up(self):
+        evidence = self.root / 'evidence'; evidence.mkdir()
+        (evidence / 'film.mp4').write_bytes(b'0' * (3 * 1024 * 1024))
+        clock = [0.0]
+
+        def slow():
+            clock[0] += ci.ARCHIVE_SECONDS / 3
+            return clock[0]
+
+        with patch('time.monotonic', side_effect=slow), self.assertRaisesRegex(TimeoutError, 'evidence archive exceeded'):
+            ci.archive_evidence(evidence, self.identity_file, 'frames', 1.5, self.root / 'publication')
+        self.assertFalse((self.root / 'publication/evidence-manifest.json').exists())
 
     def test_symlink_and_private_environment_refuse_publication(self):
         evidence = self.root / 'evidence'; evidence.mkdir()
@@ -1479,14 +1495,48 @@ class NativeLaneRunnerTests(unittest.TestCase):
         with patch.object(ci.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, listing, '')):
             self.assertEqual([pid for pid, _ in ci.lane_processes([root])], [501, 502])
         with patch.object(ci, 'lane_processes', side_effect=[[(7, 'app')], [(7, 'app')], [(7, 'app')], []]), \
-             patch('time.monotonic', side_effect=[0, 5, 11, 11, 12]), patch('time.sleep'), patch.object(ci.os, 'kill') as kill:
+             patch('time.monotonic', side_effect=[0, 5, 6, 11, 11, 11, 12, 12]), patch('time.sleep'), patch.object(ci.os, 'kill') as kill:
             records = ci.stop_leftovers([root], 'after')
         import signal
         self.assertEqual([call.args for call in kill.call_args_list], [(7, signal.SIGTERM), (7, signal.SIGKILL)])
         self.assertEqual(records, [{'pid': 7, 'command': 'app', 'phase': 'after', 'signal': 'KILL'}])
         with patch.object(ci, 'lane_processes', return_value=[(8, 'app')]), \
-             patch('time.monotonic', side_effect=[0, 11, 11, 12, 17]), patch('time.sleep'), patch.object(ci.os, 'kill'), self.assertRaisesRegex(RuntimeError, 'survived'):
+             patch('time.monotonic', side_effect=[0, 11, 11, 11, 12, 12, 17]), patch('time.sleep'), patch.object(ci.os, 'kill'), self.assertRaisesRegex(RuntimeError, 'survived'):
             ci.stop_leftovers([root], 'before')
+
+    def test_slow_process_queries_stay_inside_the_time_reserved_for_a_sweep(self):
+        root, clock, answered = str(self.executable.parents[2]), [0.0], [False]
+
+        def query(command, timeout, **_):
+            # The first listing needs almost its whole limit; every later one hangs until its own limit.
+            if not answered[0]:
+                answered[0] = True; clock[0] += timeout
+                return subprocess.CompletedProcess(command, 0, f'501 1 {self.executable}\n', '')
+            clock[0] += timeout
+            raise subprocess.TimeoutExpired(command, timeout)
+
+        with patch.object(ci.subprocess, 'run', side_effect=query), patch('time.monotonic', side_effect=lambda: clock[0]), \
+             patch('time.sleep', side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)), \
+             patch.object(ci.os, 'kill') as kill, self.assertRaises(subprocess.TimeoutExpired):
+            ci.stop_leftovers([root], 'after')
+        import signal
+        self.assertEqual([call.args for call in kill.call_args_list], [(501, signal.SIGTERM), (501, signal.SIGKILL)])
+        self.assertLessEqual(clock[0], ci.SWEEP_SECONDS)
+
+    def test_fallback_copy_of_the_models_has_the_remaining_time_only(self):
+        cache, home = self.root / 'cache', self.root / 'home'
+        (cache / 'Library').mkdir(parents=True); home.mkdir()
+        clock, limits = [0.0], []
+
+        def command(arguments, timeout, **_):
+            limits.append(timeout); clock[0] += 400
+            if len(limits) == 1:
+                raise subprocess.CalledProcessError(1, arguments)
+            return subprocess.CompletedProcess(arguments, 0)
+
+        with patch.object(ci.subprocess, 'run', side_effect=command), patch('time.monotonic', side_effect=lambda: clock[0]):
+            ci.provide_models(cache, home, 1200)
+        self.assertEqual(limits, [1200, 800, 400])
 
 
 class BuildSourceAcquisitionTests(unittest.TestCase):

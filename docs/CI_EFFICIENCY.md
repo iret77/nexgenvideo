@@ -247,7 +247,8 @@ An artifact-only image is uploaded as `…-artifact-only-unsealed` for three day
 hands it out under the name `…-artifact-only` once the seal names exactly its bytes.
 A continuation restores the signed build in `release` instead of building it; the
 seal then takes the test result of the run that built it, including retained tests that run had
-bound to its signed build. Because `release-tests` is
+bound to its signed build. The release gate already checks those tests before a continuation
+submits anything. Because `release-tests` is
 skipped there, `release` builds the file dialog client, so every image run holds exactly
 one. The acceptance of a continued internal image reads the signed build proof and the
 tests from the run named by `signedManifestRunID`, checked again for source, branch,

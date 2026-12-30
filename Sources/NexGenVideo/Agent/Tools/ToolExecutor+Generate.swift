@@ -616,11 +616,13 @@ extension ToolExecutor {
         success: @escaping (String) -> String
     ) async throws -> ToolResult {
         let request = generation.request
+        let approvedAt = GenerationController.approvedAt
         let result = try await AgentGenerationAwaiter.waitForSubmission(
             start: { awaiter in
                 let submission = await GenerationController.submitPrepared(
                     generation,
                     editor: editor,
+                    approvedAt: approvedAt,
                     onSuccess: { asset in awaiter.resolve(.succeeded(asset)) },
                     onFailure: { awaiter.resolve(.failed(nil)) },
                     quoteLoader: self.generationQuoteLoader

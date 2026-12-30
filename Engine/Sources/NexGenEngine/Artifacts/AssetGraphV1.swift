@@ -627,37 +627,49 @@ public enum AssetGraphValidatorV1 {
     ) throws {
         try validate(graph)
         for asset in graph.assets {
-            _ = try ProjectLocalFile.requireHash(
-                asset.sha256,
-                at: asset.path,
+            try validateFiles(of: asset, projectID: graph.projectID, dataRoot: dataRoot)
+        }
+    }
+
+    /// The assets whose own file or proof is missing or changed, for display only. `validateProjectFiles` decides about use.
+    public static func damagedAssetIDs(_ graph: AssetGraphV1, dataRoot: URL) throws -> Set<String> {
+        try validate(graph)
+        return Set(graph.assets.filter {
+            (try? validateFiles(of: $0, projectID: graph.projectID, dataRoot: dataRoot)) == nil
+        }.map(\.id))
+    }
+
+    private static func validateFiles(of asset: AssetGraphNodeV1, projectID: String, dataRoot: URL) throws {
+        _ = try ProjectLocalFile.requireHash(
+            asset.sha256,
+            at: asset.path,
+            dataRoot: dataRoot
+        )
+        if let proofPath = asset.provenance.sourceProofPath,
+           let proofSHA256 = asset.provenance.sourceProofSHA256 {
+            let proofURL = try ProjectLocalFile.requireHash(
+                proofSHA256,
+                at: proofPath,
                 dataRoot: dataRoot
             )
-            if let proofPath = asset.provenance.sourceProofPath,
-               let proofSHA256 = asset.provenance.sourceProofSHA256 {
-                let proofURL = try ProjectLocalFile.requireHash(
-                    proofSHA256,
-                    at: proofPath,
+            switch asset.provenance.kindID {
+            case CoreAssetProvenanceKindIDV1.approvedFrame:
+                try validateFramesPublicationProof(
+                    for: asset,
+                    projectID: projectID,
+                    proofURL: proofURL,
+                    proofPath: proofPath
+                )
+            case CoreAssetProvenanceKindIDV1.renderFrame:
+                try validateRenderProof(
+                    for: asset,
+                    projectID: projectID,
+                    proofURL: proofURL,
+                    proofPath: proofPath,
                     dataRoot: dataRoot
                 )
-                switch asset.provenance.kindID {
-                case CoreAssetProvenanceKindIDV1.approvedFrame:
-                    try validateFramesPublicationProof(
-                        for: asset,
-                        projectID: graph.projectID,
-                        proofURL: proofURL,
-                        proofPath: proofPath
-                    )
-                case CoreAssetProvenanceKindIDV1.renderFrame:
-                    try validateRenderProof(
-                        for: asset,
-                        projectID: graph.projectID,
-                        proofURL: proofURL,
-                        proofPath: proofPath,
-                        dataRoot: dataRoot
-                    )
-                default:
-                    throw AssetGraphValidationError.invalidProvenance(asset.id)
-                }
+            default:
+                throw AssetGraphValidationError.invalidProvenance(asset.id)
             }
         }
     }

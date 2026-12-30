@@ -66,6 +66,13 @@ struct ResolvedPhaseContract: Sendable {
         return document + "\n\n# Production knowledge \(revision.rawValue) for this phase\n\n" + overlay
     }
 
+    /// What a separate Render Review model call works by: the phase document and, from 3.8.2, the revision's overlay and review rules.
+    func renderReviewInstructions(revision: ProductionKnowledgeRevisionV1) throws -> String {
+        guard revision.appliesEvidenceDoctrine else { return try instructions(for: "render_review") }
+        let rules = ProductionKnowledgePhaseRulesV1.prompt(revision: revision, knowledgePhase: "review")
+        return try ([instructions(for: "render_review", revision: revision)] + [rules].compactMap { $0 }).joined(separator: "\n\n")
+    }
+
     static func overlayPath(for phase: String, revision: ProductionKnowledgeRevisionV1,
                             in contract: ResolvedPhaseContract) -> String? {
         guard let declaration = contract.phase(phase)?.declaration else { return nil }

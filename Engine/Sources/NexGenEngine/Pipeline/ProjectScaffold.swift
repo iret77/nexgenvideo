@@ -13,16 +13,18 @@ public enum ProjectScaffold {
     private static let productionFiles = [
         PipelineLayout.projectFile, PipelineLayout.gatesFile, PipelineLayout.briefFile, PipelineLayout.bibleFile,
         ScriptV1.currentPath, StoryboardV2.currentPath, ShotPlanningDraftV1.currentPath,
-        ProductionPlanProjectionV1.versionPath(1),
     ]
 
     /// Whether `base` holds production files, readable or not. A symbolic link in their place counts too.
     public static func holdsProductionFiles(in base: URL) -> Bool {
         let fm = FileManager.default
-        return productionFiles.contains {
+        if productionFiles.contains(where: {
             let path = base.appendingPathComponent($0).path
             return fm.fileExists(atPath: path) || (try? fm.destinationOfSymbolicLink(atPath: path)) != nil
-        }
+        }) { return true }
+        // The Shot List has no current file, only its revisions.
+        let shotLists = (try? fm.contentsOfDirectory(atPath: base.appendingPathComponent("shotlist").path)) ?? []
+        return shotLists.contains { ProductionPlanningLineageV2.projectionRevision(filename: $0) != nil }
     }
 
     /// Create each subdir under `base` and drop a `.gitkeep` in it. Port of

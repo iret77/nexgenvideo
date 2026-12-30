@@ -37,15 +37,37 @@ final class DecisionDisplayCache {
 }
 
 extension AgentService {
+    /// The open project's data folder for display; its marker is parsed again only when it changed.
+    func shownDataRoot() -> URL? {
+        guard let editor, let home = editor.workingRoot else { return nil }
+        let markers = [home.appendingPathComponent(DataRootResolver.pipelineDirname), home]
+            .map { $0.appendingPathComponent(DataRootResolver.projectMarker) }
+        return decisionDisplay.value("root", revision: editor.engineStateRevision, files: markers) {
+            DataRootResolver.dataRoot(of: home)
+        }
+    }
+
+    /// `currentArtifactURL` for display; the folders it searches are read again only when they changed.
+    private func shownArtifactURL(phase: String, dataRoot: URL) -> URL? {
+        let folder = PipelineLayout.url(ProductionPlanProjectionV1.versionPath(1), in: dataRoot).deletingLastPathComponent()
+        return decisionDisplay.value("artifact:\(phase):\(editor?.declaredPluginName ?? "")", revision: editor?.engineStateRevision ?? 0,
+            files: [folder, dataRoot.appendingPathComponent("audio"), PipelineLayout.url(PipelineLayout.projectFile, in: dataRoot)]) {
+            currentArtifactURL(phase: phase, dataRoot: dataRoot)
+        }
+    }
+
     /// `gateBindingIsCurrent` for display: an action calls that check itself.
     func gateRequestLooksCurrent(_ approval: GateApproval) -> Bool {
         guard let root = approval.dataRoot, let editor else { return gateBindingIsCurrent(approval) }
         // The declarations decide without a file, so they are never cached.
-        guard editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == root,
+        guard shownDataRoot() == root,
               editor.declaredPluginName == approval.declaredPack,
               editor.declaredPluginBinding == approval.declaredBinding,
               editor.declaredProductionContract == approval.declaredProductionContract else { return false }
-        guard approval.isRewind || approval.artifactFingerprint != nil else { return gateBindingIsCurrent(approval) }
+        guard approval.isRewind || approval.artifactFingerprint != nil else {
+            guard let artifact = shownArtifactURL(phase: approval.phase, dataRoot: root) else { return true }
+            return !FileManager.default.fileExists(atPath: artifact.path)
+        }
         let files = [approval.artifactFingerprint?.path, PipelineLayout.lineageFile, PipelineLayout.gatesFile]
             .compactMap { $0 }.map { PipelineLayout.url($0, in: root) }
         return decisionDisplay.value("binding:\(approval.id):\(approval.artifactFingerprint?.sha256 ?? "")", revision: editor.engineStateRevision, files: files) {
@@ -54,14 +76,14 @@ extension AgentService {
     }
 
     func decisionBase(phase: String, dataRoot: URL) -> String {
-        guard let url = currentArtifactURL(phase: phase, dataRoot: dataRoot) else { return "" }
+        guard let url = shownArtifactURL(phase: phase, dataRoot: dataRoot) else { return "" }
         return decisionDisplay.value("base:" + phase, revision: editor?.engineStateRevision ?? 0, files: [url]) {
             (try? FileDigest.sha256(of: url)) ?? ""
         }
     }
 
     func shownArtifactVersion(phase: String, dataRoot: URL) -> Int? {
-        let files = currentArtifactURL(phase: phase, dataRoot: dataRoot).map { [$0] } ?? []
+        let files = shownArtifactURL(phase: phase, dataRoot: dataRoot).map { [$0] } ?? []
         return decisionDisplay.value("version:" + phase, revision: editor?.engineStateRevision ?? 0, files: files) {
             (try? PhaseArtifactVersion.current(phase: phase, dataRoot: dataRoot)) ?? nil
         }

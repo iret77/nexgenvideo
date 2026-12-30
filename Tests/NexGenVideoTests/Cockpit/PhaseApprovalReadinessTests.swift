@@ -272,17 +272,40 @@ struct PhaseApprovalReadinessTests {
             try Data("Version \(version)".utf8).write(to: url)
         }
         try write(1)
-        #expect(editor.shownTreatmentBlock(phase: "treatment") == nil)
+        #expect(editor.shownDocumentBlock(phase: "treatment") == nil)
         editor.storyPanelDrafts.shownTreatment = .init(version: nil)
-        #expect(editor.shownTreatmentBlock(phase: "treatment") != nil)
+        #expect(editor.shownDocumentBlock(phase: "treatment") != nil)
         editor.storyPanelDrafts.shownTreatment = .init(version: 1)
-        #expect(editor.shownTreatmentBlock(phase: "treatment") == nil)
+        #expect(editor.shownDocumentBlock(phase: "treatment") == nil)
         try write(2)
-        #expect(editor.shownTreatmentBlock(phase: "treatment") != nil)
-        #expect(throws: GateBlocked.self) { try editor.requireShownTreatment(phase: "treatment") }
-        #expect(editor.shownTreatmentBlock(phase: "script") == nil)
+        #expect(editor.shownDocumentBlock(phase: "treatment") != nil)
+        #expect(throws: GateBlocked.self) { try editor.requireShownDocument(phase: "treatment") }
+        #expect(editor.shownDocumentBlock(phase: "script") == nil)
         editor.storyPanelDrafts.shownTreatment = .init(version: 2)
-        #expect(editor.shownTreatmentBlock(phase: "treatment") == nil)
+        #expect(editor.shownDocumentBlock(phase: "treatment") == nil)
+    }
+
+    @Test("Script approval waits until the current Script is the one on screen")
+    func scriptApprovalFollowsTheShownScript() throws {
+        let home = try scaffold()
+        let editor = EditorViewModel()
+        editor.projectURL = home
+        defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: home) }
+        let dataRoot = try #require(editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
+        let url = dataRoot.appendingPathComponent(ScriptV1.currentPath)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let first = Data("Script 1".utf8), second = Data("Script 2".utf8)
+        try first.write(to: url)
+        #expect(editor.shownDocumentBlock(phase: "script") == nil, "No Script workspace is open")
+        editor.storyPanelDrafts.shownScript = .init(sha256: nil)
+        #expect(editor.shownDocumentBlock(phase: "script") != nil)
+        editor.storyPanelDrafts.shownScript = .init(sha256: FileDigest.sha256(of: first))
+        #expect(editor.shownDocumentBlock(phase: "script") == nil)
+        try second.write(to: url)
+        #expect(throws: GateBlocked.self) { try editor.requireShownDocument(phase: "script") }
+        #expect(editor.shownDocumentBlock(phase: "treatment") == nil)
+        editor.storyPanelDrafts.shownScript = .init(sha256: FileDigest.sha256(of: second))
+        #expect(editor.shownDocumentBlock(phase: "script") == nil)
     }
 
     @Test("A starting check already knows whether the phase has a document")

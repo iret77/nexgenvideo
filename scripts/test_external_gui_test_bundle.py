@@ -23,6 +23,7 @@ import test_bundle as bundle
 sys.path.pop(0)
 
 PACK = json.loads((Path(__file__).resolve().parents[1] / 'plugins/musicvideo.json').read_text())
+CONTRACT = journey.engine_contracts()[1]
 
 
 class ExternalTestBundleTests(unittest.TestCase):
@@ -863,13 +864,16 @@ class ExternalTestBundleTests(unittest.TestCase):
     def test_fresh_catalog_rejects_old_ambiguous_or_rebound_pack_entries(self):
         entry = {'id': 'musicvideo', 'displayName': 'Music Video', 'tagline': 'Music video production',
                  'version': PACK['version'], 'minAppVersion': PACK['minAppVersion'], 'projectSchema': PACK['projectSchema'],
-                 'sha256': 'c' * 64, 'url': journey.CATALOG_URL.removesuffix('catalog.json') + f"musicvideo-{PACK['version']}.ngvpack.zip"}
+                 'engineContract': CONTRACT, 'sha256': 'c' * 64, 'url': journey.CATALOG_URL.removesuffix('catalog.json') + f"musicvideo-{PACK['version']}.ngvpack.zip"}
         def check(entries):
             raw = json.dumps({'schema': 'plugins/v2', 'plugins': entries}).encode()
             return journey.fresh_catalog(raw, hashlib.sha256(raw).hexdigest(), 'c' * 64)
         self.assertEqual(check([entry]), entry)
         older, foreign = {**entry, 'version': '0.0.1'}, {**entry, 'version': '99.0.0', 'minAppVersion': '99.0.0'}
         self.assertEqual(check([older, entry, foreign]), entry)
+        # The app skips a newer version of another engine contract, so it must not hide the entry it installs.
+        for contract in (CONTRACT + 1, 0):
+            self.assertEqual(check([entry, {**entry, 'version': '99.0.0', 'engineContract': contract}]), entry)
         for entries in ([older], [entry, entry], [entry, {**entry, 'version': '99.0.0'}],
                         [{**entry, 'minAppVersion': '1.5.8'}],
                         [{**entry, 'projectSchema': 'musicvideo/2.0.0'}], [{**entry, 'sha256': 'd' * 64}],
@@ -1020,7 +1024,7 @@ class ExternalTestBundleTests(unittest.TestCase):
     def test_local_dmg_case_keeps_the_old_catalog_case_distinct_and_binds_the_mounted_pack(self):
         def catalog(*rows):
             return json.dumps({'schema': 'plugins/v2', 'plugins': [
-                {'id': 'musicvideo', 'version': version, 'minAppVersion': minimum} for version, minimum in rows]}).encode()
+                {'id': 'musicvideo', 'version': version, 'minAppVersion': minimum, 'engineContract': CONTRACT} for version, minimum in rows]}).encode()
         minimum = PACK['minAppVersion']
         raw = catalog(('0.0.1', minimum), ('99.0.0', '99.0.0'))
         newer = catalog(('0.0.1', minimum), (PACK['version'], minimum))

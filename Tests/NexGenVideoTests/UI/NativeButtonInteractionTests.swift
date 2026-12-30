@@ -1764,8 +1764,13 @@ struct NativePointerInteractionTests {
         func click() async throws {
             let token = try NativeAcceptancePointer.claim()
             defer { NativeAcceptancePointer.release(token) }
-            try await NativeAcceptancePointer.click(control, window: window, fraction: NSPoint(x: 0.5, y: 0.5),
-                                                    token: token) { self.input = $0 }
+            do {
+                try await NativeAcceptancePointer.click(control, window: window, fraction: NSPoint(x: 0.5, y: 0.5),
+                                                        token: token) { self.input = $0 }
+            } catch {
+                try? record("failed-click-" + UUID().uuidString, ["error": error.localizedDescription, "input": input ?? [:]])
+                throw error
+            }
         }
 
         func record(_ name: String, _ value: [String: Any]) throws {

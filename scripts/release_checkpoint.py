@@ -591,6 +591,9 @@ def prepare(run_id, root):
     with zipfile.ZipFile(root / "proof.zip") as archive:
         require(archive.namelist() == ["manifest.json"], "Unexpected signed proof entries")
         manifest = verify_manifest(json.loads(signed_manifest_bytes(archive)), source, run_id, builder["run_attempt"])
+    # Without the Release tests of this build its seal would fail only after packaging and notarization.
+    from candidate_seal import release_run, signed_tests
+    signed_tests(*release_run(run_id, source), manifest["identity"])
     binding = {"schema": "release-signed-binding/v1", "sourceSHA": source,
                "producer": producer, "builder": builder, "artifact": selected[prefix], "manifest": manifest}
     write(root / "binding.json", binding)

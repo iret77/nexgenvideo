@@ -13,7 +13,8 @@ POLICY = {"rollsPerPrompt": 5, "failuresBeforeRewrite": 4, "cleanFailuresBeforeM
           "channelsBeforeModelLimit": 3, "iterationsBeforeSimplification": 12}
 
 
-def validate(native, root):
+def validate(native, root, stored=None):
+    """`stored` is the take the flow recorded; the repair must be of exactly that take, shot and output."""
     try:
         rows = native["interactions"]
         beginnings, endings = states(rows, "native take repair decisions begin"), states(rows, "native take repair decisions complete")
@@ -55,6 +56,8 @@ def validate(native, root):
             or review["findings"][0]["verdict"] != "rejected"
             or "gates.yaml" not in files or "lineage.json" not in files
             or "renders/takes/index-" + take["phase"] + ".v1.json" not in files):
+            return False
+        if stored is not None and [take["id"], take["shotID"], take["output"]["sha256"]] != [stored["takeID"], stored["shotID"], stored["output"]["sha256"]]:
             return False
         identifiers, turns = set(), set()
         for event, operation, title in zip(choices, OPERATIONS, LABELS):
@@ -139,7 +142,7 @@ def validate(native, root):
             if len(images) != 1 or not read(root, images[0]).startswith(b"\x89PNG\r\n\x1a\n"):
                 return False
         legacy = states(rows, "native take repair stop and rescue")
-        if (len(legacy) != 1 or legacy[0]["stopSHA256"] != choices[0]["id"]
+        if (len(legacy) != 1 or legacy[0]["takeID"] != take_id or legacy[0]["stopSHA256"] != choices[0]["id"]
             or legacy[0]["rescueSHA256"] != choices[-1]["id"] or legacy[0]["reviewSHA256"] != files[review_path]
             or any(legacy[0].get(key) is not True for key in
                    ("invalidLimitBlocked", "staleContinuationBlocked", "actualGenerationGuardBlocked"))):

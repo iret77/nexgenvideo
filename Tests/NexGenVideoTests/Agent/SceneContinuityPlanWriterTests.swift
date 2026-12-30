@@ -149,11 +149,17 @@ struct SceneContinuityPlanWriterTests {
 
         func submit(_ selected: [String], note: String = "") throws {
             let result = answer(dialog, selected, note: note)
-            try harness.recordPhaseAnswer(dialog, result: result, editor: context.editor)
-            try harness.recordScenePlanWaiver(dialog, result: result, editor: context.editor)
+            try harness.recordScenePlanAnswer(dialog, result: result, editor: context.editor)
         }
         try submit([PipelineScenePlanWaiver.keepOptionID])
+        let kept = try PhaseDecisionLedger.current(phase: "shotlist", dataRoot: root)
+        #expect(kept.map(\.selectedOptionIDs) == [[PipelineScenePlanWaiver.keepOptionID]])
         #expect(throws: ToolError.self) { try submit(["red", PipelineScenePlanWaiver.keepOptionID]) }
+        #expect(try PhaseDecisionLedger.current(phase: "shotlist", dataRoot: root) == kept)
+
+        // An earlier answer under the same IDs is no answer to this question.
+        try harness.recordPhaseAnswer(dialog, result: answer(dialog, ["red"]), editor: context.editor)
+        #expect(throws: ToolError.self) { try submit([]) }
         #expect(try SceneContinuityPlanStoreV1.waivers(dataRoot: root) == nil)
 
         try submit(["red"], note: "We improvise this one.")
@@ -161,6 +167,16 @@ struct SceneContinuityPlanWriterTests {
         #expect(entry.sceneIDs == ["red"] && entry.reviewer == "native-user")
         #expect(entry.directorWords.contains("Red circle") && entry.directorWords.contains("We improvise this one."))
         #expect(try SceneContinuityContext.prompt(dataRoot: root, phase: "shotlist")?.contains("The director waived the plan for: red.") == true)
+
+        // "Keep the plan" takes the waiver back, and so does leaving the scene out of a later answer.
+        try submit([PipelineScenePlanWaiver.keepOptionID])
+        #expect(try SceneContinuityPlanStoreV1.waivedSceneIDs(dataRoot: root).isEmpty)
+        try submit(["red"], note: "We improvise this one.")
+        let both = try waiverDialog([("red", "Red circle"), ("blue", "Blue square")])
+        try harness.recordScenePlanAnswer(both, result: answer(both, ["blue"]), editor: context.editor)
+        #expect(try SceneContinuityPlanStoreV1.waivedSceneIDs(dataRoot: root) == ["blue"])
+        try harness.recordScenePlanAnswer(both, result: answer(both, ["red"], note: "We improvise this one."), editor: context.editor)
+        #expect(try SceneContinuityPlanStoreV1.waivedSceneIDs(dataRoot: root) == ["red"])
 
         let base = try await proposal(root)
         let blue = try #require(base.sceneContinuity?.scenes.last)
@@ -170,6 +186,22 @@ struct SceneContinuityPlanWriterTests {
         #expect(try SceneContinuityPlanStoreV1.load(dataRoot: root).scenes == [blue])
         #expect(try ProductionPlanPresentation.load(dataRoot: root)?.continuity.scenes["red"]?.waiver == entry.directorWords)
         try await Fixture.approve("shotlist", in: context)
+    }
+
+    @Test func theCardShowsWhatEachScenePlanChoiceDoes() throws {
+        let dialog = try AgentDialog.parse(["title": "Keep these plans?", "workflowDecision": "scene_plan_waiver",
+            "intro": "Without a plan nobody fixes positions.", "confirmLabel": "Keep all plans",
+            "sections": [["id": PipelineScenePlanWaiver.sectionID, "label": "Which scenes keep their plan?", "type": "choices",
+                "multiSelect": true, "options": [
+                    ["id": "red", "label": "Red circle", "shortLabel": "Keep the plan"],
+                    ["id": PipelineScenePlanWaiver.keepOptionID, "label": "Skip every plan", "shortLabel": "Red circle"],
+                ]] as [String: Any]]])
+        let section = try #require(dialog.sections.first)
+        #expect(section.kind.options?.map(\.shortLabel) == ["Red circle", "Keep the plan"])
+        #expect(section.kind.options?.map(\.label) == ["Red circle", "Keep the plan"])
+        #expect(section.label == "Which scenes go without a plan?")
+        #expect(dialog.confirmLabel == "Continue")
+        #expect(dialog.withHostWording == dialog)
     }
 
     @Test func theToolSchemaIsClosedAndAcceptsTheDefaultPlan() throws {

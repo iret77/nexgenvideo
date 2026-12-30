@@ -555,7 +555,7 @@ final class VideoProject: NSDocument {
         let portableTimeline = try ProjectEffectResources.portable(liveTimeline, projectRoot: snapshot.packVerificationRoot)
         let portableData = try JSONEncoder().encode(portableTimeline)
         if let key = snapshot.workingCopyKey {
-            // Before the checkpoint, which would replace a newer media list.
+            // Before the checkpoint, so a refused save changes nothing.
             try ProjectWorkingCopy.requireSavable(key: key)
             try ProjectWorkingCopy.checkpoint(
                 key: key,

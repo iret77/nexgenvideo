@@ -218,6 +218,8 @@ public struct FrameAudit: Codable, Sendable, Equatable {
 public enum FrameAuditFile: String, Sendable, CaseIterable {
     case audit = "audit.yaml"
     case acceptance = "acceptance.json"
+    /// The inspection files the audit rests on. Audits saved before it existed have none and keep their recorded lineage.
+    case evidence = "evidence.json"
 
     /// Relative to the data root.
     public func path(shotId: String, role: String, image: URL, sha256: String, dataRoot: URL) -> String {
@@ -232,6 +234,32 @@ public enum FrameAuditFile: String, Sendable, CaseIterable {
     public func path(of audit: FrameAudit, dataRoot: URL) throws -> String {
         try path(shotId: audit.shotId, role: audit.role, image: ProjectLocalFile.resolve(audit.renderPath, dataRoot: dataRoot),
             sha256: audit.renderSha256, dataRoot: dataRoot)
+    }
+}
+
+/// Names the inspection files of one audit, so losing or changing one makes the Frames approval outdated.
+public struct FrameAuditEvidenceV1: Codable, Sendable, Equatable {
+    public static let schemaVersion = "frame-audit-evidence/v1"
+    public let schema: String
+    public let paths: [String]
+
+    /// `further` are files beside the stored observation receipt and its submitted image.
+    public init(receiptID: String, further: [String]) {
+        schema = Self.schemaVersion
+        paths = FrameObservationStoreV1.artifactPaths(receiptID) + further
+    }
+
+    public static func save(_ value: Self, for audit: FrameAudit, dataRoot: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        try encoder.encode(value).write(to: dataRoot.appendingPathComponent(FrameAuditFile.evidence.path(of: audit, dataRoot: dataRoot)), options: .atomic)
+    }
+
+    static func loadIfPresent(at path: String, dataRoot: URL) throws -> Self? {
+        guard FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(path).path) else { return nil }
+        let value = try JSONDecoder().decode(Self.self, from: Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: dataRoot)))
+        guard value.schema == schemaVersion else { throw ProductionPlanningError.invalid("frames.auditEvidence") }
+        return value
     }
 }
 

@@ -15,10 +15,9 @@ enum PackSurfacePalette {
 }
 
 enum PackSurfaceFormat {
-    /// `m:ss` timecode. Guards non-finite/negative so a malformed value never renders "nan".
+    /// `m:ss` timecode. A negative, non-finite or unrepresentable value reads "0:00".
     static func mmss(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
-        let total = Int(seconds.rounded())
+        guard seconds >= 0, let total = Int(exactly: seconds.rounded()) else { return "0:00" }
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 
@@ -33,8 +32,7 @@ enum PackSurfaceFormat {
     }
 
     static func measuredTimecode(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "0:00.00" }
-        let centiseconds = Int((seconds * 100).rounded())
+        guard seconds >= 0, let centiseconds = Int(exactly: (seconds * 100).rounded()) else { return "0:00.00" }
         return String(
             format: "%d:%02d.%02d",
             centiseconds / 6000,

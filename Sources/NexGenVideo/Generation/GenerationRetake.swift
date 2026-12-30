@@ -320,14 +320,37 @@ struct GenerationRunHistory: Sendable {
         return results.isEmpty ? nil : results
     }
 
-    /// The repeats of a frame under the plan its image with these bytes was made for.
-    func startedRepeats(ofFrame role: String, shotID: String, sha256: String) -> Int {
-        let target = GenerationRetakeTarget.frame(shotID: shotID, role: role)
-        let recorded = try? PipelineProductionFrameCandidates.showing(sha256, shotID: shotID, role: role, dataRoot: dataRoot).first
-        let made = recorded?.receipt.generation.input ?? runs(for: target).first { run in
-            run.outputs.contains { (try? FileDigest.sha256(of: $0.url)) == sha256 }
-        }?.input
-        return made.map { startedRepeats(of: target, plan: $0.promptShotFingerprint) } ?? 0
+    /// The corrections that led to this image of a frame: an earlier result under the same plan whose audit is blocking, followed by a
+    /// result with other bytes. A run without a result, an unaudited one and one after this image are none.
+    func corrections(ofFrame role: String, shotID: String, file: URL, sha256: String) -> Int {
+        let frames = (try? PipelineProductionFrameCandidates.showing(sha256, shotID: shotID, role: role, dataRoot: dataRoot)) ?? []
+        let path = file.standardizedFileURL.resolvingSymlinksInPath().path
+        let asset = frames.first {
+            (try? ProjectLocalFile.resolve($0.receipt.frame.path, dataRoot: dataRoot))?.standardizedFileURL.resolvingSymlinksInPath().path == path
+        }?.receipt.generation.assetID
+        let delivered = runs(for: .frame(shotID: shotID, role: role)).filter(\.delivered)
+        guard let own = delivered.first(where: { run in
+            run.outputs.contains { $0.assetID == asset || $0.url.standardizedFileURL.resolvingSymlinksInPath().path == path }
+        }) else { return 0 }
+        let earlier = delivered.filter {
+            $0.order != own.order && $0.createdAt < own.createdAt && $0.input.promptShotFingerprint == own.input.promptShotFingerprint
+        }
+        let orders = Dictionary(grouping: earlier, by: \.order).values.sorted {
+            ($0.map(\.createdAt).min() ?? .distantPast) < ($1.map(\.createdAt).min() ?? .distantPast)
+        }
+        let rounds = orders.map { order in
+            order.flatMap(\.outputs).compactMap { output in
+                (try? FileDigest.sha256(of: output.url)).map { (output: output, sha256: $0) }
+            }
+        }.filter { !$0.isEmpty }
+        let following: [Set<String>] = rounds.dropFirst().map { Set($0.map { $0.sha256 }) } + [[sha256]]
+        return zip(rounds, following).filter { round, next in
+            !next.isSubset(of: Set(round.map { $0.sha256 })) && round.contains { made in
+                let audits = try? GenerationRetake.audits(assetID: made.output.assetID, sha256: made.sha256, file: made.output.url,
+                                                          shotID: shotID, role: role, dataRoot: dataRoot)
+                return audits?.contains(where: \.hasBlocking) == true
+            }
+        }.count
     }
 
     /// Provider runs started after the first result of this target, for a shot under the same plan.
@@ -365,7 +388,9 @@ enum GenerationEdit: Sendable {
 
 /// The check before a repeated run. `TakeRepairPlan.requireForGeneration` is its only caller before a request is sent.
 extension GenerationRetake {
-    static func requireChecked(target: GenerationRetakeTarget, input: GenerationInput, history: GenerationRunHistory) throws {
+    /// `hasDecision`: the request already passed the user's recorded repair decision, which measures the prompt against its own take.
+    static func requireChecked(target: GenerationRetakeTarget, input: GenerationInput, history: GenerationRunHistory,
+                               hasDecision: Bool = false) throws {
         let newest = history.newestResults(for: target, checked: input.retake?.previousAssetID)
         guard let previous = newest, !previous.isEmpty else {
             guard input.retake == nil else {
@@ -395,6 +420,13 @@ extension GenerationRetake {
             throw refused("Media \(retake.previousAssetID) changed after it was checked. Look at it again. " + lookInstruction(target))
         }
         try requireLook(retake, file: checked.output.url, target: target, dataRoot: history.dataRoot)
+        if case .take = target, !hasDecision, checked.run.input.promptShotFingerprint == input.promptShotFingerprint {
+            let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: history.dataRoot)
+            if revision.appliesEvidenceDoctrine, let violation = ProductionTakePolicyV1.videoRepairWordBudgetViolation(revision: revision,
+                    failedPrompt: checked.run.input.prompt, repairedPrompt: input.prompt, recordedNeed: nil) {
+                throw refused(violation)
+            }
+        }
         guard !retake.routeChosenByUser else { return }
         let changes = TakeRepairPlan.changes(from: checked.run.input, to: input)
         let actual = [(changes.wording, "wording"), (changes.references != 0, "references"), (changes.model, "model")].filter { $0.0 }.map { $0.1 }
@@ -463,11 +495,15 @@ extension GenerationRetake {
 
     /// The audits of the checked result: of its own file and of every frame recorded from it.
     private static func audits(of retake: GenerationRetake, file: URL, shotID: String, role: String, dataRoot: URL) throws -> [FrameAudit] {
-        let recorded = (try? PipelineProductionFrameCandidates.showing(retake.previousSHA256, shotID: shotID, role: role, dataRoot: dataRoot)) ?? []
-        let frames = try recorded.filter { $0.receipt.generation.assetID == retake.previousAssetID }
+        try audits(assetID: retake.previousAssetID, sha256: retake.previousSHA256, file: file, shotID: shotID, role: role, dataRoot: dataRoot)
+    }
+
+    fileprivate static func audits(assetID: String, sha256: String, file: URL, shotID: String, role: String, dataRoot: URL) throws -> [FrameAudit] {
+        let recorded = (try? PipelineProductionFrameCandidates.showing(sha256, shotID: shotID, role: role, dataRoot: dataRoot)) ?? []
+        let frames = try recorded.filter { $0.receipt.generation.assetID == assetID }
             .map { try ProjectLocalFile.resolve($0.receipt.frame.path, dataRoot: dataRoot) }
         return try ([file] + frames).compactMap {
-            try loadFrameAudit(dataRoot: dataRoot, shotId: shotID, role: role, image: $0, sha256: retake.previousSHA256)
+            try loadFrameAudit(dataRoot: dataRoot, shotId: shotID, role: role, image: $0, sha256: sha256)
         }
     }
 

@@ -299,12 +299,13 @@ struct ProjectSettingsView: View {
     @ViewBuilder private var aspectMenuItems: some View {
         ForEach(AspectPreset.allCases, id: \.self) { preset in
             Button {
-                editor.applyTimelineSettings(fps: editor.timeline.fps, width: preset.width, height: preset.height)
+                let (w, h) = preset.resolution(currentWidth: editor.timeline.width, currentHeight: editor.timeline.height)
+                editor.applyTimelineSettings(fps: editor.timeline.fps, width: w, height: h)
             } label: {
                 HStack {
                     Text(preset.label)
                     Spacer()
-                    if editor.timeline.width == preset.width && editor.timeline.height == preset.height {
+                    if preset.matches(width: editor.timeline.width, height: editor.timeline.height) {
                         Image(systemName: "checkmark")
                     }
                 }

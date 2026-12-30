@@ -42,11 +42,10 @@ struct ProductionCutChecksV1: Codable, Sendable, Equatable {
             lightChangeIntended && measurement?.isLightJump == true && !cut.changesLight(plan: plan)
         }
 
-        /// Undecided and measured without anything to look into, so it can be cleared together with others like it.
-        func isUnremarkable(plan: SceneContinuityPlanV1?) -> Bool {
-            var cleared = self
-            cleared.verdict = .clear
-            return verdict == .open && cleared.blockers(plan: plan).isEmpty
+        /// Undecided and measured without any flag, planned or not, so it can be cleared together with others like it.
+        var isUnremarkable: Bool {
+            guard verdict == .open, let measurement else { return false }
+            return !measurement.isNearDuplicate && !measurement.isLightJump
         }
 
         /// False while only a change to the film or its approved plan can clear this cut.
@@ -157,6 +156,15 @@ struct ProductionCutChecksV1: Codable, Sendable, Equatable {
                 row.verdict = .reject
                 row.observation = observation
             }
+            return row
+        }
+    }
+
+    /// The mirrored clips of a rebuilt film keep what was written about them; their points are confirmed again.
+    static func mirrors(_ rebuilt: [Mirror], keeping previous: [Mirror]) -> [Mirror] {
+        rebuilt.map { row in
+            var row = row
+            if row.observation.isBlank { row.observation = previous.first { $0.clip == row.clip }?.observation ?? "" }
             return row
         }
     }

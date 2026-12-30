@@ -148,6 +148,35 @@ struct ProductionCutChecksTests {
         #expect(!ProductionVisiblePicture.isOpaqueImage(at: try still("frame.png", transparentRows: 32)))
     }
 
+    @Test func anOpacityAnimationNeverHidesAHardCut() {
+        func cuts(_ values: [(Int, Double)]) -> [ProductionPictureCut] {
+            var animated = second
+            animated.opacityTrack = KeyframeTrack(keyframes: values.map { Keyframe(frame: $0.0, value: $0.1, interpolationOut: .linear) })
+            let third = Fixtures.clip(id: "c", mediaRef: "three", start: 120, duration: 30)
+            return visible([Fixtures.videoTrack(clips: [first, animated, third])], shots: ["a": "shot-a", "b": "shot-b", "c": "shot-c"])
+                .cuts(in: 0..<150)
+        }
+        let falling = cuts([(0, 1), (59, 0)])
+        #expect(falling.map(\.outgoingClipID) == ["a", "b"] && falling.map(\.incomingClipID) == ["b", "c"])
+        #expect(falling.first?.cutFrame == 60 && falling.first?.outgoingFrame == 59 && falling.first?.incomingFrame == 60)
+        let rising = cuts([(0, 0.2), (59, 1)])
+        #expect(rising.map(\.incomingClipID) == ["b", "c"])
+        #expect(rising.last?.cutFrame == 120 && rising.last?.outgoingFrame == 119)
+        #expect(cuts([(0, 0), (30, 1), (59, 0)]).map(\.incomingClipID) == ["b", "c"])
+    }
+
+    @Test func aFadeAcrossASplitIsNoCut() {
+        var whole = Fixtures.clip(id: "a", mediaRef: "one", start: 0, duration: 120)
+        whole.opacityTrack = KeyframeTrack(keyframes: [Keyframe(frame: 0, value: 1, interpolationOut: .linear),
+            Keyframe(frame: 119, value: 0.1, interpolationOut: .linear)])
+        let left = whole.animationWindow(originOffset: 0, duration: 60)
+        var right = whole.animationWindow(originOffset: 60, duration: 60)
+        right.id = "rest"
+        right.startFrame = 60
+        right.trimStartFrame = 60
+        #expect(visible([Fixtures.videoTrack(clips: [left, right])], shots: ["a": "shot-a", "rest": "shot-a"]).cuts(in: 0..<120).isEmpty)
+    }
+
     @Test func addedFootageThatFillsThePictureReplacesTheCutBelowIt() {
         let added = Fixtures.clip(id: "added", mediaRef: "three", start: 40, duration: 40)
         let cuts = scope([Fixtures.videoTrack(clips: [added]), Fixtures.videoTrack(clips: [first, second])]).cuts
@@ -176,6 +205,15 @@ struct ProductionCutChecksTests {
         #expect(!row.isAnswered)
         row.harmless = ProductionCutChecksV1.MirrorPoint.allCases
         #expect(row.isAnswered)
+        let rebuilt = ProductionCutChecksV1.mirrors([.init(clip: row.clip)], keeping: [row])
+        #expect(rebuilt.map(\.observation) == [row.observation] && rebuilt.allSatisfy { !$0.isAnswered })
+        let other = ProductionCutChecksV1.Mirror(clip: .init(clipID: "b", shotID: "shot-a"))
+        #expect(ProductionCutChecksV1.mirrors([other], keeping: [row]) == [other])
+    }
+
+    @Test func aConfirmedLightChangeIsNoLongerAProblem() {
+        #expect(ProductionCutChecksView.notices(row(incomingLuma: 116), plan: plan()).map(\.needsAttention) == [true])
+        #expect(ProductionCutChecksView.notices(row(incomingLuma: 116, intended: true), plan: plan()).map(\.needsAttention) == [false])
     }
 
     // MARK: Used source
@@ -190,6 +228,25 @@ struct ProductionCutChecksTests {
         #expect(visible(tracks, shots: shots).usedSource(in: 10..<40) == ["shot-a": [30..<70, 100..<110]])
         let hidden = [Fixtures.videoTrack(clips: [second]), Fixtures.videoTrack(clips: [Fixtures.clip(id: "a", start: 60, duration: 60)])]
         #expect(visible(hidden).usedSource(in: 0..<120)["shot-a"] == [])
+    }
+
+    @Test func onlySourceFramesInsideThePictureAreUsed() {
+        func used(_ change: (inout Clip) -> Void) -> [Range<Double>]? {
+            var clip = first
+            change(&clip)
+            return visible([Fixtures.videoTrack(clips: [clip])]).usedSource(in: 0..<60)["shot-a"]
+        }
+        #expect(used { _ in } == [0..<60])
+        #expect(used { $0.fadeInFrames = 10 } == [0..<60])
+        #expect(used { $0.transform.centerX = 2 } == [])
+        #expect(used { $0.positionTrack = KeyframeTrack(keyframes: [Keyframe(frame: 0, value: AnimPair(a: 0, b: 0), interpolationOut: .hold),
+            Keyframe(frame: 30, value: AnimPair(a: 2, b: 0), interpolationOut: .hold)]) } == [0..<30])
+        // Two halves together cover the shot below them.
+        var left = Fixtures.clip(id: "left", start: 20, duration: 20), right = Fixtures.clip(id: "right", start: 20, duration: 20)
+        left.transform.width = 0.5; left.transform.centerX = 0.25
+        right.transform.width = 0.5; right.transform.centerX = 0.75
+        #expect(visible([Fixtures.videoTrack(clips: [left]), Fixtures.videoTrack(clips: [right]), Fixtures.videoTrack(clips: [first])])
+            .usedSource(in: 0..<60)["shot-a"] == [0..<20, 40..<60])
     }
 
     @Test func theUsedSourceEndsWhereTheCompositionStopsReading() throws {
@@ -276,13 +333,17 @@ struct ProductionCutChecksTests {
     }
 
     @Test func onlyOpenCutsWithoutANoticeCanBeClearedTogether() {
-        #expect(row(verdict: .open, observation: "").isUnremarkable(plan: plan()))
-        #expect(!row(verdict: .reject).isUnremarkable(plan: plan()))
-        #expect(!row(similarity: 0.98, verdict: .open).isUnremarkable(plan: plan()))
-        #expect(!row(incomingLuma: 116, verdict: .open).isUnremarkable(plan: plan()))
-        #expect(row(incomingLuma: 116, verdict: .open).isUnremarkable(plan: plan(kind: .ellipsis)))
+        #expect(row(verdict: .open, observation: "").isUnremarkable)
+        #expect(!row(verdict: .reject).isUnremarkable)
+        #expect(!row(similarity: 0.98, verdict: .open).isUnremarkable)
+        #expect(!row(incomingLuma: 116, verdict: .open).isUnremarkable)
+        // A planned light change and an allowed repeat still show their notice, so neither is cleared unseen.
+        let planned = row(incomingLuma: 116, verdict: .open), allowed = row(similarity: 0.98, verdict: .open)
+        #expect(ProductionCutChecksView.notices(planned, plan: plan(kind: .ellipsis)).map(\.needsAttention) == [false])
+        #expect(ProductionCutChecksView.notices(allowed, plan: plan(kind: .continuation)).map(\.needsAttention) == [false])
+        #expect(!planned.isUnremarkable && !allowed.isUnremarkable)
         let unmeasured = ProductionCutChecksV1.Cut(cut: row().cut, measurement: nil)
-        #expect(!unmeasured.isUnremarkable(plan: plan()))
+        #expect(!unmeasured.isUnremarkable)
     }
 
     @Test func aNearDuplicateNeedsTheDirectorsExceptionForThisPair() {
@@ -468,8 +529,8 @@ struct ProductionCutChecksTests {
         let timelineSHA256 = try ExportArtwork.timelineHash(timeline)
         func attempt(_ requirements: [DeliveryRequirementV1]) -> DeliveryAttemptV1 {
             .init(id: id, spec: .init(id: "master", targetKind: .master, container: "mp4", videoCodec: "avc1", width: 1280, height: 720,
-                fpsNumerator: 30, fpsDenominator: 1, colorSpace: "rec709-sdr", hdr: false, audioLayout: "present", captionMode: "none",
-                disclosureMode: "project-record", requirements: requirements), finishedTimelineSHA256: timelineSHA256, status: .succeeded,
+                fpsNumerator: 30, fpsDenominator: 1, colorSpace: "rec709-sdr", hdr: false, audioLayout: "present",
+                requirements: requirements), finishedTimelineSHA256: timelineSHA256, status: .succeeded,
                 createdAt: "2026-12-21T12:00:00Z", completedAt: "2026-12-21T12:01:00Z")
         }
         let expectation = try PipelineAssemblyStore.canonical(ProductionDeliveryRangeExpectation(snapshot: binding, attempt: attempt([]),

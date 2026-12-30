@@ -71,6 +71,65 @@ enum ProductionGeneratedImagesAcceptance {
             "canonicalWriterUnchanged": true, "generationSubmittedByDialog": false])
     }
 
+    /// Tab and Shift-Tab walk the finished batch's pictures in request order; Return at each stop opens the picture that has the focus.
+    static func walkBatchPictures(batchID: String, context: ProductionPlanningAcceptanceFixture.Context,
+                                  driver: ProductionVisualSourcesDriver) async throws {
+        let editor = context.editor
+        guard let home = editor.workingRoot else { throw GateBlocked("The project of the finished batch closed.") }
+        let assetIDs = try GenerationBatchStore.load(id: batchID, home: home).journal.executions.prefix(4).compactMap { $0.outputAssetIDs.first }
+        let images = assetIDs.compactMap { id in
+            editor.mediaAssets.first(where: { $0.id == id }).flatMap { editor.mediaViewerImage($0) }?.id
+        }
+        guard images.count == 4, Set(images).count == 4 else { throw GateBlocked("The finished batch has no four pictures to walk.") }
+        let activityWasOpen = editor.productionActivityVisible
+        let window = try await GenerationRecoveryOwnerAcceptance.history(batchID: batchID, parent: driver.window, editor: editor, driver: driver)
+        func openedAsset() -> String? {
+            guard driver.state("production.image.rendered", in: window) == true, let text = driver.text("production.image.rendered", in: window),
+                  let index = images.firstIndex(where: { text.hasPrefix($0 + "|") }) else { return nil }
+            return assetIDs[index]
+        }
+        func openFocused(_ focus: UUID?) async throws -> String {
+            try driver.pressKey(36, characters: "\r", in: window)
+            var opened: String?
+            try await driver.wait("focused batch picture opened") { opened = openedAsset(); return opened != nil }
+            try driver.pressKey(53, characters: "\u{1b}", in: window)
+            try await driver.wait("focus returns to the opened batch picture") {
+                driver.state("production.image.rendered", in: window) != true && editor.focusedImageThumbnail == focus
+            }
+            guard let opened else { throw GateBlocked("The focused batch picture did not open.") }
+            return opened
+        }
+        let first = "generation-batch.open." + assetIDs[0]
+        try await driver.reveal(first, in: window)
+        try await driver.click(first, in: window)
+        try await driver.wait("first batch picture opened") { openedAsset() == assetIDs[0] }
+        try await driver.click("production.image.back", in: window)
+        try await driver.wait("focus returns to the first batch picture") {
+            driver.state("production.image.rendered", in: window) != true && editor.focusedImageThumbnail != nil
+        }
+        var stops = [editor.focusedImageThumbnail], forward = [assetIDs[0]], backward: [String] = []
+        for _ in assetIDs.dropFirst() {
+            try driver.pressKey(48, characters: "\t", in: window)
+            try await driver.wait("Tab reaches another batch picture") {
+                editor.focusedImageThumbnail.map { !stops.contains($0) } == true
+            }
+            let focus = editor.focusedImageThumbnail
+            forward.append(try await openFocused(focus))
+            stops.append(focus)
+        }
+        for focus in stops.dropLast().reversed() {
+            try driver.pressKey(48, characters: "\u{19}", modifiers: .shift, in: window)
+            try await driver.wait("Shift-Tab returns to the previous batch picture") { editor.focusedImageThumbnail == focus }
+            backward.append(try await openFocused(focus))
+        }
+        guard forward == assetIDs, backward == Array(assetIDs.dropLast().reversed()) else {
+            throw GateBlocked("Tab walks the batch pictures in another order than they were requested.")
+        }
+        try driver.record("batch pictures by Tab", fields: ["batchID": batchID, "forward": forward, "backward": backward])
+        if !activityWasOpen { try await driver.click("production.ai", in: driver.window) }
+        try await driver.wait("AI activity as before the walk") { editor.productionActivityVisible == activityWasOpen }
+    }
+
     /// The grid's thumbnails load after the dialog appears and SwiftUI rebuilds the confirm button meanwhile; click it
     /// only once every tile on screen is decoded, no image is selected (the label reads Keep all) and the button stopped moving.
     private static func settledImageQuestion(_ question: GeneratedImageQuestion, editor: EditorViewModel, driver: ProductionVisualSourcesDriver,

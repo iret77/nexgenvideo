@@ -292,10 +292,14 @@ class QualifiedSourceConsumerTests(unittest.TestCase):
                 patch.object(source, 'validate', return_value=receipt['validation']) as validate, \
                 patch.object(source, 'acquire_source_pair') as actions, patch.object(source, 'copy_actions') as original:
             built = self.root / 'built'
-            published = source.consume(built, self.sha, published_tag='v0.8.1')
+            # A newer release carries the same pair; the check of a tag reads only that release.
+            newer = self.release('v0.8.2', 82)
+            tags = {'/releases/tags/v0.8.1': carrier, '/releases/tags/v0.8.3': self.release('v0.8.3', 83, assets=[])}
+            with patch.object(source, 'released', return_value=newer), patch.object(source, 'api', side_effect=tags.__getitem__):
+                published = source.consume(built, self.sha, published_tag='v0.8.1')
+                with self.assertRaisesRegex(ValueError, 'does not carry'):
+                    source.consume(self.root / 'wrong', self.sha, published_tag='v0.8.3')
             self.assertEqual(published['origin'], {'kind': 'release', 'tag': 'v0.8.1', 'releaseID': 81})
-            with self.assertRaisesRegex(ValueError, 'does not carry'):
-                source.consume(self.root / 'wrong', self.sha, published_tag='v0.8.2')
             checked = self.root / 'checked'
             source.consume(checked, self.sha, built / source.RECEIPT)
             proof = source.verify_reuse(checked, self.sha)

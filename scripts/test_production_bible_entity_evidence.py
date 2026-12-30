@@ -7,7 +7,7 @@ import unittest
 
 import yaml
 
-from production_bible_entity_evidence import validate
+from production_bible_entity_evidence import picture_walk, validate
 
 
 def put(root, name, value):
@@ -82,6 +82,18 @@ def fixture(root, project_key="project"):
 
 
 class BibleEntityEvidenceTests(unittest.TestCase):
+    def test_tab_walks_the_batch_pictures_in_request_order(self):
+        journal = dict(batchID="batch", executions=[dict(outputAssetIDs=[name]) for name in "abcdefg"])
+        def walk(**changes):
+            evidence = dict(batchID="batch", forward=list("abcd"), backward=list("cba")) | changes
+            picture_walk([dict(kind="verified-state", label="batch pictures by Tab", evidence=evidence)], journal)
+        walk()
+        for changes in (dict(forward=list("acbd")), dict(backward=list("bca")), dict(forward=list("ab"), backward=["a"]), dict(batchID="other")):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "request order"):
+                walk(**changes)
+        with self.assertRaisesRegex(ValueError, "request order"):
+            picture_walk([], journal)
+
     def test_existing_entities_locations_notes_and_new_ids_are_independently_bound(self):
         for field in ("characters", "ensembles", "props", "locations", "notes", "preexisting-owner"):
             with self.subTest(field=field), TemporaryDirectory() as temp:

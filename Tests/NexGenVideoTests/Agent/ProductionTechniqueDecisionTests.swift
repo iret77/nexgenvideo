@@ -138,6 +138,13 @@ struct ProductionTechniqueDecisionTests {
                 try PipelineTechniqueDecision.record(altered, phase: "render", dataRoot: current.root, input: message)
             }
         }
+        // A line break inside a sentence does not make its rest a whole one.
+        var broken = change
+        broken["userDirection"] = "wechsle den Stil."
+        #expect(throws: ToolError.self) {
+            try PipelineTechniqueDecision.record(broken, phase: "render", dataRoot: current.root,
+                input: AgentMessage(role: .user, blocks: [.text("Auf keinen Fall\nwechsle den Stil.")]))
+        }
         let mixed = AgentMessage(role: .user, blocks: [.text("The first shots are great. \(direction) Go on.")])
         let copy = try project()
         defer { try? FileManager.default.removeItem(at: copy.home) }

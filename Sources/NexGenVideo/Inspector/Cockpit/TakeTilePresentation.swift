@@ -99,7 +99,8 @@ enum TakeTilePresentation {
 
     static func still(of output: RenderPublishedArtifactV1, range: ReviewedTakeRange.Range?, home: URL) -> VideoStill.Request {
         VideoStill.Request(dataRoot: home, path: output.path, sha256: output.sha256,
-            startValue: Int64(range?.startFrame ?? 0), startTimescale: Int32(range?.fps ?? 1))
+            startValue: Int64(range?.startFrame ?? 0), startTimescale: Int32(range?.fps ?? 1),
+            endValue: range.map { Int64($0.endFrame) })
     }
 
     static func date(_ recordedAt: String) -> String {

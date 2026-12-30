@@ -315,6 +315,17 @@ class ReleaseWorkflowTests(unittest.TestCase):
             ("publish", "Promote stable plugin catalog"),
         })
 
+    def test_public_source_is_proven_before_the_catalog_and_the_completion_marker(self):
+        jobs = self.workflow()["jobs"]
+        resumed = next(step["run"] for step in jobs["release-gate"]["steps"]
+                       if step.get("name") == "Inspect or resume release publication")
+        first = "\n".join(step.get("run", "") for step in jobs["publish"]["steps"])
+        for path, script in (("first", first), ("resumed", resumed)):
+            with self.subTest(path=path):
+                order = [script.rindex(text) for text in (
+                    "scripts/publish_release_metadata.sh", "--published-tag", "/catalog.json", '/$COMPLETE_ASSET"')]
+                self.assertEqual(order, sorted(order))
+
     def test_publication_discovery_catches_new_steps_and_lost_guards(self):
         workflow = self.workflow()
         workflow["jobs"]["release"]["steps"].append({"run": "gh release create unexpected"})

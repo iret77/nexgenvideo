@@ -132,6 +132,7 @@ enum ProductionV2SectionAcceptance {
                     timingAudio: variant.timingAudio)
                 let range = try await ProductionV2TakeAcceptance.run(takeID: takeID, context: context, driver: driver,
                     requiresImageInspection: true)
+                try await ProductionV2TakeAcceptance.inspectInWorkspace(takeID: takeID, context: context, driver: driver)
                 result["takeID"] = takeID; result["rangeID"] = range.id
                 try await archiveReview(context: context, output: output)
                 try await archiveTake(takeID, context: context, output: output)

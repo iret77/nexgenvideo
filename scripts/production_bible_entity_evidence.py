@@ -50,6 +50,14 @@ def viewer_returns(interactions, control, sha=None):
     return found
 
 
+def picture_walk(interactions, journal):
+    """Tab, then Shift-Tab, stopped at the batch's first four pictures in request order; each stop names the picture it opened."""
+    pictures = [value["outputAssetIDs"][0] for value in journal["executions"][:4]]
+    walked = [row.get("evidence") for row in interactions if row.get("kind") == "verified-state" and row.get("label") == "batch pictures by Tab"]
+    require(len(pictures) == 4 and walked == [dict(batchID=journal["batchID"], forward=pictures, backward=pictures[-2::-1])],
+            "Tab and Shift-Tab reach the batch pictures in request order")
+
+
 def validate(native, directory):
     directory = Path(directory)
 
@@ -188,6 +196,7 @@ def validate(native, directory):
         data = (directory / screenshots[0]).read_bytes()
         require(len(data) > 1000 and data.startswith(b"\x89PNG\r\n\x1a\n"), "retained native image")
     if image_question:
+        picture_walk(interactions, journal)
         narrow = [row.get("evidence") for row in interactions if row.get("kind") == "verified-state"
                   and row.get("label") == "image viewer 960pt at 150 percent"]
         require(narrow == [dict(widthPt=960, interfaceScale=1.5, fourAssignedSheets=True, bothSideColumns=True)],

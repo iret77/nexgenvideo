@@ -771,7 +771,11 @@ enum PipelineProductionSequenceReviewStore {
     }
 
     nonisolated private static func isSeen(_ clip: Clip, under covers: [Clip], at frame: Int, canvas: CGSize) -> Bool {
-        guard clip.opacityAt(frame: frame) > 0 else { return false }
+        clip.opacityAt(frame: frame) > 0 && isUncovered(clip, under: covers, at: frame, canvas: canvas)
+    }
+
+    /// Whether any of the clip's picture lies inside the canvas and outside the opaque pictures above it.
+    nonisolated static func isUncovered(_ clip: Clip, under covers: [Clip], at frame: Int, canvas: CGSize) -> Bool {
         let picture = PictureArea(clip, at: frame, canvas: canvas)
         guard picture.area > 1 else { return false }
         var uncovered = [picture]
@@ -785,7 +789,7 @@ enum PipelineProductionSequenceReviewStore {
     }
 
     /// Only a certainly opaque picture counts, so a logo with alpha or a keyed layer never removes a shot.
-    nonisolated private static func hidesPicturesBelow(_ clip: Clip, at frame: Int) -> Bool {
+    nonisolated static func hidesPicturesBelow(_ clip: Clip, at frame: Int) -> Bool {
         clip.contains(timelineFrame: frame) && clip.opacityAt(frame: frame) >= 1 && clip.blendMode == .normal
             && !(clip.effects ?? []).contains(where: { $0.enabled && $0.type == "key.chroma" })
     }

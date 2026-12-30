@@ -55,8 +55,7 @@ enum MediaInspectorInputs: Equatable, Sendable {
 
     /// Named only while the subject's sheet still has the bytes that were used, and only for the subject the request recorded.
     static func subject(of current: [Subject], status: GenerationPackageInputs.ProjectReferenceStatus?, recordedID: String?) -> String? {
-        guard case .verified? = status else { return nil }
-        guard let recordedID else { return current.first?.name }
+        guard case .verified? = status, let recordedID else { return nil }
         return current.first { $0.id == recordedID }?.name
     }
 

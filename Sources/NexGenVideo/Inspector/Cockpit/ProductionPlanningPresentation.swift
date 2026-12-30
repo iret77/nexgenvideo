@@ -14,10 +14,14 @@ enum ProductionPlanningPresentation {
         var sceneSpans: [String: String] = [:]
         /// Per scene ID, the measured song sections for its header block in the full Script.
         var sceneSections: [String: [AnalysisSurfaceData.Section]] = [:]
+        /// The Script file this review was read from.
+        var sha256 = ""
     }
 
     static func scriptReview(dataRoot: URL) throws -> ScriptReview {
         let fence = try PipelineSpatialSceneAuthority.SourceFence.capture(dataRoot: dataRoot)
+        // Read before the content: a Script replaced in between counts as not shown yet.
+        let sha256 = try FileDigest.sha256(of: ProjectLocalFile.resolve(ScriptV1.currentPath, dataRoot: dataRoot))
         let value = try script(dataRoot: dataRoot)
         let treatment = try TreatmentCausalityStoreV2.requireCurrent(dataRoot: dataRoot, approval: false)
         let beats = Dictionary(uniqueKeysWithValues: treatment.beats.map { ($0.id, $0.excerpt) })
@@ -58,7 +62,7 @@ enum ProductionPlanningPresentation {
         }
         try fence.requireUnchanged()
         return ScriptReview(script: value, treatmentExcerpts: treatmentExcerpts, sourceExcerpts: sourceExcerpts,
-                            analysis: analysis, sceneSpans: sceneSpans, sceneSections: sceneSections)
+                            analysis: analysis, sceneSpans: sceneSpans, sceneSections: sceneSections, sha256: sha256)
     }
 
     /// The readable sketches by moment; one that changed or cannot be decoded is left out, so the others still show.
@@ -147,19 +151,14 @@ enum ScriptSceneSpan {
         guard let match = header?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let name = Range(match.range(at: 1), in: text), let start = Range(match.range(at: 2), in: text),
               let end = Range(match.range(at: 3), in: text),
-              let startSeconds = seconds(text[start]), let endSeconds = seconds(text[end]) else { return [] }
+              let startSeconds = TreatmentDocumentReader.seconds(text[start]),
+              let endSeconds = TreatmentDocumentReader.seconds(text[end]) else { return [] }
         let label = TreatmentDisplayText.plain(String(text[name]))
         return sections.filter {
             $0.label?.localizedCaseInsensitiveCompare(label) == .orderedSame
                 && TreatmentDocumentReader.showsSameTime($0.start, startSeconds)
                 && TreatmentDocumentReader.showsSameTime($0.end, endSeconds)
         }
-    }
-
-    private static func seconds(_ clock: Substring) -> Double? {
-        let parts = clock.split(separator: ":").compactMap { Double($0) }
-        guard parts.count == 2, parts[1] < 60 else { return nil }
-        return parts[0] * 60 + parts[1]
     }
 
     /// The scene's range from its beats, else from its adaptation header.

@@ -54,6 +54,46 @@ struct TakeRequirementTests {
         #expect(throws: (any Error).self) { try review([result(action, .missing, 2, 2)]).validate() }
     }
 
+    @Test func aRecordedRejectionCanBeTakenBackToUndecided() {
+        let open = [result(action, .open), result(sling, .open)]
+        let rejected = review([result(action, .missing), result(sling, .open)], findings: [])
+        #expect(TakeReview.canSave(open, findings: [], duration: 4, over: rejected))
+        #expect(!TakeReview.canSave(open, findings: [], duration: 4, over: nil))
+        #expect(!TakeReview.canSave(open, findings: [], duration: 4, over: review(open, findings: [])))
+        #expect(TakeReview.canSave([result(action, .missing)], findings: [], duration: 4, over: nil))
+        #expect(!TakeReview.canSave([result(action, .missing, 3, 5)], findings: [], duration: 4, over: rejected))
+    }
+
+    @Test func aSavedRangeNamesTheResultALaterTakeReviewPutsOutsideIt() {
+        let range = ReviewedTakeRange.Range(startFrame: 24, endFrame: 72, fps: 24)
+        var saved = TakeRangeReviewView.Saved()
+        #expect(saved.problem(with: range) == nil)
+        saved.isChecked = true
+        #expect(saved.problem(with: range) != nil)
+        saved.takeReview = review([result(action, .seen, 1.5, 2.5)])
+        #expect(saved.problem(with: range) == nil)
+        saved.takeReview = review([result(action, .seen, 2.5, 3.5)])
+        #expect(saved.problem(with: range)?.contains(action.requirement) == true)
+    }
+
+    @Test func aSavedRangeStandsForItsShotOnlyOnceTheLengthIsKnown() {
+        let range = ReviewedTakeRange.Range(startFrame: 0, endFrame: 100, fps: 25)
+        var saved = TakeRangeReviewView.Saved()
+        #expect(!saved.canStandForShot(range, timelineFPS: 25))
+        saved.isChecked = true
+        saved.shotLength = .init(frames: 100, fps: 25)
+        #expect(saved.canStandForShot(range, timelineFPS: 25))
+        saved.shotLength = .init(frames: 125, fps: 25)
+        #expect(!saved.canStandForShot(range, timelineFPS: 25))
+        // A plan that cannot be read says so instead of offering the range.
+        let unread = ReviewedTakeRange.ShotLength.read(shotID: "shot",
+            dataRoot: FileManager.default.temporaryDirectory.appendingPathComponent("no-plan-" + UUID().uuidString))
+        saved.shotLength = unread.length
+        saved.lengthProblem = unread.problem
+        #expect(saved.shotProblem(with: range, timelineFPS: 25) != nil)
+        #expect(!saved.canStandForShot(range, timelineFPS: 25))
+    }
+
     @Test func aReviewWithoutRequiredResultsKeepsItsMeaningAndItsBytes() throws {
         let older = review(nil)
         try older.validate()
@@ -123,13 +163,17 @@ struct TakeRequirementTests {
         #expect(problem(throughout: true, used: 4..<5)?.contains("Low side light") == true)
     }
 
-    @Test func aTakeIsNotReviewedWithDamagedFormatSettings() async throws {
-        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: home) }
-        _ = try ProjectScaffold.initProject(home: home, name: "demo", mode: .generic)
-        try Data(#"{"productionContract":{"id":"core.production.v2"}}"#.utf8).write(to: home.appendingPathComponent(ProjectPluginSettings.filename))
-        await #expect(throws: ProjectFormatSettingsUnavailableError.self) {
-            _ = try await TakeReview.capture(takeID: "take", home: home)
+    @Test func aTakeIsNotReviewedWithDamagedOrMissingFormatSettings() async throws {
+        let fixture = try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession)
+        defer { fixture.document.close() }
+        let editor = fixture.document.editorViewModel
+        let home = try #require(editor.workingRoot)
+        #expect(editor.declaredProductionContract == .current)
+        for settings in [#"{"productionContract":{"id":"core.production.v2"}}"#, "{}"] {
+            try Data(settings.utf8).write(to: home.appendingPathComponent(ProjectPluginSettings.filename))
+            await #expect(throws: ProjectFormatSettingsUnavailableError.self) {
+                _ = try await TakeReview.capture(takeID: "take", home: home, editor: editor)
+            }
         }
     }
 

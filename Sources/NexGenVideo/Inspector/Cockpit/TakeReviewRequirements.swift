@@ -116,6 +116,16 @@ extension TakeReview {
         }
     }
 
+    /// Whether these results and passes can be saved. A review without any decision is worth saving only when it takes
+    /// recorded decisions back.
+    static func canSave(_ requirements: [RequirementResult], findings: [Finding], duration: Double, over recorded: TakeReview?) -> Bool {
+        func decides(_ requirements: [RequirementResult], _ findings: [Finding]) -> Bool {
+            requirements.contains { $0.verdict != .open } || !findings.isEmpty
+        }
+        return requirements.allSatisfy { $0.isRecordable(duration: duration) }
+            && (decides(requirements, findings) || recorded.map { decides($0.requirements ?? [], $0.findings) } == true)
+    }
+
     /// Every frame a nonempty interval touches. Only computing error is rounded away, never a part of a frame.
     static func frames(_ interval: Range<Double>, frameSeconds: Double) -> Range<Int> {
         let rounding = 0.0001

@@ -385,14 +385,16 @@ final class GenerationBatchCoordinator {
     func approve(editor: EditorViewModel, expectedBatchID: String, approval: GenerationBatchApproval = .verifiedPrices,
                  underPhaseApproval grant: PhaseSpendApproval? = nil) async -> Bool {
         var approved = false
+        let approvedAt = Date()
         await prepareOwned(editor: editor) {
-            approved = await self.performApprove(editor: editor, expectedBatchID: expectedBatchID, approval: approval, underPhaseApproval: grant)
+            approved = await self.performApprove(editor: editor, expectedBatchID: expectedBatchID, approval: approval,
+                underPhaseApproval: grant, at: approvedAt)
         }
         return approved
     }
 
     private func performApprove(editor: EditorViewModel, expectedBatchID: String, approval: GenerationBatchApproval,
-                                underPhaseApproval grant: PhaseSpendApproval?) async -> Bool {
+                                underPhaseApproval grant: PhaseSpendApproval?, at approvedAt: Date) async -> Bool {
         guard let manifest = pending, manifest.id == expectedBatchID, !approving, !isRecovering,
               manifest.totalEUR != nil || approval == .acceptUnknownPrices else { return false }
         approving = true
@@ -409,7 +411,7 @@ final class GenerationBatchCoordinator {
                       approvedAt: grant.grantedAt, home: editor.workingRoot) else { throw PhaseSpendApprovalEnded() }
         }
         do {
-            _ = try await GenerationBatchStore.approve(manifest, editor: editor, approval: approval, confirm: confirm)
+            _ = try await GenerationBatchStore.approve(manifest, editor: editor, approval: approval, at: approvedAt, confirm: confirm)
             pending = nil
             recoveries = [:]
             error = nil
@@ -430,16 +432,19 @@ final class GenerationBatchCoordinator {
 
     /// The user approves every paid agent run of this batch's phase, starting with this batch.
     func approveForPhase(editor: EditorViewModel, expectedBatchID: String) async {
-        await prepareOwned(editor: editor) { await self.performApproveForPhase(editor: editor, expectedBatchID: expectedBatchID) }
+        let approvedAt = Date()
+        await prepareOwned(editor: editor) {
+            await self.performApproveForPhase(editor: editor, expectedBatchID: expectedBatchID, at: approvedAt)
+        }
     }
 
-    private func performApproveForPhase(editor: EditorViewModel, expectedBatchID: String) async {
+    private func performApproveForPhase(editor: EditorViewModel, expectedBatchID: String, at approvedAt: Date) async {
         guard let manifest = pending, manifest.id == expectedBatchID, let phase = manifest.payload.phase,
               !approving, !isRecovering else { return }
         await preflight(editor: editor, expectedBatchID: expectedBatchID)
         guard pending?.id == expectedBatchID, canApprovePending, !approving, !isRecovering else { return }
         guard let grant = editor.phaseSpendApproval.grant(phase: phase, editor: editor,
-            coversUnknownPrices: manifest.totalEUR == nil) else {
+            coversUnknownPrices: manifest.totalEUR == nil, at: approvedAt) else {
             error = "This phase can't be approved as a whole right now. Approve this batch on its own."
             return
         }
@@ -903,6 +908,13 @@ final class GenerationBatchCoordinator {
             } == true
         }) { return .recordedJobs }
         return nil
+    }
+
+    /// Whether an open request moves on without the user: its batch is running, or it was approved to be sent in its turn.
+    func attends(to state: GenerationBatchJournal.State, in snapshot: GenerationBatchStore.Snapshot) -> Bool {
+        let id = snapshot.batch.id
+        if activeBatchID == id { return true }
+        return snapshot.authorityAvailable && state == .queued && pausedBatches[id] == nil && sendsUnsentRequests.contains(id)
     }
 
     func canContinue(_ snapshot: GenerationBatchStore.Snapshot, editor: EditorViewModel) -> Bool {

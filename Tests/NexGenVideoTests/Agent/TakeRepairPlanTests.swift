@@ -166,6 +166,56 @@ struct TakeRepairPlanTests {
         #expect(refusal(String(long.prefix(GenerationRetake.maximumFindingLength))) == nil)
     }
 
+    @Test func withoutADecisionAKnowledge382TakeIsNotRepeatedWithALongerPrompt() throws {
+        func refusal(_ prompt: String, _ revision: ProductionKnowledgeRevisionV1, plan: String = "plan", hasDecision: Bool = false) throws -> String? {
+            let fixture = try Fixture(revision)
+            defer { try? FileManager.default.removeItem(at: fixture.root) }
+            try YAMLArtifactStore(dataRoot: fixture.root).save(ProjectMeta(project: "demo", mode: .generic), to: PipelineLayout.projectFile)
+            let take = try fixture.take(input(), bytes: Data("a filmed turn".utf8))
+            let history = GenerationRunHistory(home: fixture.root, dataRoot: fixture.root, runs: [.init(order: "one", createdAt: Date(), type: .video,
+                input: input(), package: nil, delivered: true,
+                outputs: [.init(assetID: take.generationEventID, url: fixture.root.appendingPathComponent(take.output.path))])])
+            var next = input()
+            next.prompt = prompt
+            next.promptShotFingerprint = plan
+            next.retake = .init(previousAssetID: take.generationEventID, previousSHA256: take.output.sha256, cause: .wording,
+                finding: "The mouse turns too late.", change: "The turn starts at once.", observationReceiptID: "inspected")
+            do {
+                try GenerationRetake.requireChecked(target: .take(shotID: "s001"), input: next, history: history, hasDecision: hasDecision)
+                return nil
+            } catch { return error.localizedDescription }
+        }
+        let longer = "Wide view.\nThe small grey mouse turns left at once."
+        #expect(try refusal(longer, .v3_8_2)?.contains("recorded repair decision") == true)
+        #expect(try refusal("Wide view.\nThe mouse turns now.", .v3_8_2) == nil)
+        #expect(try refusal(longer, .v3_8_2, hasDecision: true) == nil)
+        #expect(try refusal(longer, .v3_8_2, plan: "new-plan") == nil)
+        #expect(try refusal(longer, .v3_6_0) == nil)
+    }
+
+    @Test func withoutADecisionFailedBatchSteeringRestsOnTheBatchItFollows() throws {
+        let fixture = try Fixture(.v3_8_2)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        try YAMLArtifactStore(dataRoot: fixture.root).save(ProjectMeta(project: "demo", mode: .generic), to: PipelineLayout.projectFile)
+        let take = try fixture.take(input())
+        let revision = try PipelineRenderTakeStore.promptRevision(take.generationInput)
+        func accepted(rejected axis: String?, steering: PromptSteeringReasonV1 = .failedBatch) throws -> Bool {
+            var next = input()
+            next.prompt = "Wide view.\nCamera holds."
+            next.compileRecipe = .init(intent: "Turn left.", setting: "", lighting: "", style: "", preserveComposition: false, styleFingerprint: "style",
+                steering: [.init(axis: .camera, reason: steering, basis: "The camera drifted in three of four rolls.")])
+            let rolls = (0..<4).map { TakeIterationRollV1(eventID: "roll-\($0)", promptRevisionID: revision, reviewed: axis != nil, rejectedAxis: axis) }
+            let result = try TakeIterationAssessmentV1.assess(rolls: rolls,
+                currentPromptRevisionID: PipelineRenderTakeStore.promptRevision(next), policy: .init())
+            do { try TakeRepairPlan.requireObservedSteering(next, shotID: "s001", result: result, dataRoot: fixture.root); return true }
+            catch is ToolError { return false }
+        }
+        #expect(try accepted(rejected: "camera"))
+        #expect(try !accepted(rejected: "identity"))
+        #expect(try !accepted(rejected: nil))
+        #expect(try accepted(rejected: nil, steering: .canon))
+    }
+
     @Test func aKnowledge382RepairKeepsEveryProtectedPassage() throws {
         let parent = input()
         var next = parent
@@ -261,10 +311,10 @@ struct TakeRepairPlanTests {
 
     private struct Fixture {
         let root: URL
-        init() throws {
+        init(_ revision: ProductionKnowledgeRevisionV1 = .v3_6_0) throws {
             root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-            try ProductionPlanningAcceptanceFixture.pin(.v3_6_0, dataRoot: root)
+            try ProductionPlanningAcceptanceFixture.pin(revision, dataRoot: root)
         }
         func write(_ data: Data, at path: String) throws {
             let url = root.appendingPathComponent(path)

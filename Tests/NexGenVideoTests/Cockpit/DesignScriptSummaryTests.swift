@@ -172,6 +172,9 @@ struct DesignScriptSummaryTests {
         #expect(ProductionDesignSummary.colorScriptKeys(["verse_1", "verse-1"], sections: verse).isEmpty)
         let spelled = verse + [.init(index: 1, start: 10, end: 20, label: "Verse-1", source: nil)]
         #expect(ProductionDesignSummary.colorScriptKeys(["verse_1"], sections: spelled).isEmpty)
+        let numbered: [AnalysisSurfaceData.Section] = [.init(index: 0, start: 0, end: 10, label: "Verse", source: nil),
+            .init(index: 1, start: 10, end: 20, label: "Verse", source: nil), .init(index: 2, start: 20, end: 30, label: "Verse 1", source: nil)]
+        #expect(ProductionDesignSummary.colorScriptKeys(["Verse 1", "Verse 2"], sections: numbered) == [1: "Verse 2", 2: "Verse 1"])
     }
 
     @Test func aColorEntryOfSeveralLinesKeepsItsStructureInTheDocument() throws {
@@ -207,6 +210,7 @@ struct DesignScriptSummaryTests {
         }
         #expect(matched("Intro, 0:00–0:15. Street.") == [0])
         #expect(matched("Intro, 0:00–0:14. Street.").isEmpty)
+        #expect(matched("Intro, 0:00–999999999999999999:00. Street.").isEmpty)
     }
 
     @Test func aBoldFactInTheFunctionBecomesItsOwnPart() {

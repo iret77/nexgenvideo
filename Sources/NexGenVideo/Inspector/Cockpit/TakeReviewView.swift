@@ -14,6 +14,8 @@ struct TakeReviewView: View {
     @State private var findings: [TakeReview.Finding] = []
     @State private var requirements: [TakeReview.RequirementResult] = []
     @State private var saved: TakeReview?
+    /// The review on file, also while it is done again.
+    @State private var recorded: TakeReview?
     @State private var verdict = TakeReview.Verdict.conforms
     @State private var observation = ""
     @State private var start = 0.0
@@ -164,7 +166,7 @@ struct TakeReviewView: View {
                         }.buttonStyle(InlineActionButtonStyle(variant: .approval))
                             .reviewAcceptanceProbe("take.save", state: canSave, text: String(findings.count))
                             .disabled(!canSave)
-                        Button("Review again") { observation = ""; verdict = .conforms; start = 0; end = snapshot.durationSeconds; show(nil, of: snapshot) }
+                        Button("Review again") { observation = ""; verdict = .conforms; start = 0; end = snapshot.durationSeconds; show(nil, of: snapshot, restarting: true) }
                             .reviewAcceptanceProbe("take.review-again", state: !busy)
                             .buttonStyle(InlineActionButtonStyle()).disabled(busy)
                     }
@@ -218,8 +220,7 @@ struct TakeReviewView: View {
 
     private func hasRecordableReview(_ snapshot: TakeReview.Snapshot) -> Bool {
         guard snapshot.requirements != nil else { return true }
-        return requirements.allSatisfy { $0.isRecordable(duration: snapshot.durationSeconds) }
-            && (requirements.contains { $0.verdict != .open } || !findings.isEmpty)
+        return TakeReview.canSave(requirements, findings: findings, duration: snapshot.durationSeconds, over: recorded)
     }
 
     private func savedReview(_ snapshot: TakeReview.Snapshot) async throws -> TakeReview? {
@@ -230,8 +231,9 @@ struct TakeReviewView: View {
     }
 
     /// Passes judged against another plan start again; results of unchanged requirements stay.
-    private func show(_ review: TakeReview?, of snapshot: TakeReview.Snapshot) {
+    private func show(_ review: TakeReview?, of snapshot: TakeReview.Snapshot, restarting: Bool = false) {
         saved = review
+        if !restarting { recorded = review }
         findings = review?.planChanged == true ? [] : review?.findings ?? []
         requirements = (snapshot.requirements ?? []).map { wanted in
             review?.requirements?.first { $0.requirement == wanted } ?? TakeReview.RequirementResult(requirement: wanted)
@@ -302,7 +304,7 @@ struct TakeReviewView: View {
         busy = true
         defer { busy = false }
         do {
-            let value = try await TakeReview.capture(takeID: id, home: home)
+            let value = try await TakeReview.capture(takeID: id, home: home, editor: editor)
             var review: TakeReview?, problem: String?
             do { review = try await savedReview(value) } catch { problem = error.localizedDescription }
             guard selectedID == id, editor.workingRoot == home else { return }

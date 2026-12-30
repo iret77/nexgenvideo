@@ -101,12 +101,12 @@ struct AgentPanelView: View {
                     taskHeader
                     statusRegion(items: items)
                 }
-                if surfaceState.dockOwner != .composer && surfaceState.dockOwner != .backendRecovery {
+                if surfaceState.dockLeads(inDecisionDock: presentation == .decision) {
                     composerDock.layoutPriority(2)
                 }
                 if presentation != .decision {
                     taskResult(items: items)
-                    if surfaceState.dockOwner == .composer || surfaceState.dockOwner == .backendRecovery {
+                    if !surfaceState.dockLeads(inDecisionDock: false) {
                         composerDock.layoutPriority(2)
                     }
                     GenerationBatchScrolledList(editor: editor)

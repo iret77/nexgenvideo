@@ -2,7 +2,7 @@
 import hashlib
 import json
 from collections import Counter
-from native_approval_evidence import approved_documents
+from native_approval_evidence import film_approved
 from production_frames_owner_evidence import read, visible_group
 from export_owner_evidence import film_delivery_evidence
 
@@ -172,8 +172,8 @@ def validate(directory, kind):
         validate_next_shot_navigation(native, by_shot[ids[0]]["takeID"], by_shot[ids[1]]["takeID"],
                                       ids[1], predecessor["selectionReceipt"]["sha256"])
     clicks = Counter(row.get("id") for row in native["interactions"] if row.get("kind") == "pointer")
-    require(all(approved_documents(native["interactions"], phase) for phase in ("shot_planning", "bible")),
-            "Shot Planning or Bible was not natively approved")
+    require(film_approved(native["interactions"], lambda phase: read(directory, "approved-" + phase)),
+            "The native approvals are not the film's phases in order, each for its used document")
     required = ["render-review.record-native", "generation-batch.approve", "take.use", "production.assembly.build",
                 "sequence.build", "export.start"]
     require(all(clicks[name] for name in required) and len(native["screenshots"]) >= 8

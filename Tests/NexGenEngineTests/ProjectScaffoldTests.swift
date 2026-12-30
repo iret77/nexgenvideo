@@ -64,6 +64,7 @@ struct ProjectScaffoldTests {
 
     @Test("init_project never writes beside production files it can't read as a project", arguments: [
         PipelineLayout.projectFile, PipelineLayout.briefFile, ProductionPlanProjectionV1.versionPath(1),
+        ProductionPlanProjectionV1.versionPath(2),
     ])
     func initKeepsIncompleteProductionFiles(path: String) throws {
         let home = tempDir().appendingPathComponent("proj")

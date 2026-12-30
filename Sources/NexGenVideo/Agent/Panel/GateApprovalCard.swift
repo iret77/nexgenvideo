@@ -351,6 +351,10 @@ struct GateApprovalCard: View {
                         guard selectedApproval.isRewind || !editor.offersReviewSurface(for: selectedApproval.phase),
                               editor.agentService.pendingGateApproval?.id == selectedApproval.id,
                               editor.agentService.gateBindingIsCurrent(selectedApproval) else { return }
+                        if !selectedApproval.isRewind {
+                            do { try editor.requireAppliedBriefEdits(phase: selectedApproval.phase) }
+                            catch { refusal = error.localizedDescription; return }
+                        }
                         await onApprove(selectedApproval.id)
                         return
                     case .blocked(let reason): refusal = reason

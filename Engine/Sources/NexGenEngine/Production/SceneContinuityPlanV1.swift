@@ -340,7 +340,7 @@ public enum SceneContinuityPlanValidatorV1 {
     }
 }
 
-/// The director's decision to skip the continuity plan of the named scenes.
+/// The director's decision to skip the continuity plan of the named scenes, or to keep it after an earlier waiver.
 public struct ScenePlanWaiverV1: Codable, Sendable, Equatable {
     public static let directorReviewer = "native-user"
 
@@ -348,15 +348,20 @@ public struct ScenePlanWaiverV1: Codable, Sendable, Equatable {
     public let directorWords: String
     public let recordedAt: String
     public let reviewer: String
+    /// True when the decision revokes an earlier waiver; absent in a waiver.
+    public let revokesWaiver: Bool?
 
     private enum CodingKeys: String, CodingKey {
         case sceneIDs = "scene_ids"
         case directorWords = "director_words"
         case recordedAt = "recorded_at"
         case reviewer
+        case revokesWaiver = "revokes_waiver"
     }
 
-    public init(sceneIDs: [String], directorWords: String, recordedAt: String, reviewer: String = directorReviewer) {
+    public init(sceneIDs: [String], directorWords: String, recordedAt: String, reviewer: String = directorReviewer,
+                revokesWaiver: Bool? = nil) {
+        self.revokesWaiver = revokesWaiver
         self.sceneIDs = sceneIDs
         self.directorWords = directorWords
         self.recordedAt = recordedAt
@@ -364,13 +369,20 @@ public struct ScenePlanWaiverV1: Codable, Sendable, Equatable {
     }
 }
 
-/// Append-only log of the director's waivers.
+/// Append-only log of the director's waivers and their revocations.
 public struct ScenePlanWaiverLogV1: Codable, Sendable, Equatable {
     public static let schemaVersion = "scene-plan-waiver-log/v1"
     public static let relativePath = "shotlist/scene-plan-waivers.v1.json"
 
     public let schema: String
     public let entries: [ScenePlanWaiverV1]
+
+    /// The waiver in force for each scene: the latest decision about a scene counts.
+    public var inForce: [String: ScenePlanWaiverV1] {
+        entries.reduce(into: [:]) { result, entry in
+            for id in entry.sceneIDs { result[id] = entry.revokesWaiver == true ? nil : entry }
+        }
+    }
 }
 
 public enum SceneContinuityPlanStoreV1 {
@@ -409,8 +421,12 @@ public enum SceneContinuityPlanStoreV1 {
     /// The plan and waiver files behind this Shot List, for lineage and audit inputs.
     public static func artifactPaths(projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> [String] {
         guard try applies(dataRoot: dataRoot) else { return [] }
-        return [SceneContinuityPlanV1.versionPath(projection.header.revision), ScenePlanWaiverLogV1.relativePath]
+        return possiblePaths(projection: projection)
             .filter { FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent($0).path) }
+    }
+
+    static func possiblePaths(projection: ProductionPlanProjectionV1) -> [String] {
+        [SceneContinuityPlanV1.versionPath(projection.header.revision), ScenePlanWaiverLogV1.relativePath]
     }
 
     /// The recorded waivers, or nil when the director never waived a plan.
@@ -423,29 +439,35 @@ public enum SceneContinuityPlanStoreV1 {
     }
 
     public static func waivedSceneIDs(dataRoot: URL) throws -> Set<String> {
-        Set(try waivers(dataRoot: dataRoot)?.entries.flatMap(\.sceneIDs) ?? [])
+        Set(try waivers(dataRoot: dataRoot)?.inForce.keys.map { $0 } ?? [])
     }
 
-    /// Appends the director's waiver. Existing entries are never rewritten or removed; scenes that are already
-    /// waived leave the log as it was.
+    /// Appends the director's decisions in one write and returns whether the log changed. Existing entries are never
+    /// rewritten or removed; a waiver of waived scenes and a revocation without a waiver leave the log as it was.
     @discardableResult
-    public static func recordWaiver(_ waiver: ScenePlanWaiverV1, dataRoot: URL) throws -> ScenePlanWaiverLogV1 {
+    public static func record(_ decisions: [ScenePlanWaiverV1], dataRoot: URL) throws -> Bool {
         guard try applies(dataRoot: dataRoot) else {
             throw GateBlocked("This project's production knowledge has no scene continuity plan to waive.")
         }
-        guard isComplete(waiver) else {
+        guard decisions.allSatisfy(isComplete) else {
             throw GateBlocked("A scene plan waiver needs the scenes it covers, the director's words and the date.")
         }
-        let prior = try waivers(dataRoot: dataRoot)
-        if let prior, Set(waiver.sceneIDs).isSubset(of: Set(prior.entries.flatMap(\.sceneIDs))) { return prior }
-        let log = ScenePlanWaiverLogV1(schema: ScenePlanWaiverLogV1.schemaVersion, entries: (prior?.entries ?? []) + [waiver])
+        let prior = try waivers(dataRoot: dataRoot)?.entries ?? []
+        var log = ScenePlanWaiverLogV1(schema: ScenePlanWaiverLogV1.schemaVersion, entries: prior)
+        for decision in decisions {
+            let waived = Set(log.inForce.keys)
+            let changes = decision.revokesWaiver == true ? !waived.isDisjoint(with: decision.sceneIDs)
+                : !waived.isSuperset(of: decision.sceneIDs)
+            if changes { log = ScenePlanWaiverLogV1(schema: log.schema, entries: log.entries + [decision]) }
+        }
+        guard log.entries.count > prior.count else { return false }
         let path = ScenePlanWaiverLogV1.relativePath as NSString
         let target = try ProjectLocalFile.ensureDirectory(path.deletingLastPathComponent, dataRoot: dataRoot)
             .appendingPathComponent(path.lastPathComponent, isDirectory: false)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try encoder.encode(log).write(to: target, options: .atomic)
-        return log
+        return true
     }
 
     private static func isComplete(_ waiver: ScenePlanWaiverV1) -> Bool {

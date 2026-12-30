@@ -147,7 +147,7 @@ struct AgentLastResult {
     let title: String
     let prose: AgentMessage?
     var titleIsGeneric = false
-    /// Whether the approval this turn asked for is still open; nil when it asked for none.
+    /// Whether the decision this turn asked for is still open; nil when it asked for none.
     var ownApprovalIsOpen: Bool? = nil
 
     /// One line for a collapsed row: the title, or the message's first line when the result has no title of its own.
@@ -464,7 +464,7 @@ enum AgentTranscriptProjection {
         )
     }
 
-    private static func beginsTurn(_ message: AgentMessage) -> Bool {
+    static func beginsTurn(_ message: AgentMessage) -> Bool {
         guard message.role == .user else { return false }
         if message.hidden {
             return message.blocks.contains {
@@ -576,7 +576,25 @@ enum AgentTranscriptProjection {
         let turns = splitIntoTurns(messages)
         return turns.enumerated().compactMap { index, turn in
             guard !(isStreaming && index == turns.count - 1) else { return nil }
-            return lastResult(messages: turn, isStreaming: false, openApprovalID: openApprovalID)
+            var result = lastResult(messages: turn, isStreaming: false, openApprovalID: openApprovalID)
+            // An answer begins the next turn, so only the last turn's question can still be open.
+            if index == turns.count - 1, result?.ownApprovalIsOpen == nil, asksQuestion(turn) { result?.ownApprovalIsOpen = true }
+            return result
+        }
+    }
+
+    /// Whether the turn put a question to the user that the host accepted.
+    private static func asksQuestion(_ turn: [AgentMessage]) -> Bool {
+        let questions: [ToolName] = [.showDialog, .proposeModel, .proposeMediaOrganization, .proposeCaptionRevision]
+        let blocks = turn.flatMap(\.blocks)
+        let answered = Set(blocks.compactMap { block -> String? in
+            guard case .toolResult(let id, _, false) = block else { return nil }
+            return id
+        })
+        return blocks.contains { block in
+            guard case .toolUse(let id, let name, _) = block else { return false }
+            let tool = ToolRunPresentation.baseName(for: name)
+            return answered.contains(id) && questions.contains { $0.rawValue == tool }
         }
     }
 

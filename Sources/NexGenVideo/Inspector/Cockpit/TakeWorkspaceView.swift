@@ -103,7 +103,7 @@ struct TakeWorkspaceView: View {
                         }
                     }
                     TakeRepairView(snapshot: snapshot, canWrite: writesAvailable).id(snapshot.take.id)
-                    DisclosureSection("Submitted direction and image references") {
+                    DisclosureSection("Submitted direction and image references", probe: "take.workspace.references") {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                             PromptTextBlock(text: snapshot.take.generationInput.prompt, subject: snapshot.take.id)
                             let images = ProductionImage.takeReferences(snapshot)
@@ -257,7 +257,7 @@ struct TakeWorkspaceView: View {
         let id = selectedID
         guard !id.isEmpty, let home = editor.workingRoot else { return }
         do {
-            let value = try await TakeReview.capture(takeID: id, home: home)
+            let value = try await TakeReview.capture(takeID: id, home: home, editor: editor)
             guard !Task.isCancelled, selectedID == id, editor.workingRoot == home else { return }
             snapshot = value; player = AVPlayer(url: value.mediaURL); failure = nil
         } catch {

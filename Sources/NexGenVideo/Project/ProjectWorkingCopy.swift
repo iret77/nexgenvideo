@@ -98,15 +98,13 @@ enum ProjectWorkingCopy {
            let supported = SemanticVersion(HostProductionContractBinding.current.version), saved > supported {
             throw PersistError.newerProject
         }
-        if let saved = MediaManifest.savedVersion(in: project), saved > MediaManifest.currentVersion {
-            throw PersistError.newerProject
-        }
+        if holdsNewerMediaList(project) { throw PersistError.newerProject }
         guard let dataRoot = DataRootResolver.dataRoot(of: project) else { return }
         if SchemaVersions.anyAhead(SchemaVersions.checkProjectVersions(dataRoot: dataRoot)) || SchemaVersions.planIsAhead(dataRoot: dataRoot) {
             throw PersistError.newerProject
         }
         if let pinned = savedKnowledgeRevision(dataRoot: dataRoot),
-           ProductionKnowledgeRevisionV1.allCases.compactMap({ SemanticVersion($0.rawValue) }).allSatisfy({ $0 < pinned }) {
+           !ProductionKnowledgeRevisionV1.allCases.contains(where: { SemanticVersion($0.rawValue) == pinned }) {
             throw PersistError.newerProject
         }
     }
@@ -117,6 +115,10 @@ enum ProjectWorkingCopy {
         guard let data = try? Data(contentsOf: dataRoot.appendingPathComponent(ProductionKnowledgePinV1.filename)),
               let pin = try? JSONDecoder().decode(SavedPin.self, from: data) else { return nil }
         return SemanticVersion(pin.revision)
+    }
+
+    private static func holdsNewerMediaList(_ project: URL) -> Bool {
+        MediaManifest.savedVersion(in: project).map { $0 > MediaManifest.currentVersion } ?? false
     }
 
     static func holdsNewerFiles(_ project: URL) -> Bool {
@@ -291,6 +293,8 @@ enum ProjectWorkingCopy {
         guard isComplete(root, fm: fm) else {
             throw PersistError.noWorkingCopy(key: key)
         }
+        // The media list is the only file with a format version that this replaces.
+        if holdsNewerMediaList(root) { throw PersistError.newerProjectFiles }
         try markDirty(key: key)
         var change = WorkingCopyCommit.Change(files: [
             (Project.timelineFilename, snapshot.timeline),
@@ -316,6 +320,7 @@ enum ProjectWorkingCopy {
     /// Writes the named files and folders of the open working copy together, or none of them.
     static func commit(key: String, change: WorkingCopyCommit.Change) throws {
         guard isComplete(home(key), fm: .default) else { throw PersistError.noWorkingCopy(key: key) }
+        if holdsNewerMediaList(home(key)) { throw PersistError.newerProjectFiles }
         try markDirty(key: key)
         try WorkingCopyCommit.perform(change, in: home(key))
     }

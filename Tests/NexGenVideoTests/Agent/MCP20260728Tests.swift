@@ -1,4 +1,5 @@
 import Foundation
+import MCP
 import Testing
 
 @testable import NexGenVideo
@@ -256,7 +257,8 @@ struct MCP20260728Tests {
         }
         #expect(try MCP20260728.WireValue.fromAny([true, NSNumber(value: false), NSNull(), 0.5] as [Any])
             == .array([.bool(true), .bool(false), .null, .double(0.5)]))
-        for refused in [NSNumber(value: UInt64.max), NSNumber(value: Double.infinity), Date()] as [Any] {
+        for refused in [NSNumber(value: UInt64.max), NSNumber(value: Double.infinity), Date(),
+                        Value.double(.infinity), Value.object(["limits": .array([.double(.nan)])])] as [Any] {
             #expect(throws: MCP20260728.WireValue.ConversionError.self) {
                 try MCP20260728.WireValue.fromAny(["minimum": refused])
             }

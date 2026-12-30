@@ -116,10 +116,22 @@ struct GenerationBatchCard: View {
         }
     }
 
+    /// A long description must not push the row out of the dock; its details show all of it.
+    static func purposeLines(isExpanded: Bool) -> Int? { isExpanded ? nil : 2 }
+
     /// The compact card drops its request rows, so model, provider and cost stay in its one subtitle line.
     static func compactSubtitle(_ projection: GenerationBatchReviewProjection, totalEUR: Double?) -> String {
         let cost = totalEUR.map { "Estimated total: " + GenerationPackageReviewView.euro($0) } ?? "Cost unknown · Provider charges apply"
         return [routeSummary(projection), cost].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// One line for all requests without a price; the compact card's subtitle already says when none has one.
+    static func unknownCostLine(_ projection: GenerationBatchReviewProjection, compact: Bool) -> String? {
+        let unknown = projection.unknownPriceCount
+        guard unknown > 0, !(compact && unknown == projection.itemCount) else { return nil }
+        let count = unknown == projection.itemCount ? String(localized: "Cost unknown.")
+            : String(localized: "Cost unknown for \(unknown) of \(projection.itemCount) requests.")
+        return count + " " + String(localized: "Provider charges apply. The cost is recorded only if the provider reports it.")
     }
 
     private static func routeSummary(_ projection: GenerationBatchReviewProjection) -> String? {
@@ -172,8 +184,8 @@ struct GenerationBatchCard: View {
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if batch.totalEUR == nil {
-                    Text("Provider charges apply. The cost is recorded only if the provider reports it.")
+                if let cost = Self.unknownCostLine(projection, compact: limit != nil) {
+                    Text(cost)
                         .interfaceFont(size: AppTheme.FontSize.xxs)
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                         .fixedSize(horizontal: false, vertical: true)
@@ -558,11 +570,14 @@ private struct GenerationBatchItemRow: View {
             Text(item.purpose)
                 .interfaceFont(size: AppTheme.FontSize.xs, weight: AppTheme.FontWeight.medium)
                 .foregroundStyle(AppTheme.Text.primaryColor)
+                .lineLimit(GenerationBatchCard.purposeLines(isExpanded: isExpanded))
                 .fixedSize(horizontal: false, vertical: true)
+                .help(isExpanded ? "" : item.purpose)
             if !isExpanded, let retake = item.retakeLine {
                 Text(retake)
                     .interfaceFont(size: AppTheme.FontSize.xxs)
                     .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .lineLimit(GenerationBatchCard.purposeLines(isExpanded: false))
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let summary {
@@ -574,12 +589,15 @@ private struct GenerationBatchItemRow: View {
         }
     }
 
-    private var price: some View {
-        Text(priceLabel)
-            .interfaceFont(size: AppTheme.FontSize.xxs, weight: AppTheme.FontWeight.semibold)
-            .foregroundStyle(item.priceEUR == nil ? AppTheme.Text.secondaryColor : AppTheme.Text.primaryColor)
-            .multilineTextAlignment(.trailing)
-            .fixedSize(horizontal: true, vertical: false)
+    // Requests without a price are named once above the list.
+    @ViewBuilder private var price: some View {
+        if let euro = item.priceEUR {
+            Text(GenerationPackageReviewView.euro(euro))
+                .interfaceFont(size: AppTheme.FontSize.xxs, weight: AppTheme.FontWeight.semibold)
+                .foregroundStyle(AppTheme.Text.primaryColor)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: true, vertical: false)
+        }
     }
 
     private var summary: String? {
@@ -592,10 +610,6 @@ private struct GenerationBatchItemRow: View {
             showsRoute ? item.routeLabel : nil,
         ].compactMap { $0 }
         return values.isEmpty ? nil : values.joined(separator: " · ")
-    }
-
-    private var priceLabel: String {
-        item.priceEUR.map(GenerationPackageReviewView.euro) ?? String(localized: "Cost unknown")
     }
 
     private var removeButton: some View {

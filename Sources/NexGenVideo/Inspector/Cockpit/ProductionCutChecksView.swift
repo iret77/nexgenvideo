@@ -16,7 +16,7 @@ struct ProductionCutChecksView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
             ForEach(scope.lostResults, id: \.shotID) { lost in
-                Text(lost.message).foregroundStyle(AppTheme.Status.warningColor)
+                noticeLine(lost.message, needsAttention: true)
                     .reviewAcceptanceProbe("sequence.lost-result." + lost.shotID, text: lost.message)
             }
             Text("Cuts").fontWeight(AppTheme.FontWeight.semibold)
@@ -32,10 +32,20 @@ struct ProductionCutChecksView: View {
         }
     }
 
-    private var unremarkable: [ProductionCutChecksV1.Cut] { cuts.filter { $0.isUnremarkable(plan: plan) } }
+    private var unremarkable: [ProductionCutChecksV1.Cut] { cuts.filter(\.isUnremarkable) }
 
     private func clearUnremarkable() {
-        for index in cuts.indices where cuts[index].isUnremarkable(plan: plan) { cuts[index].verdict = .clear }
+        for index in cuts.indices where cuts[index].isUnremarkable { cuts[index].verdict = .clear }
+    }
+
+    /// Only a problem in the picture carries the red glyph; the words stay neutral.
+    private func noticeLine(_ text: String, needsAttention: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
+            if needsAttention {
+                RenderReviewGlyph(weight: .blocking, description: String(localized: "Problem in the picture"))
+            }
+            Text(text).foregroundStyle(needsAttention ? AppTheme.Text.primaryColor : AppTheme.Text.secondaryColor)
+        }
     }
 
     private func cutRow(_ row: Binding<ProductionCutChecksV1.Cut>) -> some View {
@@ -48,8 +58,7 @@ struct ProductionCutChecksView: View {
                 Text(verbatim: ProductionSequenceReviewView.boundaryTitle(cut.cutFrame)).foregroundStyle(AppTheme.Text.secondaryColor)
             }
             ForEach(Self.notices(value, plan: plan)) { notice in
-                Text(notice.text)
-                    .foregroundStyle(notice.needsAttention ? AppTheme.Status.warningColor : AppTheme.Text.secondaryColor)
+                noticeLine(notice.text, needsAttention: notice.needsAttention)
             }
             HStack(spacing: AppTheme.Spacing.sm) {
                 Button("Inspect cut") { inspect(cut) }.buttonStyle(InlineActionButtonStyle())
@@ -80,8 +89,8 @@ struct ProductionCutChecksView: View {
         let value = row.wrappedValue
         return VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             Text("\(shotName(value.clip.shotID)) is mirrored").fontWeight(AppTheme.FontWeight.medium)
-            Text("Turn the mirroring off in the timeline unless every point holds for this shot and its neighbours.")
-                .foregroundStyle(value.isAnswered ? AppTheme.Text.secondaryColor : AppTheme.Status.warningColor)
+            noticeLine(String(localized: "Turn the mirroring off in the timeline unless every point holds for this shot and its neighbours."),
+                needsAttention: !value.isAnswered)
             ForEach(ProductionCutChecksV1.MirrorPoint.allCases, id: \.self) { point in
                 Toggle(Self.label(point), isOn: harmless(point, in: row))
                     .reviewAcceptanceProbe("sequence.mirror." + point.rawValue + "." + value.id, state: value.harmless.contains(point))
@@ -135,6 +144,8 @@ struct ProductionCutChecksView: View {
         if measurement.isLightJump {
             notices.append(row.cut.changesLight(plan: plan)
                 ? .init(text: String(localized: "Light jumps, as planned for a change of time or place."), needsAttention: false)
+                : row.lightChangeIntended
+                ? .init(text: String(localized: "Light jumps. You confirmed that it is intended."), needsAttention: false)
                 : .init(text: String(localized: "Light jumps. Confirm that it is intended, or repair one of the shots."), needsAttention: true))
         }
         return notices

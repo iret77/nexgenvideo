@@ -1180,6 +1180,16 @@ def parse_events(text):
     return rows
 
 
+def kept_decision_records(records, later_records, later_sha):
+    """Later on Treatment v1 and Keep on the reopen question each left one record; Keep names the refused change."""
+    later = [record for record in later_records if record["state"] == "declined"]
+    kept = [record for record in records if record.get("toolName") == "rewind" and record["state"] in ("declined", "rewound")]
+    return (len(later) == 1 and later[0]["phase"] == "treatment" and later[0].get("toolName") == "approve_gate"
+        and later[0].get("artifactPath") == "treatment/v1.md" and later[0].get("currentSHA256") == later_sha and later[0].get("note") is None
+        and later[0] in records and len(kept) == 1 and kept[0]["state"] == "declined" and kept[0]["phase"] == "treatment"
+        and kept[0].get("resetPhases") == ["treatment"] and kept[0].get("note") == "Follow the singer. Her return needs a clearer setup.")
+
+
 def production_decisions_evidence(rows, output, scale):
     cases = [row for row in rows if row.get("event") == "production-decisions-owner"]
     if len(cases) != 1:
@@ -1224,6 +1234,8 @@ def production_decisions_evidence(rows, output, scale):
         and len(changes) == 1 and changes[0]["decision"] == "changes_requested" and changes[0]["note"] == row["externalNote"]
         and external["again"]["gate_decisions"] == []
         and not any(message.get("role") == "user" for message in later_messages)
+        and kept_decision_records(records, [record for message in later_messages for record in message.get("hostStateRecords", [])],
+                                  hashlib.sha256((folder / "treatment-v1.bin").read_bytes()).hexdigest())
         and any(record["state"] == "declined" and record.get("note") == row["externalNote"] for record in records)
         and [record.get("currentSHA256") for record in records if record["state"] == "approved"
              and record["phase"] == "treatment" and record.get("artifactPath") == "treatment/v3.md"] == [review["artifactSHA256"]]

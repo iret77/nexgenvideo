@@ -1,5 +1,6 @@
 import Foundation
 import NexGenEngine
+import os
 import Testing
 @testable import NexGenVideo
 
@@ -194,7 +195,7 @@ struct ModelCapabilityResearchTests {
 
     @Test("an API-key agent says why research is unavailable instead of starting Claude Code")
     @MainActor
-    func researchNeedsClaudeCode() throws {
+    func researchNeedsClaudeCode() async throws {
         let (request, _) = try decodedFixture("image-gemini-2.5")
         let target = ModelCapabilityResearchTargetV1(id: "target", modelDisplayName: "Nano Banana", request: request,
             fallback: fallbackProfile(identity: request.binding.identity, integers: [CapabilityFieldIDV1.imageReferences: 1],
@@ -214,6 +215,26 @@ struct ModelCapabilityResearchTests {
         #expect(withClaudeCode.unavailableReason == nil)
         #expect(withClaudeCode.phase == .checking)
         withClaudeCode.cancelResearch(reset: true)
+
+        // The user switches to an API key while the program is still being checked.
+        let selected = OSAllocatedUnfairLock(initialState: AgentBackend.claudeCode)
+        let researched = OSAllocatedUnfairLock(initialState: false)
+        let switched = ModelCapabilityResearchController(store: .init(fileURL: file), backend: { selected.withLock { $0 } },
+            locateExecutable: { URL(fileURLWithPath: "/fixture/claude") },
+            probe: { url in
+                selected.withLock { $0 = .anthropicAPI }
+                return ClaudeCapabilityResearchProbeV1(executableURL: url, version: "fixture", verifiedFlags: [])
+            },
+            research: { _, _ in
+                researched.withLock { $0 = true }
+                throw CancellationError()
+            })
+        switched.startResearch(target)
+        #expect(switched.phase == .checking)
+        for _ in 0..<500 where switched.phase != .idle { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(switched.phase == .idle)
+        let didResearch = researched.withLock { $0 }
+        #expect(!didResearch)
     }
 
     @Test("review is inert until accept; restart, disable, and delete are deterministic")

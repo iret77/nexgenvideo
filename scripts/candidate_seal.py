@@ -94,6 +94,24 @@ def product_evidence(files, manifest, producer):
             'appCDHash': proof['app']['cdhash'], 'imageCheckSHA256': canonical(image)}
 
 
+def ran_tests(run, jobs, source):
+    """The Release tests this run executed itself."""
+    tester = job_named(jobs, 'release-tests', run['id'], source, ('macrunner',))
+    steps = {step.get('name'): step.get('conclusion') for step in tester.get('steps', [])}
+    require(steps.get(TEST_STEP) == 'success', 'Native Release tests did not pass')
+    result, origin = acquire(run, tester, TESTS_RESULT, {'suite.json'})
+    return {'schema': 'fresh-release-tests/v1', 'suite': fresh_suite(result['suite.json'], source),
+            'origin': dict(origin, runID=run['id'])}
+
+
+def signed_tests(run, jobs, identity):
+    """The Release tests of an earlier signing run: its own, or the ones it bound at its gate."""
+    if [job.get('conclusion') for job in jobs if job.get('name') == 'release-tests'] == ['skipped']:
+        from internal_release_tests import recorded_tests
+        return recorded_tests(run, jobs, identity)
+    return ran_tests(run, jobs, run['head_sha'])
+
+
 def seal(output):
     environment = os.environ
     require(environment.get('GITHUB_REPOSITORY') == REPOSITORY and environment.get('GITHUB_JOB') == 'candidate-seal',
@@ -129,19 +147,10 @@ def seal(output):
         require(evidence['runID'] == run_id, 'Original test proof requires a new signed product')
         record['tests'] = sealed_tests(run, jobs, manifest['identity'])
     else:
-        tests_run, tests_jobs = (run, jobs) if evidence['runID'] == run_id else release_run(evidence['runID'], product)
-        ran = [job.get('conclusion') for job in tests_jobs if job.get('name') == 'release-tests']
-        if evidence['runID'] != run_id and ran == ['skipped']:
-            # The signing run took its tests from another run and bound them at its gate.
-            from internal_release_tests import recorded_tests
-            record['tests'] = recorded_tests(tests_run, tests_jobs, manifest['identity'])
+        if evidence['runID'] == run_id:
+            record['tests'] = ran_tests(run, jobs, product)
         else:
-            tester = job_named(tests_jobs, 'release-tests', tests_run['id'], product, ('macrunner',))
-            steps = {step.get('name'): step.get('conclusion') for step in tester.get('steps', [])}
-            require(steps.get(TEST_STEP) == 'success', 'Native Release tests did not pass')
-            result, origin = acquire(tests_run, tester, TESTS_RESULT, {'suite.json'})
-            record['tests'] = {'schema': 'fresh-release-tests/v1', 'suite': fresh_suite(result['suite.json'], product),
-                               'origin': dict(origin, runID=tests_run['id'])}
+            record['tests'] = signed_tests(*release_run(evidence['runID'], product), manifest['identity'])
     record['product'] = product_evidence(files, manifest, producer)
     verify_record(record, harness, run_id, attempt)
     output.mkdir(parents=True, exist_ok=False)
@@ -171,6 +180,19 @@ def verify_record(record, harness, run_id, attempt):
                 and record['product'].get('notaryMode') == record['notaryMode'],
                 'Candidate seal lacks fresh Release tests or product evidence')
     return record
+
+
+def sealed_producer(run_id, source):
+    """The producer record of a sealed release run, taken from the exact binding its seal names."""
+    record = require_sealed(run_id, source)
+    require(record is not None, 'The app does not come from a release run')
+    run, jobs = release_run(run_id, source)
+    files, binding = acquire(run, job_named(jobs, 'release', run_id, source, ('macrunner',)), BINDING, PRODUCT_MEMBERS)
+    producer = files['release-workspace-producer.json']
+    require(binding == record.get('binding') and producer.get('dmgSHA256') == record['dmgSHA256']
+            and SHA.fullmatch(str(producer.get('diagnosticAppTreeSHA256', ''))),
+            'The product binding differs from the sealed candidate')
+    return producer
 
 
 def require_sealed(run_id, source, dmg_sha256=''):

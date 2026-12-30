@@ -222,6 +222,22 @@ class CandidateSealTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'only come from a release run'):
             require(producer)
 
+    def test_the_app_of_a_sealed_run_comes_from_the_product_binding_its_seal_names(self):
+        def produced(producer):
+            with patch.object(seal, 'api', side_effect=producer.api), patch.object(seal, 'download', side_effect=producer.download):
+                return seal.sealed_producer(RUN, SOURCE)
+        with tempfile.TemporaryDirectory() as directory:
+            producer = Producer()
+            producer.binding['release-workspace-producer.json']['diagnosticAppTreeSHA256'] = '7' * 64
+            producer.sealed = self.seal(producer, Path(directory))
+        with self.assertRaises(ValueError):
+            produced(producer)
+        producer.add(RUN, 'release-candidate-seal', 12, 4)
+        self.assertEqual(produced(producer)['diagnosticAppTreeSHA256'], '7' * 64)
+        producer.binding['release-workspace-producer.json']['diagnosticAppTreeSHA256'] = '8' * 64
+        with self.assertRaisesRegex(ValueError, 'binding differs'):
+            produced(producer)
+
     def test_record_verification_rejects_other_runs_and_unsealed_tests(self):
         with tempfile.TemporaryDirectory() as directory:
             record = self.seal(Producer(), Path(directory))

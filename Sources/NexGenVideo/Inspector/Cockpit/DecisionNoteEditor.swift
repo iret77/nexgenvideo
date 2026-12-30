@@ -29,13 +29,13 @@ final class DecisionNoteDraft {
 
 extension EditorViewModel {
     func decisionBase(phase: String) -> String {
-        guard let root = workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return "" }
+        guard let root = agentService.shownDataRoot() else { return "" }
         return agentService.decisionBase(phase: phase, dataRoot: root)
     }
 
     func decisionPhaseLabel(_ phase: String) -> String {
         let label = PhaseDisplay.label(phase)
-        guard let root = workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+        guard let root = agentService.shownDataRoot(),
               let version = agentService.shownArtifactVersion(phase: phase, dataRoot: root) else { return label }
         return "\(label) v\(version)"
     }
@@ -213,6 +213,12 @@ extension EditorViewModel {
     var pendingBriefEdits: String? {
         guard let brief else { return nil }
         return storyPanelDrafts.unappliedCommand(against: brief)
+    }
+
+    /// An approval never covers a Brief whose shown edits are not in the file.
+    func requireAppliedBriefEdits(phase: String) throws {
+        guard phase == "brief", pendingBriefEdits != nil else { return }
+        throw GateBlocked("Apply or discard the Brief changes before approving.")
     }
 
     /// After a turn: edits the agent did not write into the Brief are the user's again.

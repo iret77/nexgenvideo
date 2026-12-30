@@ -146,6 +146,28 @@ struct AnthropicModelCatalogTests {
         #expect(AnthropicModelCatalogStore(defaults: defaults).cachedModels() == cached)
     }
 
+    @Test("a review stays with the API key it was approved for; reading the same key again changes nothing")
+    func reviewIsBoundToItsKey() async throws {
+        let keychain = GatedKeyLoader()
+        let service = AgentService(backend: .anthropicAPI, refreshBackendStatusOnInit: false,
+            modelCatalogDefaults: F.isolatedDefaults(),
+            modelDiscoveryTransport: RecordingModelsTransport(pages: [.success(try F.page([F.opus55], hasMore: false)),
+                .success(try F.page([F.opus55], hasMore: false)), .success(try F.page([F.opus55], hasMore: false))]).transport,
+            apiKeyLoader: { await keychain.load() })
+        func use(_ key: String) async {
+            service.reloadAPIKey()
+            await waitUntil { keychain.isWaiting }
+            keychain.release(key)
+            await waitUntil { !service.isCheckingAPIKey }
+        }
+        await use("sk-one")
+        let approved = service.reviewChildAccount
+        await use("sk-one")
+        try service.requireReviewChildAccount(approved)
+        await use("sk-two")
+        #expect(throws: GateBlocked.self) { try service.requireReviewChildAccount(approved) }
+    }
+
     @Test("no discovery uses the previous key while a new key loads; a replaced key's list is never current")
     func staleKeyNeverDiscoversWhileKeyReloads() async throws {
         let defaults = F.isolatedDefaults()

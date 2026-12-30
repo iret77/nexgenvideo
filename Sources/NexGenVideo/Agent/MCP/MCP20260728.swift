@@ -83,7 +83,7 @@ enum MCP20260728 {
         static func fromAny(_ value: Any) throws -> WireValue {
             switch value {
             case is NSNull: return .null
-            case let value as Value: return fromMCP(value)
+            case let value as Value: return try fromMCP(value).requireFinite()
             case let value as String: return .string(value)
             case let value as NSNumber: return try fromNumber(value)
             case let value as [Any]: return .array(try value.map { try fromAny($0) })
@@ -91,6 +91,17 @@ enum MCP20260728 {
                 return .object(try value.mapValues { try fromAny($0) })
             default: throw ConversionError(value: "\(type(of: value))")
             }
+        }
+
+        private func requireFinite() throws -> WireValue {
+            switch self {
+            case .double(let value):
+                guard value.isFinite else { throw ConversionError(value: "\(value)") }
+            case .array(let values): for value in values { _ = try value.requireFinite() }
+            case .object(let values): for value in values.values { _ = try value.requireFinite() }
+            case .null, .bool, .int, .string: break
+            }
+            return self
         }
 
         /// A raw 0 or 1 also casts to Bool, so only a real boolean becomes one.

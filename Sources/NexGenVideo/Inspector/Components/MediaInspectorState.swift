@@ -5,6 +5,7 @@ import NexGenEngine
 enum MediaInspectorState: Equatable, Sendable {
     case ready
     case working(String)
+    case paused
     case canceled
     case notGenerated(reason: String)
     case downloadFailed(reason: String)
@@ -28,14 +29,17 @@ enum MediaInspectorState: Equatable, Sendable {
         let state: GenerationBatchJournal.State
         let detail: String?
         let hasVerifiedOutput: Bool
+        /// This Mac works on the request or will send it in its turn.
+        var isAttended = true
 
-        /// Nil while the request can still deliver or has delivered.
+        /// Nil while the request is being worked on or has delivered.
         var stopped: MediaInspectorState? {
             switch state {
             case .canceled: .canceled
             case .failed, .blocked: .notGenerated(reason: detail ?? "The provider returned no result.")
             case .complete where !hasVerifiedOutput: .notGenerated(reason: detail ?? "The provider returned no result.")
-            case .queued, .submitting, .running, .complete: nil
+            case .queued, .submitting, .running: isAttended ? nil : .paused
+            case .complete: nil
             }
         }
     }
@@ -73,6 +77,7 @@ enum MediaInspectorState: Equatable, Sendable {
         switch self {
         case .ready: return nil
         case .working(let label): return label
+        case .paused: return "Paused"
         case .canceled: return "Canceled"
         case .notGenerated: return "Not generated"
         case .downloadFailed: return "Download failed"
@@ -85,14 +90,14 @@ enum MediaInspectorState: Equatable, Sendable {
     var isProblem: Bool {
         switch self {
         case .notGenerated, .downloadFailed, .notRendered, .unreadable: true
-        case .ready, .working, .canceled, .offline: false
+        case .ready, .working, .paused, .canceled, .offline: false
         }
     }
 
     var reason: String? {
         switch self {
         case .notGenerated(let reason), .downloadFailed(let reason), .notRendered(let reason), .unreadable(let reason): reason
-        case .ready, .working, .canceled, .offline: nil
+        case .ready, .working, .paused, .canceled, .offline: nil
         }
     }
 
@@ -105,7 +110,7 @@ enum MediaInspectorState: Equatable, Sendable {
         case .unreadable: [.reveal]
         case .downloadFailed: [.retryDownload]
         case .offline: [.relink]
-        case .working, .canceled, .notGenerated, .notRendered: []
+        case .working, .paused, .canceled, .notGenerated, .notRendered: []
         }
     }
 
@@ -113,7 +118,7 @@ enum MediaInspectorState: Equatable, Sendable {
     var hasMeasuredFile: Bool {
         switch self {
         case .ready, .offline, .unreadable: true
-        case .working, .canceled, .notGenerated, .downloadFailed, .notRendered: false
+        case .working, .paused, .canceled, .notGenerated, .downloadFailed, .notRendered: false
         }
     }
 }
@@ -156,7 +161,8 @@ extension EditorViewModel {
         for snapshot in generationBatchCoordinator.snapshots {
             if let execution = snapshot.journal.executions.first(where: { $0.placeholders.contains { $0.id == assetID } }) {
                 return .init(state: execution.state, detail: execution.detail,
-                    hasVerifiedOutput: execution.outputAssetIDs.contains(assetID))
+                    hasVerifiedOutput: snapshot.hasVerifiedOutput(assetID, of: execution),
+                    isAttended: generationBatchCoordinator.attends(to: execution.state, in: snapshot))
             }
         }
         return nil

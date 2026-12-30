@@ -226,7 +226,15 @@ struct AgentServiceRuntimeContractTests {
         let answer = AgentMessage(role: .assistant, blocks: [.text("Which ending do you prefer?")])
         var partial = AgentMessage(role: .assistant, blocks: [.text("Half a thought")])
         partial.isIncompleteAPIResponse = true
-        try persistSession(ChatSession(messages: [AgentMessage(role: .user, blocks: [.text("Plan it")]), answer, partial]), at: root)
+        // A later turn that was stopped after a tool keeps its text in a complete message.
+        var stopped = AgentMessage(role: .assistant, blocks: [])
+        stopped.isIncompleteAPIResponse = true
+        try persistSession(ChatSession(messages: [AgentMessage(role: .user, blocks: [.text("Plan it")]), answer, partial,
+            AgentMessage(role: .user, blocks: [.text("Check the timeline")]),
+            AgentMessage(role: .assistant, blocks: [.text("I read the timeline first."),
+                .toolUse(id: "read", name: "get_timeline", inputJSON: "{}")]),
+            AgentMessage(role: .user, blocks: [.toolResult(toolUseId: "read", content: [.text("{}")], isError: false)]),
+            stopped]), at: root)
         let runtime = FakeRuntimeAdapter(backend: .claudeCode)
         let service = makeService(backend: .claudeCode, adapter: runtime)
         defer { service.cancel() }
@@ -239,6 +247,8 @@ struct AgentServiceRuntimeContractTests {
         }.joined()
         #expect(sent.contains("Which ending do you prefer?"))
         #expect(!sent.contains("Half a thought"))
+        #expect(!sent.contains("I read the timeline first."))
+        #expect(service.messages.last { $0.role == .user }?.userPresentation?.choiceRecord?.recordsItsQuestion == true)
     }
 
     @Test("A brief prose turn shows the Brief as working, and a completed tool never reads finished while it runs")

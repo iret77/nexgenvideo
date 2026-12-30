@@ -157,6 +157,9 @@ struct StoryEvidenceTests {
         ("Dr. Smith from the front.", true), ("The 2. Etage seen from the U.S. side, 3.5 m high.", true),
         ("A sign that reads “Welcome! Come in.” from the front.", true),
         ("The letter. A hat.", false), ("What a letter! The hat lies beside it.", false), ("Der Brief von vorn. Ein Hut.", false),
+        ("Das Tor im 3. Stock, gesehen am 12. März.", true), ("Die Tür zwischen dem 1. und 2. Stock.", true), ("Ein Zimmer mit ca. drei Betten.", true),
+        ("Das Tor trägt die Nummer 12. Daneben wartet ein Fuchs.", false), ("Das Tor ist die 12. Daneben wartet ein Fuchs.", false),
+        ("The door shows number 7. A fox waits.", false), ("Das Tor von vorn. daneben wartet ein Fuchs.", false),
     ])
     func theExpectedLineIsOneSentence(expected: String, passes: Bool) {
         do {

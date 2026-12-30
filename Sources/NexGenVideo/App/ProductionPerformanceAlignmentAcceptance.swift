@@ -232,12 +232,19 @@ enum ProductionPerformanceAlignmentAcceptance {
             guard let current = try PipelineProductionPerformanceAlignment.candidate(shotID: shotID, projection: projection, dataRoot: root) else { return false }
             let reference = try PlanningWriterIO.read(CanonicalArtifactReferenceV1.self,
                 at: PipelineProductionPerformanceAlignment.currentPath(shotID), dataRoot: root)
-            let confirmed = try PlanningWriterIO.read(PipelineProductionPerformanceAlignment.Receipt.self, at: reference.path, dataRoot: root).binding
+            // The confirmed receipt is intact by itself, so only the changed selection can refuse it.
+            guard reference.path == "renders/performance-alignment/\(shotID)/\(reference.sha256).v1.json", reference.id == reference.sha256,
+                  reference.role == "host.native-performance-alignment" else { return false }
+            let receipt = try JSONDecoder().decode(PipelineProductionPerformanceAlignment.Receipt.self,
+                from: Data(contentsOf: ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: root)))
+            let confirmed = receipt.binding
+            guard confirmed.shotID == shotID, ProjectIdentity.recognizesEvidence(of: confirmed.projectKey, in: FrameInventory.projectHome(of: root)) else { return false }
+            try PipelineProductionPerformanceAlignment.require(receipt, expected: confirmed, dataRoot: root)
             guard current.references != confirmed.references, current.segment == confirmed.segment, current.video == confirmed.video,
                   current.originalSong == confirmed.originalSong, current.songStart == confirmed.songStart,
                   current.duration == confirmed.duration, current.frameDuration == confirmed.frameDuration else { return false }
             do { _ = try PipelineProductionPerformanceAlignment.requireCurrent(shotID: shotID, projection: projection, dataRoot: root); return false }
-            catch { return true }
+            catch let refusal as GateBlocked { return refusal == PipelineProductionPerformanceAlignment.changed() }
         }.value
         let assembly = try await PipelineProductionAssemblyController.capture(editor: context.editor)
         guard stale, assembly.state == .blocked else { throw failed("A changed native take/range retained stale alignment or assembly authority.") }

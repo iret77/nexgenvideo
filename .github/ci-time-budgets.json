@@ -52,7 +52,8 @@
         "release-gate",
         "release-tests",
         "release",
-        "candidate-seal"
+        "candidate-seal",
+        "sealed-image"
       ],
       "baselines": {
         "default": {

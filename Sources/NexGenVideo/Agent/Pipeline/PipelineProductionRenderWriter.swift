@@ -278,8 +278,8 @@ enum PipelineProductionRenderWriter {
         let range = try await Task.detached(priority: .userInitiated) {
             try ReviewedTakeRange.load(id: reviewID, dataRoot: root)
         }.value
-        guard range.range.fps == editor.timeline.fps else { throw changed() }
-        let snapshot = try await TakeReview.capture(takeID: range.takeID, home: home)
+        if let problem = range.range.useProblem(shotLength: nil, timelineFPS: editor.timeline.fps) { throw ToolError(problem) }
+        let snapshot = try await TakeReview.capture(takeID: range.takeID, home: home, editor: editor)
         guard snapshot.take.output == range.source, snapshot.durationValue == range.sourceDurationValue,
               snapshot.durationTimescale == range.sourceDurationTimescale else { throw changed() }
         _ = try await TakeReview.retainedAsset(snapshot: snapshot, editor: editor)
