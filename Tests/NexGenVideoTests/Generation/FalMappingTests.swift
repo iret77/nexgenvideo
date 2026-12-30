@@ -615,7 +615,9 @@ struct FalRegistryTests {
             Issue.record("expected reference video caps")
             return
         }
-        #expect([caps.maxReferenceImages, caps.maxReferenceVideos, caps.maxReferenceAudios] == [30, 10, 10])
+        #expect(caps.maxReferenceImages == 30)
+        #expect(caps.maxReferenceVideos == 10)
+        #expect(caps.maxReferenceAudios == 10)
         #expect(caps.maxTotalReferences == 50)
         #expect(caps.maxCombinedVideoRefSeconds == 30.2)
         #expect(caps.maxCombinedAudioRefSeconds == 30.2)
