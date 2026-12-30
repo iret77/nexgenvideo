@@ -283,7 +283,7 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
         let damaged = await damagedOutputs(of: snapshot, home: home)
         let names = snapshot.batch.payload.items.filter { item in
             snapshot.journal.executions.contains { $0.itemID == item.id && !damaged.isDisjoint(with: $0.outputAssetIDs) }
-        }.map { item in item.sheetSubject.map { $0.name + " · " + $0.view } ?? item.title }
+        }.map { item in item.sheetSubject.map { $0.name + " · " + $0.view } ?? item.title ?? String(localized: "Untitled image") }
         guard !names.isEmpty else { return nil }
         return names.count > maximumSummaryNames
             ? String(localized: "\(names.count) images are missing or changed. Restore the original files or make them again.")

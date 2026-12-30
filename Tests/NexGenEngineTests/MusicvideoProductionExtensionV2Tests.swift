@@ -50,8 +50,10 @@ struct MusicvideoProductionExtensionV2Tests {
                     routeInputRoleID: "audio", phraseBoundaryEvidence: "Measured phrase.")
                 return try MusicvideoProductionExtensionStoreV2.unsungMouths(segment, analysis: reference, timing: timing, dataRoot: root)
             }
-            #expect(try mouths(.performedSong).isEmpty != unsung)
-            #expect(try mouths(.dialogueDiegetic).isEmpty)
+            let sung = try mouths(.performedSong)
+            let spoken = try mouths(.dialogueDiegetic)
+            #expect(sung.isEmpty != unsung)
+            #expect(spoken.isEmpty)
         }
     }
 
