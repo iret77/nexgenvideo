@@ -14,6 +14,8 @@ struct PhaseDecisionLedger: Codable, Equatable, Sendable {
 
     static let filename = "phase-decisions.json"
     static let schemaVersion = "phase-decisions/v1"
+    /// The free text of a card with its own text field.
+    private static let directionSectionID = "direction_text"
 
     let schema: String
     let phase: String
@@ -32,11 +34,27 @@ struct PhaseDecisionLedger: Codable, Equatable, Sendable {
         let ledger = try JSONDecoder().decode(PhaseDecisionLedger.self, from: Data(contentsOf: file))
         guard ledger.schema == schemaVersion, ledger.phase == phase,
               ledger.phaseOpening == (try opening(phase: phase, dataRoot: dataRoot)) else { return [] }
-        return ledger.answers
+        return ledger.answers.filter { !namesOtherTreatmentPath($0) }
+    }
+
+    /// Older cards let the agent word the paths, so "user_supplied" could carry the label of the AI path.
+    private static func namesOtherTreatmentPath(_ answer: Answer) -> Bool {
+        answer.sectionID == AgentDialog.WorkflowDecision.treatmentPath.rawValue
+            && answer.selectedOptionIDs == ["user_supplied"]
+            && answer.answer != AgentDialog.treatmentPathLabels["user_supplied"]
+    }
+
+    /// What the user already answered in the open phase, for an agent whose context no longer holds it.
+    static func prompt(phase: String, dataRoot: URL) throws -> String? {
+        let answers = try current(phase: phase, dataRoot: dataRoot)
+        guard !answers.isEmpty else { return nil }
+        return "The user already answered these questions in this phase. Follow the answers and do not ask them again:\n"
+            + answers.map { "- \($0.question) = \($0.answer)" }.joined(separator: "\n")
     }
 
     static func record(_ dialog: AgentDialog, result: AgentDialogResult, phase: String, dataRoot: URL) throws {
         var answers = try current(phase: phase, dataRoot: dataRoot)
+        var given: [Answer] = []
         for section in dialog.sections {
             let answer: String
             switch section.kind {
@@ -47,11 +65,33 @@ struct PhaseDecisionLedger: Codable, Equatable, Sendable {
                 answer = value ? "on" : "off"
             }
             guard !answer.isEmpty else { continue }
-            let question = normalized(section.label)
-            answers.removeAll { $0.sectionID == section.id && normalized($0.question) == question }
-            answers.append(Answer(sectionID: section.id, question: section.label, optionIDs: optionIDs(section),
-                selectedOptionIDs: (result.selectedOptionIDs[section.id] ?? []).sorted(), answer: answer))
+            let question = normalized(section.label), options = optionIDs(section)
+            // A workflow decision is one question however it is worded; any other is one question under every section ID.
+            answers.removeAll {
+                ($0.sectionID == section.id && (dialog.workflowDecision != nil || normalized($0.question) == question))
+                    || asksTheSame($0, question: section.label, optionIDs: options)
+            }
+            given.append(Answer(sectionID: section.id, question: section.label, optionIDs: options,
+                selectedOptionIDs: selectedOptionIDs(section, result: result), answer: answer))
         }
+        let direction = result.direction.trimmingCharacters(in: .whitespacesAndNewlines)
+        if dialog.textField != nil, !direction.isEmpty {
+            answers.removeAll { $0.sectionID == directionSectionID && normalized($0.question) == normalized(dialog.title) }
+            given.append(Answer(sectionID: directionSectionID, question: dialog.title, optionIDs: [], selectedOptionIDs: [],
+                answer: direction))
+        }
+        try save(answers + given, phase: phase, dataRoot: dataRoot)
+    }
+
+    /// Drops answers whose subject changed, so the question counts as open again.
+    static func forget(sectionIDs: Set<String>, phase: String, dataRoot: URL) throws {
+        let answers = try current(phase: phase, dataRoot: dataRoot)
+        let kept = answers.filter { !sectionIDs.contains($0.sectionID) }
+        guard kept.count != answers.count else { return }
+        try save(kept, phase: phase, dataRoot: dataRoot)
+    }
+
+    private static func save(_ answers: [Answer], phase: String, dataRoot: URL) throws {
         let ledger = PhaseDecisionLedger(schema: schemaVersion, phase: phase,
             phaseOpening: try opening(phase: phase, dataRoot: dataRoot), answers: answers)
         let encoder = JSONEncoder()
@@ -59,15 +99,37 @@ struct PhaseDecisionLedger: Codable, Equatable, Sendable {
         try encoder.encode(ledger).write(to: Self.url(dataRoot: dataRoot), options: .atomic)
     }
 
-    /// The earlier answer to the same question with the same options, if the dialog repeats one.
+    /// The earlier answer to the same question, if the dialog repeats one under any section ID.
     static func repeated(_ dialog: AgentDialog, in answers: [Answer]) -> Answer? {
-        for section in dialog.sections {
-            let ids = optionIDs(section), question = normalized(section.label)
-            if let match = answers.first(where: { $0.sectionID == section.id && $0.optionIDs == ids && normalized($0.question) == question }) {
-                return match
-            }
+        var questions = dialog.sections.map { (text: $0.label, optionIDs: optionIDs($0)) }
+        // Without sections the title is the question of the card's own text field.
+        if dialog.sections.isEmpty, dialog.textField != nil { questions.append((text: dialog.title, optionIDs: [])) }
+        for question in questions {
+            if let match = answers.first(where: {
+                // Asking for suggestions leaves the question open for the options that follow.
+                let awaitsOptions = $0.selectedOptionIDs == [AgentDialog.proposalChoice.id] && $0.optionIDs != question.optionIDs
+                return !awaitsOptions && asksTheSame($0, question: question.text, optionIDs: question.optionIDs)
+            }) { return match }
         }
         return nil
+    }
+
+    /// The same wording with the same options, or with an open text answer on either side. Other options make it another question.
+    private static func asksTheSame(_ answer: Answer, question: String, optionIDs: [String]) -> Bool {
+        let wording = normalized(question)
+        guard !wording.isEmpty, normalized(answer.question) == wording else { return false }
+        return answer.optionIDs == optionIDs || isOpenText(answer.optionIDs) || isOpenText(optionIDs)
+    }
+
+    private static func isOpenText(_ optionIDs: [String]) -> Bool {
+        optionIDs.isEmpty || optionIDs == [AgentDialog.proposalChoice.id]
+    }
+
+    /// A card that reports only labels still keeps the exact options they stand for.
+    private static func selectedOptionIDs(_ section: AgentDialog.Section, result: AgentDialogResult) -> [String] {
+        if let ids = result.selectedOptionIDs[section.id], !ids.isEmpty { return ids.sorted() }
+        let labels = Set(result.labels(section.id))
+        return (section.kind.options ?? []).filter { labels.contains($0.label) }.map(\.id).sorted()
     }
 
     private static func normalized(_ text: String) -> String {

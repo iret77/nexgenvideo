@@ -17,6 +17,30 @@ final class StoryPanelDrafts {
     var seededBrief: BriefData?
     var isSeeded = false
     var playbackRange = PlaybackRangeDraft()
+    /// The treatment document on screen; nil while the Treatment workspace is closed.
+    var shownTreatment: ShownTreatment?
+
+    struct ShownTreatment: Equatable {
+        /// Nil until a treatment is read.
+        let version: Int?
+    }
+}
+
+extension EditorViewModel {
+    /// Approval counts for the treatment the user sees, not for a newer one that is still being read.
+    func shownTreatmentBlock(phase: String) -> String? {
+        guard phase == "treatment", let shown = storyPanelDrafts.shownTreatment,
+              let root = workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
+        guard let versions = try? TreatmentStore.checkedVersions(dataRoot: root) else {
+            return String(localized: "The treatment can't be read. Reload it, then approve.")
+        }
+        guard let current = versions.last, shown.version != current else { return nil }
+        return String(localized: "A newer treatment is still opening. Read it, then approve.")
+    }
+
+    func requireShownTreatment(phase: String) throws {
+        if let block = shownTreatmentBlock(phase: phase) { throw GateBlocked(block) }
+    }
 }
 
 
@@ -24,6 +48,7 @@ struct StoryPanelView: View {
     let document: CockpitTab
     @Bindable var drafts: StoryPanelDrafts
     @Environment(EditorViewModel.self) private var editor
+    @Environment(\.interfaceScale) private var interfaceScale
 
     private enum TreatmentState: Equatable {
         case idle, loading
@@ -33,7 +58,11 @@ struct StoryPanelView: View {
 
     @State private var treatment: TreatmentState = .idle
     @State private var storyVariants: TreatmentVariants?
+    @State private var treatmentPath: PipelineAgentHarness.TreatmentCreationPath?
+    @State private var treatmentPathError: String?
+    @State private var treatmentPathReadError: CockpitError?
     @State private var expandedStoryVariants: Set<String> = []
+    @State private var expandedBriefGroups: Set<String> = []
     @State private var materials = TreatmentMaterials()
     @State private var expandedTreatmentVersion: Int?
     @State private var loadToken = 0
@@ -78,6 +107,14 @@ struct StoryPanelView: View {
         }
         .onChange(of: editor.agentService.pendingDialog?.id) { _, _ in loadStoryVariants() }
         .onChange(of: editor.brief, initial: true) { _, brief in seedBriefEdits(brief) }
+        .onChange(of: shownTreatment, initial: true) { _, shown in drafts.shownTreatment = shown }
+        .onDisappear { drafts.shownTreatment = nil }
+    }
+
+    private var shownTreatment: StoryPanelDrafts.ShownTreatment? {
+        guard document == .treatment, editor.projectState != nil else { return nil }
+        if case .loaded(let data) = treatment { return .init(version: data?.version) }
+        return .init(version: nil)
     }
 
     // MARK: - Brief
@@ -111,13 +148,9 @@ struct StoryPanelView: View {
                 }
                 let collapsed = groups.filter { Self.collapsedGroups.contains($0.id) }
                 if !collapsed.isEmpty {
-                    HStack(alignment: .top, spacing: AppTheme.Spacing.lgXl) {
-                        ForEach(collapsed) { group in
-                            DisclosureSection(group.id, probe: "brief.\(group.id.lowercased()).open") {
-                                briefGroupRows(group)
-                            }
-                            .interfaceFont(size: AppTheme.Typography.ui)
-                        }
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .top, spacing: AppTheme.Spacing.lgXl) { collapsedBriefGroups(collapsed) }
+                        VStack(alignment: .leading, spacing: AppTheme.Spacing.mdLg) { collapsedBriefGroups(collapsed) }
                     }
                 }
             }
@@ -195,6 +228,22 @@ struct StoryPanelView: View {
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
+    /// The fixed ideal width decides between columns and a stack, so opening a group never moves the other one.
+    private func collapsedBriefGroups(_ groups: [BriefGroup]) -> some View {
+        ForEach(groups) { group in
+            DisclosureSection(group.id, probe: "brief.\(group.id.lowercased()).open", isExpanded: briefGroupExpanded(group.id)) {
+                briefGroupRows(group)
+            }
+            .interfaceFont(size: AppTheme.Typography.ui)
+            .frame(idealWidth: AppTheme.ComponentSize.briefGroupMinWidth * interfaceScale, maxWidth: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private func briefGroupExpanded(_ id: String) -> Binding<Bool> {
+        Binding(get: { expandedBriefGroups.contains(id) },
+                set: { if $0 { expandedBriefGroups.insert(id) } else { expandedBriefGroups.remove(id) } })
+    }
+
     private func briefGroupView(_ group: BriefGroup) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             sectionHeader(group.id)
@@ -245,11 +294,11 @@ struct StoryPanelView: View {
 
     private func productionRows(_ brief: BriefData) -> [BriefRow] {
         var rows: [BriefRow] = [.editableMenu("Mode", $drafts.editedMode, projectModeOptions)]
-        let frameName = brief.frameImageModelOther.map { value in
-            BriefImageModelBinding.catalogMatch(value, in: ImageModelConfig.allModels).model?.displayName ?? value
+        func catalogName(_ value: String?) -> String? {
+            value.map { BriefImageModelBinding.catalogMatch($0, in: ImageModelConfig.allModels).model?.displayName ?? $0 }
         }
-        Self.add(&rows, "Frame images", modelName(brief.frameImageModel, other: frameName))
-        Self.add(&rows, "Reference images", modelName(brief.bibleImageModel, other: frameName))
+        Self.add(&rows, "Frame images", modelName(brief.frameImageModel, other: catalogName(brief.frameImageModelOther)))
+        Self.add(&rows, "Reference images", modelName(brief.bibleImageModel, other: catalogName(brief.bibleImageModelOther)))
         Self.add(&rows, "Resolution", brief.finalResolution)
         Self.add(&rows, "Text overlays", brief.allowTextOverlays.map { $0 ? "Allowed" : "Not allowed" })
         Self.add(&rows, "Director pattern", brief.directorPattern)
@@ -416,18 +465,61 @@ struct StoryPanelView: View {
         case .loaded(nil):
             if let work = editor.phaseWork(for: "treatment") {
                 PhaseWorkingView(work: work)
+            } else if let treatmentPathReadError {
+                CockpitStateView.error(treatmentPathReadError, title: "Couldn't load the treatment",
+                                       subject: "the treatment") { Task { await loadTreatment() } }
             } else if let storyVariants {
                 storyVariantCards(storyVariants)
             } else {
-                Text("No treatment yet.")
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    .foregroundStyle(AppTheme.Text.tertiaryColor)
+                emptyTreatment
             }
         case .loaded(.some(let data)):
             let work = editor.phaseWork(for: "treatment")
             if let work { PhaseWorkingBanner(work: work) }
             treatmentBody(data)
         }
+    }
+
+    /// The recorded path stays visible until the first treatment exists, with the way to hand the writing to the AI.
+    private var emptyTreatment: some View {
+        let message = Self.emptyTreatmentText(treatmentPath)
+        return VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+            Text(message)
+                .interfaceFont(size: AppTheme.Typography.ui)
+                .foregroundStyle(AppTheme.Text.tertiaryColor)
+                .reviewAcceptanceProbe("treatment.path", text: message)
+            if editor.projectState?.nextPhaseName == "treatment", treatmentPath != .agentProposal {
+                Button("Let AI Write It", action: letAIWriteTreatment)
+                    .buttonStyle(.capsule(.secondary, size: .regular))
+                    .disabled(!canLetAIWriteTreatment)
+                    .help(editor.agentService.newWorkBlockReason ?? "")
+                    .reviewAcceptanceProbe("treatment.path.agent", state: canLetAIWriteTreatment)
+            }
+            if let treatmentPathError {
+                Text(treatmentPathError)
+                    .interfaceFont(size: AppTheme.Typography.ui)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+            }
+        }
+    }
+
+    static func emptyTreatmentText(_ path: PipelineAgentHarness.TreatmentCreationPath?) -> String {
+        switch path {
+        case .agentProposal: String(localized: "No treatment yet. The AI writes it.")
+        case .userSupplied: String(localized: "No treatment yet. You write it.")
+        case .custom, nil: String(localized: "No treatment yet.")
+        }
+    }
+
+    private var canLetAIWriteTreatment: Bool { editor.agentService.newWorkBlockReason == nil }
+
+    private func letAIWriteTreatment() {
+        do {
+            try editor.pipelineAgentHarness.chooseAgentTreatment(editor: editor)
+            treatmentPathError = nil
+            loadStoryVariants()
+            editor.continueProductionPhase("treatment")
+        } catch { treatmentPathError = error.localizedDescription }
     }
 
     private func treatmentBody(_ data: TreatmentData) -> some View {
@@ -584,10 +676,22 @@ struct StoryPanelView: View {
     }
 
     private func loadStoryVariants() {
-        let loaded = editor.workingRoot.flatMap { NativeCockpitReader.dataRoot(of: $0) }
-            .flatMap { try? TreatmentVariants.load(dataRoot: $0) }
+        let root = editor.workingRoot.flatMap { NativeCockpitReader.dataRoot(of: $0) }
+        var loaded: TreatmentVariants?
+        var path: PipelineAgentHarness.TreatmentCreationPath?
+        treatmentPathReadError = nil
+        if let root {
+            do {
+                loaded = try TreatmentVariants.load(dataRoot: root)
+                path = try editor.pipelineAgentHarness.openTreatmentPath(dataRoot: root)
+            } catch {
+                // A read error never offers the choice of the author again.
+                treatmentPathReadError = .decode(String(localized: "Couldn't read the story variants or who writes the treatment."))
+            }
+        }
         if loaded != storyVariants { expandedStoryVariants = [] }
         storyVariants = loaded
+        treatmentPath = path
     }
 
     private func loadTreatment() async {

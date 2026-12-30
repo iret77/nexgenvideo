@@ -73,6 +73,18 @@ struct AgentLiveStop {
     let action: () -> Void
 }
 
+/// What VoiceOver hears when the live card moves on: a new task with its step, or only the new step of the same task.
+struct AgentLiveAnnouncement: Equatable {
+    let title: String
+    let step: String?
+
+    func text(after old: Self) -> String? {
+        let step = step.flatMap { $0.isEmpty ? nil : $0 }
+        if title != old.title { return [title, step].compactMap { $0 }.joined(separator: ". ") }
+        return step == old.step ? nil : step
+    }
+}
+
 /// The one framed card of AI activity: the running task, its newest images, its progress and the way to stop it.
 struct AgentLiveTaskCard<Progress: View>: View {
     let title: String
@@ -116,8 +128,9 @@ struct AgentLiveTaskCard<Progress: View>: View {
         .reviewAcceptanceProbe("agent.card.live")
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "Running now"))
-        .onChange(of: title) { _, title in
-            AccessibilityNotification.Announcement(title).post()
+        .onChange(of: AgentLiveAnnouncement(title: title, step: detail)) { old, new in
+            guard let text = new.text(after: old) else { return }
+            AccessibilityNotification.Announcement(text).post()
         }
     }
 

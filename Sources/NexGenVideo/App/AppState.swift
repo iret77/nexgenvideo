@@ -315,6 +315,9 @@ final class AppState {
         case .gateApproval:
             return .init(message: "Review the phase approval first",
                          informative: "The production workflow can't change while a phase approval is open.")
+        case .storyChoice:
+            return .init(message: "Choose the story material first",
+                         informative: "The production workflow can't change while the agent waits for your story choice in the Brief.")
         case .hostFollowUp:
             return .init(message: "Wait for the agent to continue",
                          informative: "The agent is resuming after your decision. The production workflow can change once it finishes.")
@@ -508,6 +511,16 @@ final class AppState {
             let publication: UUID
             do { publication = try self.projectOpenAdmission.beginPublication() }
             catch { return }
+            let replaced: ReplacedProject?
+            do {
+                replaced = try ReplacedProject.moveToTrash(url, isOpen: NSDocumentController.shared.documents.contains {
+                    $0 is VideoProject && Self.sameFile($0.fileURL, url)
+                })
+            } catch {
+                self.projectOpenAdmission.finishPublication(publication)
+                NSAlert(error: error).runModal()
+                return
+            }
             let doc = self.newProjectDocumentFactory?() ?? VideoProject()
             doc.fileURL = url
             doc.fileType = VideoProject.typeIdentifier
@@ -517,6 +530,7 @@ final class AppState {
                 if let error {
                     // Don't leave a hidden, window-less document registered — drop it and surface why.
                     NSDocumentController.shared.removeDocument(doc)
+                    self.restore(replaced)
                     if self.projectOpenAdmission.canOpen { NSAlert(error: error).runModal() }
                     return
                 }
@@ -532,6 +546,7 @@ final class AppState {
                     try doc.recordKnownPackageState(at: url)
                 } catch {
                     NSDocumentController.shared.removeDocument(doc)
+                    self.restore(replaced)
                     if self.projectOpenAdmission.canOpen { NSAlert(error: error).runModal() }
                     return
                 }
@@ -540,6 +555,14 @@ final class AppState {
                 doc.makeWindowControllers()
                 self.showEditor(for: doc)
             }
+        }
+    }
+
+    private func restore(_ replaced: ReplacedProject?) {
+        do { try replaced?.restore() } catch {
+            Log.project.error("couldn't put the replaced project back: \(error.localizedDescription)")
+            notify(message: "The previous project is in the Trash",
+                informative: "It couldn't be put back in its place. Restore it from the Trash.")
         }
     }
 
@@ -586,7 +609,8 @@ final class AppState {
         if let existing = showExistingProject(at: resolved, register: register, options: options) {
             return existing
         }
-        try ProjectWorkingCopy.requireSupportedVersion(resolved)
+        try await Self.checkProjectVersion(resolved)
+        try projectOpenAdmission.requireOpen()
         // Before the document exists: a pack project opened without its pack would come up generic
         // and could be SAVED that way, normalizing it to the wrong shape.
         guard await ensurePackAvailable(for: resolved) else { return nil }
@@ -623,6 +647,14 @@ final class AppState {
         if register { ProjectRegistry.shared.register(resolved) }
         apply(options, to: doc.editorViewModel)
         return doc
+    }
+
+    /// Reads the planning files, which may be large or on a slow volume, away from the interface.
+    static func checkProjectVersion(
+        _ url: URL,
+        check: @escaping @Sendable (URL) throws -> Void = { try ProjectWorkingCopy.requireSupportedVersion($0) }
+    ) async throws {
+        try await Task.detached(priority: .userInitiated) { try check(url) }.value
     }
 
     private func showExistingProject(at url: URL, register: Bool, options: ProjectOpenOptions) -> VideoProject? {
@@ -723,16 +755,58 @@ final class AppState {
                 )
                 return false
             }
+            return await repairPack(source, reason: reason, for: projectURL)
+        }
+    }
+
+    /// The pinned version is unusable: reinstall it, or offer an upgrade the project can take, or say what remains.
+    private func repairPack(_ pinned: ProjectPackBinding, reason: String, for projectURL: URL) async -> Bool {
+        let manager = PluginManager()
+        await manager.refresh()
+        let packName = Self.packDisplayName(pinned)
+        switch ProjectPackMigration.repair(for: pinned, catalog: manager.catalog, appVersion: AppVersion.marketing) {
+        case .reinstall:
             guard confirm(
-                message: "Install a compatible “\(id)” format pack",
-                informative: "\(reason) NexGenVideo will install the compatible pack.",
+                message: "Reinstall \(packName) \(pinned.version)?",
+                informative: "\(reason) The project keeps this version and stays unchanged.",
+                action: "Reinstall") else { return false }
+            return await installPack(id: pinned.id, version: pinned.version, for: projectURL, using: manager)
+        case .upgrade(let entry):
+            guard confirm(
+                message: "Install \(packName) \(entry.version)?",
+                informative: "\(reason) NexGenVideo can update a protected copy of the project to \(entry.version). "
+                    + "The saved project remains unchanged until you save.",
                 action: "Install") else { return false }
-            return await installPack(
-                id: id,
-                version: nil,
-                for: projectURL,
-                upgradeFrom: source
+            return await installPack(id: pinned.id, version: entry.version, for: projectURL, upgradeFrom: pinned, using: manager)
+        case .unavailable:
+            let incompatibility: PluginIncompatibility?
+            if let installed = PluginLoader.installedInfo(id: pinned.id, version: pinned.version) {
+                incompatibility = PluginGate.evaluate(info: installed.info, appVersion: AppVersion.marketing)
+            } else {
+                incompatibility = manager.catalog.first { $0.id == pinned.id && $0.version == pinned.version }
+                    .flatMap { PluginManager.catalogIncompatibility($0, appVersion: AppVersion.marketing) }
+            }
+            notify(
+                message: "“\(Self.projectName(projectURL))” can't be opened",
+                informative: reason + " " + Self.unavailablePackAdvice(
+                    pinned, packName: packName, incompatibility: incompatibility, offline: manager.catalogState == .offline)
             )
+            return false
+        }
+    }
+
+    static func unavailablePackAdvice(
+        _ pinned: ProjectPackBinding, packName: String, incompatibility: PluginIncompatibility?, offline: Bool
+    ) -> String {
+        switch incompatibility {
+        case .requiresEngineContract:
+            "Open it in the NexGenVideo version it was last saved with. The project is unchanged."
+        case .requiresAppVersion:
+            "Update NexGenVideo, then open the project again. The project is unchanged."
+        default:
+            offline
+                ? "The plugin library is unreachable. Reconnect, then open the project again."
+                : "Install \(packName) \(pinned.version) from its pack file, then open the project again. The project is unchanged."
         }
     }
 
@@ -906,7 +980,17 @@ final class AppState {
         projectURL: URL,
         source: ProjectPackBinding
     ) -> Bool {
-        ProjectPackMigration.cancel(projectURL: projectURL)
+        do {
+            if let copy = try ProjectPackMigration.cancelUpgrade(projectURL: projectURL) {
+                notify(
+                    message: "The unsaved work is in the Trash",
+                    informative: copy.explanation
+                )
+            }
+        } catch {
+            NSAlert(error: error).runModal()
+            return false
+        }
         switch ProjectPackGate.evaluate(projectURL: projectURL) {
         case .satisfied:
             return true
@@ -932,7 +1016,8 @@ final class AppState {
         id: String,
         version: String?,
         for projectURL: URL,
-        upgradeFrom source: ProjectPackBinding? = nil
+        upgradeFrom source: ProjectPackBinding? = nil,
+        using refreshed: PluginManager? = nil
     ) async -> Bool {
         let progress = PackInstallProgress(packID: id)
         progress.show()
@@ -940,16 +1025,29 @@ final class AppState {
         // early return that forgets one.
         defer { progress.close() }
 
-        let manager = PluginManager()
-        await manager.refresh()
+        let manager = refreshed ?? PluginManager()
+        if refreshed == nil { await manager.refresh() }
 
-        guard let entry = Self.entryToInstall(id: id, version: version, upgrading: source != nil, from: manager) else {
+        guard let entry = Self.entryToInstall(id: id, version: version, from: manager) else {
             progress.close()
             notify(message: "Couldn't install the “\(id)” format pack",
                    informative: manager.catalogState == .offline
                        ? "The plugin library is unreachable. Reconnect, then open the project again."
                        : version.map { "This project needs version \($0), which isn't in the plugin library." }
                            ?? "It isn't in the plugin library for this version of NexGenVideo.")
+            return false
+        }
+        if source == nil, version != nil,
+           let incompatibility = PluginManager.catalogIncompatibility(entry, appVersion: AppVersion.marketing),
+           let pinned = ProjectPackBinding(id: entry.id, version: entry.version, projectSchema: entry.projectSchema) {
+            progress.close()
+            let reason = ProjectPackGate.pinnedReason(incompatibility, binding: pinned)
+            if ProjectPackMigration.request(for: projectURL) == nil,
+               ProjectWorkingCopy.recoveryWithChosenPack(for: projectURL) == nil,
+               ProjectPluginSettings.bindingResolution(projectURL: projectURL) == .bound(pinned) {
+                return await repairPack(pinned, reason: reason, for: projectURL)
+            }
+            notify(message: "Couldn't install the “\(id)” format pack", informative: reason)
             return false
         }
         let upgradeTarget = source.flatMap { _ in
@@ -1043,13 +1141,9 @@ final class AppState {
     /// The catalog entry to install for `id`. A pinned `version` never falls back to another one; without a pin,
     /// the picker's merged rows decide (version selection, app-version gate, update detection).
     static func entryToInstall(
-        id: String, version: String?, upgrading: Bool, from manager: PluginManager
+        id: String, version: String?, from manager: PluginManager
     ) -> PluginCatalog.Entry? {
         if let version { return manager.catalog.first { $0.id == id && $0.version == version } }
-        if upgrading {
-            return PluginManager.selectCompatiblePerPack(manager.catalog, appVersion: AppVersion.marketing)
-                .first { $0.id == id }
-        }
         guard let status = manager.rows(activePluginName: nil).first(where: { $0.id == id })?.status else { return nil }
         switch status {
         case .available(let entry): return entry

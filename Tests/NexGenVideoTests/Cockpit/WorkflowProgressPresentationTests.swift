@@ -5,7 +5,7 @@ import Testing
 @Suite("Workflow progress presentation")
 struct WorkflowProgressPresentationTests {
     private let all: [PipelinePhasePresentation] = [.running, .approved, .outdated, .needsRevision, .checking,
-                                                    .waiting, .ready, .incomplete, .upcoming, .notStarted, .unreadable, .question, .paused]
+                                                    .waiting, .ready, .incomplete, .upcoming, .notStarted, .unreadable, .question, .paused, .checkFailed]
 
     @Test("Every glyph state differs in shape and in what VoiceOver reads")
     func glyphStatesAreDistinct() {
@@ -25,6 +25,7 @@ struct WorkflowProgressPresentationTests {
         #expect(PipelinePhasePresentation.upcoming.glyphState == .notStarted)
         #expect(PipelinePhasePresentation.outdated.glyphState == .failed)
         #expect(PipelinePhasePresentation.needsRevision.glyphState == .failed)
+        #expect(PipelinePhasePresentation.checkFailed.glyphState == .failed)
         for current in [PipelinePhasePresentation.incomplete, .checking, .waiting] {
             #expect(current.glyphState == .current)
         }
@@ -127,7 +128,7 @@ struct WorkflowProgressPresentationTests {
     @Test("An open question leads the step column; approvals keep their place below the result")
     func questionLeadsTheStep() {
         #expect(ProductionCenterContent.dockLeadsContent(.dialog))
-        for owner in [AgentSurfaceState.DockOwner.gateApproval, .spendApproval, .handover, .repairRecovery, .backendRecovery, .composer] {
+        for owner in [AgentSurfaceState.DockOwner.gateApproval, .spendApproval, .storyChoice, .handover, .repairRecovery, .backendRecovery, .composer] {
             #expect(!ProductionCenterContent.dockLeadsContent(owner), "\(owner)")
         }
     }

@@ -67,7 +67,9 @@ struct ProjectCockpitView: View {
                 showsPackSurface: selectedSurface != nil)
             : .phaseSurface
         let shownStatus = shownPhase.flatMap(headerStatus)
-        let futurePhase = shownStatus == .upcoming
+        // After a rewind a later phase keeps its document: it stays readable, and the dock names what comes first.
+        let laterDocument = shownStatus == .upcoming && shownPhase.map(hasDocument) == true
+        let futurePhase = shownStatus == .upcoming && !laterDocument
         let hostDecisionPending = editor.agentService.isComposerBlocked || editor.generationBatchCoordinator.pending != nil
         let paused = shownPhase.flatMap { phase in phase == editor.projectState?.nextPhaseName
             ? editor.generationBatchCoordinator.pausedBatch(phase: phase, projectID: editor.projectId) : nil }
@@ -76,8 +78,8 @@ struct ProjectCockpitView: View {
             && !(shownPhase.map { editor.generationBatchCoordinator.hasResults(phase: $0, projectID: editor.projectId) } ?? false)
         // Reviewing the inputs is how the first Render Review document is created.
         let showsReviewInputs = shownPhase == "render_review" && editor.cockpitTab == .renderReview && selectedSurface == nil
-        let showsPhasePlaceholder = futurePhase || (shownPhase != "brief"
-            && (shownStatus == .unreadable || showsPause || (shownStatus == .notStarted && !showsReviewInputs)))
+        let showsPhasePlaceholder = futurePhase || (showsPause && shownPhase != "brief") || ProductionCenterContent.replacesSurface(phase: shownPhase,
+            status: shownStatus, tab: editor.cockpitTab, showsPackSurface: selectedSurface != nil)
         let showsDock = production && ProductionCenterContent.showsDock(hasPipeline: editor.hasProductionPipeline && !futurePhase,
             hostDecisionPending: hostDecisionPending,
             // Paid runs and generation batches, paused ones too, keep their progress in the dock.
@@ -90,29 +92,17 @@ struct ProjectCockpitView: View {
         return GeometryReader { geometry in
         let contentHeight = max(AppTheme.Spacing.none, geometry.size.height
             - AppTheme.Layout.workspaceHeaderHeight * interfaceScale - AppTheme.BorderWidth.thin)
-        let noteOpen = shownPhase.map { editor.decisionNoteDraft(phase: $0, action: .changes).isOpen
-            || editor.decisionNoteDraft(phase: $0, action: .direction).isOpen } ?? false
+        let noteOpen = shownPhase.map { $0 == editor.projectState?.nextPhaseName
+            && (editor.decisionNoteDraft(phase: $0, action: .changes).isOpen
+                || editor.decisionNoteDraft(phase: $0, action: .direction).isOpen) } ?? false
         let reviewsImages = dockOwner == .dialog && editor.agentService.pendingDialog?.generatedImageQuestion != nil
         // The large image viewer needs the height; the image question keeps its title and actions.
         let viewsImageInReview = reviewsImages && editor.productionImagePresentation?.isCurrent(editor) == true
-        let sharedDockHeight = contentHeight * (viewsImageInReview
-            ? AppTheme.Layout.productionDockImageViewerFraction : AppTheme.Layout.productionDockMaximumFraction)
-        let needsDecisionHeight = (dockOwner == .dialog && !reviewsImages) || dockOwner == .gateApproval
-            || (!hostDecisionPending && (noteOpen || showsPhasePlaceholder))
-        // A question is answered by looking at the step's content, so that keeps more than its title.
-        let surfaceMinimumHeight = dockOwner == .dialog
-            ? AppTheme.ComponentSize.productionArtifactMinHeight : AppTheme.Layout.productionSurfaceMinimumHeight
-        let dockMaximumHeight = needsDecisionHeight
-            ? max(sharedDockHeight, contentHeight - surfaceMinimumHeight * interfaceScale)
-            : sharedDockHeight
-        // Image review shares the pane with the viewer and has no separate status row.
-        let dockInsets = AppTheme.Spacing.md * 2 + AppTheme.Spacing.xs
-            + (reviewsImages ? AppTheme.Spacing.xs : AppTheme.Layout.productionDockStatusLineHeight * interfaceScale + AppTheme.Spacing.sm)
-        let availableHeight = max(AppTheme.Spacing.none, dockMaximumHeight - dockInsets)
-        // A question takes up to half of the area, so the step's content stays in view; a small window keeps the card's own limit.
-        let decisionHeight = dockOwner == .dialog
-            ? min(availableHeight, max(sharedDockHeight - dockInsets, AppTheme.ComponentSize.agentDecisionMaxHeight * interfaceScale))
-            : availableHeight
+        let dockHeights = ProductionDockHeights.resolve(contentHeight: contentHeight, scale: interfaceScale, owner: dockOwner,
+            writesNote: noteOpen && (!hostDecisionPending
+                || (dockOwner == .gateApproval && editor.agentService.pendingGateApproval?.isRewind == false)),
+            hostDecisionPending: hostDecisionPending, showsPlaceholder: showsPhasePlaceholder,
+            reviewsImages: reviewsImages, viewsImage: viewsImageInReview)
         let dockLeads = ProductionCenterContent.dockLeadsContent(dockOwner)
         VStack(spacing: AppTheme.Spacing.none) {
             if production {
@@ -127,18 +117,19 @@ struct ProjectCockpitView: View {
                         ValueChip("v\(treatmentVersion)", systemImage: "doc.text", label: String(localized: "Version"))
                             .reviewAcceptanceProbe("treatment.version", text: String(treatmentVersion))
                     } else if let headerPhase, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-                       let version = PhaseArtifactVersion.current(phase: headerPhase, dataRoot: root) {
+                       let version = try? PhaseArtifactVersion.current(phase: headerPhase, dataRoot: root) {
                         ValueChip("v\(version)", systemImage: "doc.text", label: "Version")
                     }
                     if let headerPhase, let status = headerStatus(headerPhase), status.showsHeaderChip {
                         // A narrow header keeps the state as its glyph; VoiceOver reads the same words.
+                        let chipText = laterDocument ? status.label : status.chipText
                         ViewThatFits(in: .horizontal) {
-                            ValueChip(status.chipText, tint: status.glyphState.tint(accent: editor.projectPalette.accent)) {
+                            ValueChip(chipText, tint: status.glyphState.tint(accent: editor.projectPalette.accent)) {
                                 PhaseStatusGlyph(state: status.glyphState, diameter: AppTheme.IconSize.xxs)
                             }
-                            PhaseStatusGlyph(state: status.glyphState, label: status.chipText)
+                            PhaseStatusGlyph(state: status.glyphState, label: chipText)
                         }
-                        .reviewAcceptanceProbe("production.phase.header", text: status.chipText)
+                        .reviewAcceptanceProbe("production.phase.header", text: chipText)
                     }
                     Spacer(minLength: AppTheme.Spacing.sm)
                     settingsButton
@@ -166,7 +157,7 @@ struct ProjectCockpitView: View {
                 .panelHeaderBar()
             }
             if showsDock && dockLeads {
-                decisionDock(maximumHeight: dockMaximumHeight, decisionHeight: decisionHeight)
+                decisionDock(maximumHeight: dockHeights.maximum, decisionHeight: dockHeights.decision)
             }
             if production, center != .startProduction {
                 PhaseFailureBanner(phase: shownPhase)
@@ -219,7 +210,7 @@ struct ProjectCockpitView: View {
             .modifier(ProductionImageViewerHost(presentation: $editor.productionImagePresentation))
             if showsDock && !dockLeads {
                 AppDivider()
-                decisionDock(maximumHeight: dockMaximumHeight, decisionHeight: decisionHeight)
+                decisionDock(maximumHeight: dockHeights.maximum, decisionHeight: dockHeights.decision)
             }
         }
         }
@@ -233,6 +224,11 @@ struct ProjectCockpitView: View {
     }
 
     private var shownPhase: String? { editor.shownProductionPhase }
+
+    private func hasDocument(_ phase: String) -> Bool {
+        editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) }
+            .map { PhaseArtifactReadState.hasDocument(phase: phase, dataRoot: $0) } == true
+    }
 
     private func decisionDock(maximumHeight: CGFloat, decisionHeight: CGFloat) -> some View {
         ScrollView {
@@ -265,9 +261,11 @@ struct ProjectCockpitView: View {
                                   pause: GenerationBatchCoordinator.Pause?) -> some View {
         let label = PhaseDisplay.label(phase)
         let current = editor.projectState?.nextPhaseName
+        let failure = editor.phaseApprovalReadiness.artifact.readFailure ?? .unavailable
+        let unreadable = "\(failure.message) Use Repair to recover it before continuing."
         let message = status == .paused ? pause?.explanation ?? PhaseStartPresentation.message(phase)
             : status == .notStarted ? PhaseStartPresentation.message(phase)
-            : status == .unreadable ? "The saved document cannot be read. Use Repair to recover it before continuing."
+            : status == .unreadable ? unreadable
             : current.map { "Starts after \(PhaseDisplay.label($0)) is approved." } ?? "The production plan is complete."
         return WorkspaceStateView(title: status == .paused ? "\(label) is paused"
             : status == .notStarted ? "\(label) is next"
@@ -348,7 +346,49 @@ struct ProjectCockpitView: View {
     }
 }
 
+/// How the Production dock and the step's content share the height of the pane.
+struct ProductionDockHeights: Equatable {
+    let maximum: CGFloat
+    let decision: CGFloat
+
+    static func resolve(contentHeight: CGFloat, scale: CGFloat, owner: AgentSurfaceState.DockOwner, writesNote: Bool,
+                        hostDecisionPending: Bool, showsPlaceholder: Bool, reviewsImages: Bool, viewsImage: Bool) -> Self {
+        let shared = contentHeight * (viewsImage
+            ? AppTheme.Layout.productionDockImageViewerFraction : AppTheme.Layout.productionDockMaximumFraction)
+        // A note is written while looking at the step's content, such as a rendered camera, so it never takes more than half.
+        let keepsContent = writesNote && !showsPlaceholder
+        let needsDecisionHeight = !keepsContent && ((owner == .dialog && !reviewsImages) || owner == .gateApproval
+            || (!hostDecisionPending && (writesNote || showsPlaceholder)))
+        // A question or an approval is answered by looking at the step's content, so that keeps more than its title.
+        let surfaceMinimum = owner == .dialog || owner == .gateApproval
+            ? AppTheme.ComponentSize.productionArtifactMinHeight : AppTheme.Layout.productionSurfaceMinimumHeight
+        let maximum = needsDecisionHeight ? max(shared, contentHeight - surfaceMinimum * scale) : shared
+        // Image review shares the pane with the viewer, and the phase's own note stands alone: neither has a status row.
+        let statusRow = reviewsImages ? AppTheme.Spacing.xs : writesNote && !hostDecisionPending ? AppTheme.Spacing.none
+            : AppTheme.Layout.productionDockStatusLineHeight * scale + AppTheme.Spacing.sm
+        let insets = AppTheme.Spacing.md * 2 + AppTheme.Spacing.xs + statusRow
+        let available = max(AppTheme.Spacing.none, maximum - insets)
+        // A question takes up to half of the area, so the step's content stays in view; a small window keeps the card's own limit.
+        let decision = owner == .dialog
+            ? min(available, max(shared - insets, AppTheme.ComponentSize.agentDecisionMaxHeight * scale)) : available
+        return Self(maximum: maximum, decision: decision)
+    }
+}
+
 extension ProductionCenterContent {
+    /// Whether a state message replaces the surface of the current phase. An empty Treatment keeps its own surface,
+    /// because that is where the user hands the writing to the AI; Render Review starts from its inputs.
+    static func replacesSurface(phase: String?, status: PipelinePhasePresentation?, tab: CockpitTab, showsPackSurface: Bool) -> Bool {
+        guard phase != "brief" else { return false }
+        switch status {
+        case .unreadable: return true
+        case .notStarted:
+            guard !showsPackSurface else { return true }
+            return !((phase == "treatment" && tab == .treatment) || (phase == "render_review" && tab == .renderReview))
+        default: return false
+        }
+    }
+
     /// Whether the center surface itself shows a running phase's progress and Stop; the others leave both to the dock.
     static func showsWorkingState(tab: CockpitTab, showsPackSurface: Bool) -> Bool {
         guard !showsPackSurface else { return false }

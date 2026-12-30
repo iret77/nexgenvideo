@@ -366,11 +366,8 @@ final class MusicvideoHostFlowAcceptance {
         try await approve("analysis")
     }
 
-    func saveAndReopen(backend: AgentBackend, expectedPhase: String) async throws {
-        try await waitUntil("agent idle before saving \(expectedPhase)") { !self.service.isStreaming }
-        let previousMessages = service.messages.map(\.id)
-        let beforeGates = try Data(contentsOf: dataRoot.appendingPathComponent(PipelineLayout.gatesFile))
-        let beforeIntake = IntakeLedger.load(dataRoot: dataRoot)
+    /// Saves the project, closes its document and opens the same package again with a new agent runtime.
+    func reopenProject(backend: AgentBackend = .claudeCode) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             document.save(to: projectURL, ofType: VideoProject.typeIdentifier, for: .saveOperation) { error in
                 if let error { continuation.resume(throwing: error) } else { continuation.resume() }
@@ -387,6 +384,14 @@ final class MusicvideoHostFlowAcceptance {
         window.setContentSize(AppTheme.Window.projectMin)
         window.makeKeyAndOrderFront(nil)
         await editor.refreshEngineState()
+    }
+
+    func saveAndReopen(backend: AgentBackend, expectedPhase: String) async throws {
+        try await waitUntil("agent idle before saving \(expectedPhase)") { !self.service.isStreaming }
+        let previousMessages = service.messages.map(\.id)
+        let beforeGates = try Data(contentsOf: dataRoot.appendingPathComponent(PipelineLayout.gatesFile))
+        let beforeIntake = IntakeLedger.load(dataRoot: dataRoot)
+        try await reopenProject(backend: backend)
         try require(editor.projectState?.nextPhaseName == expectedPhase && service.pendingDialog == nil,
             "Save/reopen restarted completed intake or changed the current phase")
         try require(service.messages.map(\.id) == previousMessages, "Save/reopen lost the actual agent transcript")

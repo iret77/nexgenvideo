@@ -99,6 +99,54 @@ struct PipelineProductionPlanWriterTests {
         #expect(confirmed.sourceRanges == shown.sourceRanges)
     }
 
+    @Test(arguments: [true, false])
+    func anUnchangedObligationKeepsItsAssignmentAfterShotPlanningChanges(removesOther: Bool) async throws {
+        typealias Fixture = ProductionPlanningAcceptanceFixture
+        let fixture = try await Fixture.makePromotion(withLookObligation: true)
+        defer { fixture.document.close() }
+        let root = fixture.dataRoot
+        func selectedAt(_ resolution: ShotPlanningPromotionV1.Resolution) throws -> String {
+            let bytes = try Data(contentsOf: root.appendingPathComponent(resolution.confirmationReceipt.path))
+            return try #require((JSONSerialization.jsonObject(with: bytes) as? [String: Any])?["nativeSelectedAt"] as? String)
+        }
+        let before = try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root)
+        let first = try #require(before.resolutions.first)
+        let chosenAt = try selectedAt(first)
+        let original = try Data(contentsOf: root.appendingPathComponent(first.confirmationReceipt.path))
+        try await Task.sleep(for: .milliseconds(1_100))
+
+        try NativeGateWriter.rewind(projectDir: try #require(fixture.editor.workingRoot), targetPhase: "shot_planning", declaredPack: nil,
+            declaredProductionContract: .current, executionCoordinator: fixture.editor.pipelinePhaseRunCoordinator)
+        await fixture.editor.refreshEngineState()
+        let intents = before.draft.shots.map { shot -> ShotPlanningDraftV1.ShotIntent in
+            let changed: [ShotPlanningDraftV1.Obligation] = removesOther ? [] : [.init(id: "look", kind: .look,
+                subject: "Approved side lighting", requirement: "Match the shadow edge of the approved reference.", required: true)]
+            return .init(shotID: shot.shotID, sourceMode: shot.sourceMode, source: shot.source, sourceObligationID: shot.sourceObligationID,
+                camera: shot.camera, obligations: shot.shotID == first.shotID ? shot.obligations : changed, chainKind: shot.chainKind,
+                predecessorShotID: shot.predecessorShotID, narrativeBeat: shot.narrativeBeat, sourceInputRange: shot.sourceInputRange)
+        }
+        try await Fixture.run("write_shot_planning_draft", args: ["origin": "agentRevision", "shots": try Fixture.object(intents)], in: fixture)
+        try await Fixture.approve("shot_planning", in: fixture)
+        try await Fixture.writeBible(in: fixture)
+        _ = try await Fixture.prepareAssets(in: fixture, includeDesignReference: true)
+
+        let after = try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root)
+        #expect(after.preparation.draft != before.preparation.draft)
+        #expect(after.resolutions.map(\.shotID) == [first.shotID])
+        let kept = try #require(after.resolutions.first)
+        #expect(kept.confirmationReceipt.id != first.confirmationReceipt.id)
+        #expect(try selectedAt(kept) == chosenAt)
+        #expect(try Data(contentsOf: root.appendingPathComponent(first.confirmationReceipt.path)) == original)
+
+        _ = try await Fixture.prepareAssets(in: fixture)
+        #expect(try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root).resolutions.isEmpty)
+        // Going back to the assets the assignment was made with does not bring it back.
+        _ = try await Fixture.prepareAssets(in: fixture, includeDesignReference: true)
+        let back = try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root)
+        #expect(back.preparation == after.preparation)
+        #expect(back.resolutions.isEmpty)
+    }
+
     @Test func actualNativeBibleVariantUsesItsBaseIdentityAndDistinctStateID() async throws {
         let fixture = try await ProductionPlanningAcceptanceFixture.makeStateVariantBible()
         defer { fixture.document.close() }

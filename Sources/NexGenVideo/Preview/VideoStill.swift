@@ -105,7 +105,7 @@ enum VideoStill {
     private static func seconds(_ duration: Duration) -> Double { duration / .seconds(1) }
 }
 
-/// A film tile that shows a video's still. Its picture loads once the tile is scrolled into view and again when the project changes.
+/// A film tile that shows a video's still. It holds its picture only while it is in view; the bounded cache serves it when it returns.
 struct VideoStillTile: View {
     enum Length {
         case hidden
@@ -128,9 +128,28 @@ struct VideoStillTile: View {
     var probe: String?
     var action: (() -> Void)?
     @Environment(EditorViewModel.self) private var editor
-    @State private var visible = false
-    @State private var loaded: (request: VideoStill.Request, value: VideoStill.Loaded)?
-    @State private var failed: VideoStill.Request?
+    @State private var held = Held()
+
+    /// What the tile keeps between draws.
+    struct Held {
+        private(set) var visible = false
+        private(set) var loaded: (request: VideoStill.Request, value: VideoStill.Loaded)?
+        private(set) var failed: VideoStill.Request?
+
+        mutating func show(_ inView: Bool) {
+            visible = inView
+            if !inView { release() }
+        }
+
+        mutating func release() { loaded = nil }
+
+        /// A picture that arrives after the tile left the view is not kept.
+        mutating func finish(_ request: VideoStill.Request, _ value: VideoStill.Loaded?) {
+            guard visible else { return }
+            loaded = value.map { (request, $0) }
+            failed = value == nil ? request : nil
+        }
+    }
 
     private struct LoadKey: Equatable {
         let request: VideoStill.Request?
@@ -139,13 +158,13 @@ struct VideoStillTile: View {
     }
 
     private var current: VideoStill.Loaded? {
-        guard problem == nil, let loaded, loaded.request == still else { return nil }
+        guard problem == nil, let loaded = held.loaded, loaded.request == still else { return nil }
         return loaded.value
     }
 
     private var consequence: String? {
         if let problem { return problem }
-        guard let still, failed == still else { return nil }
+        guard let still, held.failed == still else { return nil }
         return String(localized: "The video is missing, changed or cannot be opened. Restore the original file.")
     }
 
@@ -168,8 +187,10 @@ struct VideoStillTile: View {
         control
             .help(described.joined(separator: "\n"))
             .accessibilityLabel(spoken.joined(separator: ", "))
-            .onScrollVisibilityChange(threshold: 0.01) { if $0 { visible = true } }
-            .task(id: LoadKey(request: still, revision: editor.engineStateRevision, visible: visible)) { if visible { await load() } }
+            .onScrollVisibilityChange(threshold: 0.01) { held.show($0) }
+            // The task starts again when the tile reappears.
+            .onDisappear { held.release() }
+            .task(id: LoadKey(request: still, revision: editor.engineStateRevision, visible: held.visible)) { if held.visible { await load() } }
             .background {
                 if let probe { AppTheme.Background.clearColor.reviewAcceptanceProbe(probe, state: current != nil, text: evidence) }
             }
@@ -206,10 +227,10 @@ struct VideoStillTile: View {
         do {
             let value = try await VideoStill.load(still)
             guard !Task.isCancelled else { return }
-            loaded = (still, value); failed = nil
+            held.finish(still, value)
         } catch {
             guard !Task.isCancelled else { return }
-            loaded = nil; failed = still
+            held.finish(still, nil)
         }
     }
 }

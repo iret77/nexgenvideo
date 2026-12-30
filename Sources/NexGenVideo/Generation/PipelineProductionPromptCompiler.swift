@@ -160,7 +160,7 @@ enum PipelineProductionPromptCompiler {
         let activation = editor?.generationBatchCoordinator.providerActivation() ?? .current()
         let actualCatalog = catalog === ModelCatalog.shared ? (editor?.generationBatchCoordinator.modelCatalog ?? catalog) : catalog
         let (candidate, target) = try PipelineProductionRouting.liveRoute(route,
-            candidates: actualCatalog.productionRouteCandidates(activation: activation))
+            candidates: actualCatalog.productionRouteCandidates(activation: activation, in: editor))
         guard try ProductionRequirementResolverV1.fingerprints(requirement: requirement, candidate: candidate.candidate).routeSHA256 == route.routeSHA256 else {
             throw GateBlocked("The planned shot no longer matches its reviewed provider route.")
         }

@@ -6,7 +6,7 @@ import Testing
 struct BriefWorkspaceStateTests {
     @Test("the song range stays editable while the Brief waits for the user")
     func rangeIsOpenWhenNothingRuns() {
-        for blocker in [nil, .dialog, .repairPause] as [AgentService.ComposerBlocker?] {
+        for blocker in [nil, .dialog, .repairPause, .storyChoice] as [AgentService.ComposerBlocker?] {
             #expect(PlaybackRangeLock.reason(nextPhase: "brief", runningPhase: nil, agentTaskPhase: nil, blocker: blocker) == nil)
         }
     }

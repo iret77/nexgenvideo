@@ -474,6 +474,8 @@ enum AppTheme {
         static let beatTimelineBandHeight: CGFloat = 20
         /// Label column of the Brief field rows — wide enough for the longest label ("Director pattern").
         static let briefLabelWidth: CGFloat = 104
+        /// Narrowest Brief group beside another one: the label column plus a readable value.
+        static let briefGroupMinWidth: CGFloat = 320
         static let phaseGlyphDiameter: CGFloat = 16
         static let phaseGlyphArcFraction: CGFloat = 0.7
         static let decisionBadgeDiameter: CGFloat = 36

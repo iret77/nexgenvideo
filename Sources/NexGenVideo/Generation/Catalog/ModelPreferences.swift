@@ -24,6 +24,7 @@ final class ModelPreferences {
     @ObservationIgnored private let routeProtection: (@MainActor () -> Set<String>)?
     @ObservationIgnored private var cachedState: ModelSetupState?
     @ObservationIgnored private var cachedProtectedIDs: Set<String>?
+    @ObservationIgnored private var cachedRoutedIDs: [URL: Set<String>] = [:]
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
 
     /// Without `setupSource` there are no setups and every model not explicitly disabled stays enabled.
@@ -80,12 +81,50 @@ final class ModelPreferences {
 
     func setup(for task: GenerationTask) -> ModelSetup? { state.setup(for: task) }
 
+    /// Enabled in any open project. A project's own work asks `isEnabled(_:in:)`.
     func isEnabled(_ id: String) -> Bool {
         guard setupSource != nil else {
             _ = revision
             return !disabledIds.contains(id)
         }
         return state.isEnabled(id)
+    }
+
+    /// Enabled for one project: the setups plus that project's own routes and choices; without a project only the setups.
+    func isEnabled(_ id: String, in project: EditorViewModel?) -> Bool {
+        guard setupSource != nil else { return isEnabled(id) }
+        return state.isEnabled(id, approvedIDs: project.map { approvedIDs($0) } ?? [])
+    }
+
+    private func approvedIDs(_ project: EditorViewModel) -> Set<String> {
+        let chosen = ModelRouteProtection.chosenModelIDs(editor: project)
+        guard let root = project.workingRoot else { return chosen }
+        let routed = cachedRoutedIDs[root] ?? ModelRouteProtection.routedModelIDs(workingRoot: root)
+        cachedRoutedIDs[root] = routed
+        return chosen.union(routed)
+    }
+
+    private func forgetProtection() {
+        cachedProtectedIDs = nil
+        cachedRoutedIDs = [:]
+    }
+
+    /// Re-reads what was read before; most pipeline work leaves the models alone, and then nothing is invalidated.
+    private func refreshProtection() {
+        let routed = Dictionary(uniqueKeysWithValues: cachedRoutedIDs.keys.map {
+            ($0, ModelRouteProtection.routedModelIDs(workingRoot: $0))
+        })
+        let protected = cachedProtectedIDs.map { routeProtection?() ?? $0 }
+        guard routed != cachedRoutedIDs || protected != cachedProtectedIDs else { return }
+        cachedRoutedIDs = routed
+        cachedProtectedIDs = protected
+        invalidateSetups()
+    }
+
+    /// A name in a Brief resolves against the catalog, so a new index also renews the protected models.
+    func catalogChanged() {
+        forgetProtection()
+        invalidateSetups()
     }
 
     /// Legacy switch: disabling also leaves every manual setup; enabling adds the model to its main use case.
@@ -99,7 +138,7 @@ final class ModelPreferences {
             }
         }
         persist()
-        cachedProtectedIDs = nil
+        forgetProtection()
         invalidateSetups()
         guard enabled, setupSource != nil, !isEnabled(id),
               let task = state.index.listing(id)?.primaryTask else { return }
@@ -127,7 +166,7 @@ final class ModelPreferences {
 
     func resetToAutomatic(_ task: GenerationTask) {
         guard manualSetups.removeValue(forKey: task) != nil else { return }
-        cachedProtectedIDs = nil
+        forgetProtection()
         invalidateSetups()
         seenAutomatic[task] = setup(for: task)?.modelIDs
         persist()
@@ -168,7 +207,7 @@ final class ModelPreferences {
         manualSetups[task] = ids
         persist()
         // Routes written since the last read must stay protected when a setup drops their model.
-        cachedProtectedIDs = nil
+        forgetProtection()
         invalidateSetups()
     }
 
@@ -185,7 +224,7 @@ final class ModelPreferences {
     /// Synchronous on the posting thread. The catalog itself invalidates the setups before it announces a new index.
     private func observeSetupInputs() {
         let names: [Notification.Name] = [
-            .providerKeysChanged, .projectDocumentSetChanged, .projectModelChoicesChanged,
+            .providerKeysChanged, .projectDocumentSetChanged, .projectModelChoicesChanged, .projectPipelineChanged,
         ]
         for name in names {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
@@ -201,8 +240,9 @@ final class ModelPreferences {
 
     /// Only the input that changed is re-read: keys for activation, open projects and their choices for protection.
     private func inputChanged(_ name: Notification.Name) {
+        if name == .projectPipelineChanged { return refreshProtection() }
         if name == .providerKeysChanged { ActivationCache.invalidate() }
-        if name == .projectDocumentSetChanged || name == .projectModelChoicesChanged { cachedProtectedIDs = nil }
+        if name == .projectDocumentSetChanged || name == .projectModelChoicesChanged { forgetProtection() }
         invalidateSetups()
     }
 

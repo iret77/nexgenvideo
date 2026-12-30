@@ -78,6 +78,11 @@ enum PipelineMusicvideoProductionWriterV2 {
                 let draft = try native(normalized(original, analysis: analysis), analysisRate: measured.rate,
                                        analysisDuration: measured.duration, fileRate: song.rate, fileFrames: song.frames,
                                        film: film(of: original, timing: board.timing))
+                if let mouth = try MusicvideoProductionExtensionStoreV2.unsungMouths(draft, analysis: analysis, timing: board.timing,
+                                                                                    dataRoot: root).first {
+                    throw GateBlocked(String(format: "No sung word was measured from %.2f to %.2f s of the song while the shots of phrase %@ are on screen. Set mouth_ownership to words sung in these shots, or bind the phrase to the shots in which they are sung.",
+                        mouth.timelineStartSeconds, mouth.timelineEndSeconds, draft.id))
+                }
                 let exported = try export(audioURL: audioURL, draft: draft)
                 let directory = ShotPlanningPromotionV1.planningDirectory(revision: revision) + "/performance-audio/"
                     + FileDigest.sha256(of: Data(draft.id.utf8))
@@ -113,6 +118,36 @@ enum PipelineMusicvideoProductionWriterV2 {
         try Task.checkCancellation()
         try access.revalidate()
         return prepared
+    }
+
+    /// A plan stored before the writer checked its sung words is checked before it is approved or paid for: every phrase, or
+    /// those of the ordered shot. Shots with a recorded take pass, because a new plan would no longer accept that take.
+    nonisolated static func requireSungMouths(projection: ProductionPlanProjectionV1, shotID: String? = nil, dataRoot: URL) throws {
+        guard let plan = try PipelineMusicvideoPromptContextV2.current(projection: projection, dataRoot: dataRoot) else { return }
+        try requireSungMouths(plan: plan, shotID: shotID, dataRoot: dataRoot)
+    }
+
+    nonisolated static func requireSungMouths(plan: MusicvideoProductionExtensionV2, shotID: String? = nil, dataRoot: URL) throws {
+        let timing = try JSONDecoder().decode(StoryboardTimingV1.self, from: Data(contentsOf:
+            ProjectLocalFile.requireHash(plan.storyboardTiming.sha256, at: plan.storyboardTiming.path, dataRoot: dataRoot)))
+        for segment in plan.performanceSegments {
+            let shots = segment.draft.shotIDs.filter { shotID == nil || $0 == shotID }
+            guard !shots.isEmpty, let mouth = try MusicvideoProductionExtensionStoreV2.unsungMouths(segment.draft, analysis: plan.analysis, timing: timing,
+                                                                                   dataRoot: dataRoot).first else { continue }
+            let recorded = try PipelineProductionRenderWriter.shotsWithRecordedTakes(planRevision: plan.header.revision, dataRoot: dataRoot)
+            if recorded.isSuperset(of: shots) { continue }
+            throw UnsungMouth(start: mouth.timelineStartSeconds, end: mouth.timelineEndSeconds)
+        }
+    }
+
+    struct UnsungMouth: LocalizedError {
+        let start: Double
+        let end: Double
+
+        var errorDescription: String? {
+            String(format: "The Shot List shows a singing mouth from %.2f to %.2f s of the song, but no word is sung there while its shots are on screen. Revise this phrase in the Shot List.",
+                start, end)
+        }
     }
 
     nonisolated private static func normalized(_ draft: MusicPerformanceSegmentDraftV1,

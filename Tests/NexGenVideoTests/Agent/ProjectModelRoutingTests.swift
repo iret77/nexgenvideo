@@ -372,6 +372,41 @@ struct ProjectModelRoutingTests {
         #expect(service.oneTimeModelChoices.isEmpty, "the completed item used it up")
     }
 
+    @Test("a blocked item whose job can still deliver keeps its one-time choice until the final result")
+    func resumableItemKeepsItsOneTimeChoice() {
+        let service = AgentService()
+        let session = UUID(), job = UUID()
+        let kling = "fal-ai/kling-video/v2.5-turbo/pro/text-to-video"
+        service.rememberOneTimeModelChoice(OneTimeModelChoice(sessionID: session, task: .videoFromText, modelID: kling))
+        #expect(service.reserveOneTimeModelChoice(for: .videoFromText, sessionID: session, job: job) == kling)
+        service.holdOneTimeModelJobs(["item-1": job], forBatch: "batch")
+        service.completeGenerationBatch("batch", message: "Settled.", openItemIDs: ["item-1"])
+        #expect(service.oneTimeModelChoices.first?.reservedBy == job)
+        #expect(service.reserveOneTimeModelChoice(for: .videoFromText, sessionID: session, job: UUID()) == nil,
+                "another job can't take it meanwhile")
+        service.completeGenerationBatchItem("item-1", batchID: "batch")
+        #expect(service.oneTimeModelChoices.isEmpty)
+    }
+
+    @Test("an audio call that names its model never takes a pending choice of another use case")
+    func namedAudioModelKeepsThePendingChoice() async throws {
+        let effects = "fal-ai/elevenlabs/sound-effects", music = "fal-ai/elevenlabs/music"
+        let catalog = ModelCatalog()
+        catalog.load(entries: try [effects, music].map { id in try #require(FalModelRegistry.model(for: id)?.entry) })
+        let tools = ToolHarness(
+            providerActivation: { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) },
+            modelCatalog: catalog, catalogReadiness: { false }, isModelEnabled: { _ in true })
+        try await tools.executor.awaitModelIndex()
+        let session = UUID()
+        let pending = [OneTimeModelChoice(sessionID: session, task: .music, modelID: music)]
+        func task(_ requested: String?) throws -> GenerationTask? {
+            try tools.executor.audioRequestTask(["videoSourceMediaRef": "media-1"], requestedModelID: requested,
+                choices: pending, sessionID: session, scoresVideo: { $0 == music })
+        }
+        #expect(try task(nil) == .music)
+        #expect(try task(effects) == .soundEffect)
+    }
+
     @Test("an audio call with only a video source follows the chat's one-time choice of a model that scores video")
     func videoSourcedAudioFollowsTheOneTimeChoice() {
         let session = UUID()
@@ -479,6 +514,12 @@ struct ProjectModelRoutingTests {
         #expect(ToolExecutor.videoRequestTask(["sourceVideoMediaRef": "a", "startFrameMediaRef": "b"]) == .videoEdit)
         #expect(GenerationTaskInference.video(
             startFrame: false, endFrame: false, references: false, sourceVideo: true, extendsSource: true) == .videoExtend)
+        func panel(_ operation: VideoSourceOperationV1?, source: Bool = true) -> GenerationTask {
+            GenerationTaskInference.video(startFrame: false, endFrame: false, references: false, sourceVideo: source, operation: operation)
+        }
+        #expect(panel(.extendForward) == .videoExtend && panel(.extendBackward) == .videoExtend)
+        #expect(panel(.transform) == .videoEdit && panel(nil) == .videoEdit)
+        #expect(panel(.extendForward, source: false) == .videoFromText)
         #expect(GenerationTaskInference.image(mask: true, references: true) == .imageInpaint)
         #expect(GenerationTaskInference.image(mask: false, references: true) == .imageEdit)
         #expect(GenerationTaskInference.image(mask: false, references: false) == .imageConcept)

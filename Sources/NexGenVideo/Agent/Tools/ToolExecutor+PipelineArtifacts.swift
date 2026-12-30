@@ -290,7 +290,7 @@ extension ToolExecutor {
         guard let origin = TreatmentOrigin(rawValue: originRaw) else {
             throw ToolError("Unknown treatment origin '\(originRaw)'.")
         }
-        let version = TreatmentStore.nextVersion(dataRoot: root)
+        let version = (try TreatmentStore.checkedVersions(dataRoot: root).last ?? 0) + 1
         let meta: TreatmentMeta
         do {
             meta = try TreatmentMeta(
@@ -318,6 +318,9 @@ extension ToolExecutor {
             }
             let access = try PipelinePlanningWriteAccess(dataRoot: root,
                 declaration: mutationPackDeclaration(editor, dataRoot: root), phase: "treatment")
+            if access.workflow.packID == nil || access.workflow.packID == "musicvideo" {
+                try editor.pipelineAgentHarness.guardFirstTreatment(origin: origin, dataRoot: root)
+            }
             let draft = try JSONDecoder().decode(PipelineTreatmentWriterV2.CausalityProposal.self,
                 from: JSONSerialization.data(withJSONObject: payload))
             _ = try PipelineTreatmentWriterV2.write(treatment: treatment, proposal: draft, access: access)

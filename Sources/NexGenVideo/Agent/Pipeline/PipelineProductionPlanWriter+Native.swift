@@ -125,7 +125,7 @@ extension PipelineProductionPlanWriter {
 
     static func readCandidateSnapshot(shotID: String, editor: EditorViewModel,
                                       candidateProvider: CandidateProvider? = nil) async throws -> CandidateSnapshot {
-        let candidatesProvider: CandidateProvider = candidateProvider ?? { editor.generationBatchCoordinator.modelCatalog.productionRouteCandidates(activation: editor.generationBatchCoordinator.providerActivation()) }
+        let candidatesProvider: CandidateProvider = candidateProvider ?? { editor.generationBatchCoordinator.modelCatalog.productionRouteCandidates(activation: editor.generationBatchCoordinator.providerActivation(), in: editor) }
         guard let home = editor.workingRoot, let root = DataRootResolver.dataRoot(of: home) else { throw nativeChanged() }
         let declaration = ProjectPackGate.MutationDeclaration(packName: editor.declaredPluginName,
             binding: editor.declaredPluginBinding, productionContract: editor.declaredProductionContract)
@@ -154,6 +154,10 @@ extension PipelineProductionPlanWriter {
             let proposal = try replacingTechnical(change, snapshot: snapshot)
             try validateNativeProjection(proposal, snapshot: snapshot)
             try validateNativeRoutes(proposal, snapshot: snapshot)
+            try BriefResolutionBinding.requireRoutes(in: proposal, candidates: snapshot.candidates.map(CandidateInput.init),
+                brief: snapshot.brief.finalResolution, inPlace: { snapshot.proposal })
+            try PipelineProductionCutHandles.requireExtraFootage(in: proposal, candidates: snapshot.candidates.map(CandidateInput.init),
+                brief: snapshot.brief, timing: snapshot.timing, draft: snapshot.draft, inPlace: { snapshot.proposal })
             return Evaluation(proposal: proposal, deficits: [])
         } catch let error as GateBlocked {
             return Evaluation(proposal: nil, deficits: [error.localizedDescription])
@@ -222,7 +226,7 @@ extension PipelineProductionPlanWriter {
     }
 
     private static func nativeCandidateProvider(editor: EditorViewModel, override: CandidateProvider?) -> CandidateProvider {
-        override ?? { editor.generationBatchCoordinator.modelCatalog.productionRouteCandidates(activation: editor.generationBatchCoordinator.providerActivation()) }
+        override ?? { editor.generationBatchCoordinator.modelCatalog.productionRouteCandidates(activation: editor.generationBatchCoordinator.providerActivation(), in: editor) }
     }
 
     private static func publishNative(proposal: Proposal, expected: NativeInputs, access: PipelineNativeEditAccess,
@@ -308,7 +312,7 @@ extension PipelineProductionPlanWriter {
             let staged = try PipelinePlanningWriteAccess(dataRoot: staging, declaration: access.declaration, phase: "shotlist")
             guard try nativeInputs(dataRoot: staging).fingerprint == expectedFingerprint else { throw nativeChanged() }
             _ = try writeResolved(proposal: proposal, origin: .userRevision, access: staged,
-                musicvideo: musicvideo, candidates: candidates.map(CandidateInput.init))
+                musicvideo: musicvideo, candidates: candidates.map(CandidateInput.init), settingsChosenByUser: true)
             return NativeRevision(home: access.home, key: access.key, input: try nativeInputs(dataRoot: staging))
         }
         do {
@@ -581,6 +585,20 @@ extension PipelineProductionPlanWriter {
             sourceVideoAssetID: sourceVideoID, duration: duration, resolution: resolution, aspectRatio: old.aspectRatio,
             requiresOutputAudio: outputAudio, productionProfileRequirementIDs: old.productionProfileRequirementIDs,
             qualityTarget: old.qualityTarget, maximumCost: nil, maximumLatencySeconds: old.maximumLatencySeconds)
+    }
+
+    nonisolated static func replacingResolution(_ input: ShotProposal, _ resolution: String) -> ShotProposal {
+        guard let old = input.execution.generationRequirement else { return input }
+        let requirement = GenerationRequirementV1(modalityID: old.modalityID, modeIDs: old.modeIDs, visibleEntityCount: old.visibleEntityCount,
+            identityLockAssetIDs: old.identityLockAssetIDs, referenceDemandIDs: old.referenceDemandIDs,
+            requiresFirstFrame: old.requiresFirstFrame, requiresLastFrame: old.requiresLastFrame,
+            sourceVideoAssetID: old.sourceVideoAssetID, duration: old.duration, resolution: resolution, aspectRatio: old.aspectRatio,
+            requiresOutputAudio: old.requiresOutputAudio, productionProfileRequirementIDs: old.productionProfileRequirementIDs,
+            qualityTarget: old.qualityTarget, maximumCost: old.maximumCost, maximumLatencySeconds: old.maximumLatencySeconds)
+        return ShotProposal(execution: replacingShot(input.execution, requirement: requirement), nativeDurationTicks: input.nativeDurationTicks,
+            sourceInTicks: input.sourceInTicks, sourceInputRange: input.sourceInputRange, coreInputs: input.coreInputs,
+            referenceDemands: input.referenceDemands, selectedModelID: input.selectedModelID, selectedOffering: input.selectedOffering,
+            endFrameBoundary: input.endFrameBoundary)
     }
 
     private nonisolated static func replacingShot(_ shot: ExecutionShotV1, requirement: GenerationRequirementV1) -> ExecutionShotV1 {

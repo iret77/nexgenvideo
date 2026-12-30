@@ -215,6 +215,7 @@ enum NativeGateWriter {
         if let busy = busyControls(dataRoot: root, executionCoordinator: executionCoordinator) { return busy }
         if readiness.approval.isReady, let phase {
             do {
+                try requireBriefResolution(dataRoot: root, phase: phase, editor: editor)
                 try await requireLiveAssembly(projectDir: projectDir, phase: phase, editor: editor, readiness: true)
             } catch {
                 return NativeGateControlReadiness(mutations: readiness.mutations,
@@ -373,6 +374,10 @@ enum NativeGateWriter {
             requirement: context.requirement,
             workflow: context.workflow
         )
+        if context.phase == "shotlist", context.workflow.packID == "musicvideo" {
+            try PipelineMusicvideoProductionWriterV2.requireSungMouths(
+                projection: ProductionPlanningLineageV2.projection(dataRoot: context.dataRoot), dataRoot: context.dataRoot)
+        }
     }
 
     /// Reset `phase` and every following phase to unapproved. Port of `gates.rewind_to` /
@@ -573,6 +578,7 @@ enum NativeGateWriter {
             ProductionPlanningDiagnosticAcceptance.stage("approval-check." + phase + ".failed", error: error)
             throw WriteError.failed(error.localizedDescription)
         }
+        try requireBriefResolution(dataRoot: context.dataRoot, phase: phase, editor: editor)
         try await requireLiveAssembly(projectDir: projectDir, phase: phase, editor: editor)
         if let mutationID {
             try requireMutation(
@@ -586,6 +592,14 @@ enum NativeGateWriter {
                 executionCoordinator: executionCoordinator
             )
         }
+    }
+
+    /// Planning is approved only while the project still has the resolution its Brief records.
+    private static func requireBriefResolution(dataRoot: URL, phase: String, editor: EditorViewModel?) throws {
+        guard let editor, phase != "render",
+              editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) })?.standardizedFileURL == dataRoot.standardizedFileURL,
+              let block = try BriefResolutionBinding.currentBlock(phase: phase, dataRoot: dataRoot, editor: editor) else { return }
+        throw WriteError.failed(block)
     }
 
     private static func requireLiveAssembly(projectDir: URL, phase: String,
@@ -663,8 +677,10 @@ enum NativeGateWriter {
         } catch {
             var message = (error as? PhaseArtifactFailure).map {
                 PipelineReadinessPresentation.message(for: $0.requirement, phase: context.phase)
-            } ?? PipelineReadinessPresentation.message(for: stage, phase: context.phase)
-            if error is PipelineStoryboardSketchAssignments.Incomplete { message = error.localizedDescription }
+            } ?? artifactMessage(context: context, stage: stage, error: error)
+            if error is PipelineStoryboardSketchAssignments.Incomplete || error is PipelineMusicvideoProductionWriterV2.UnsungMouth {
+                message = error.localizedDescription
+            }
             if let missing = error as? BibleAnchorCoverageV1.Missing { message = PipelineReadinessPresentation.message(for: missing, phase: context.phase) }
             if case .phaseAccess = stage {
                 let current = context.order.first { !gates.get($0).approved }
@@ -680,6 +696,19 @@ enum NativeGateWriter {
             Log.project.debug("Pipeline approval blocked phase=\(context.phase): \(error.localizedDescription)")
             return .blocked(error.localizedDescription, userMessage: message)
         }
+    }
+
+    nonisolated private static func artifactMessage(context: NativeGateApprovalCheckContext, stage: NativeGateApprovalStage,
+                                                    error: any Error) -> String {
+        guard case .artifact = stage else { return PipelineReadinessPresentation.message(for: stage, phase: context.phase) }
+        if context.phase == "analysis", AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: context.dataRoot) == nil {
+            return PipelineReadinessPresentation.analysisTrackMessage
+        }
+        let outdated = FileDigest.$readinessCache.withValue(readinessDigests) {
+            PipelineGateEvidenceValidator.inputsChanged(after: error, phase: context.phase, dataRoot: context.dataRoot, workflow: context.workflow)
+        }
+        return outdated ? PipelineReadinessPresentation.outdatedMessage(phase: context.phase)
+            : PipelineReadinessPresentation.message(for: stage, phase: context.phase)
     }
 
     private static func resolvedRegistryContext(

@@ -63,6 +63,20 @@ struct DecisionHistoryProjection {
                         if selection.questionKey == ProjectModelChoicePlan.scopeSection,
                            choice.scope != nil || selection.subject.flatMap(GenerationTask.init(rawValue:)) != nil { continue }
                         let oneOff = choice.scope == "oneOff"
+                        if !oneOff, let question = Self.freeQuestion(selection, in: choice) {
+                            let answer = Answer(id: question, phase: choice.phase, label: selection.visibleLabel, values: selection.visibleValues,
+                                userText: selection.userText, scope: choice.scope, canEdit: selection.userText == nil)
+                            if let position = answers.firstIndex(where: { $0.id == question }) {
+                                var changed = answer
+                                let earlier = answers[position]
+                                changed.history = earlier.history
+                                if earlier.values != answer.values || earlier.userText != answer.userText {
+                                    changed.history.append(Self.distinct([earlier.value, earlier.userText ?? ""]).joined(separator: " · "))
+                                }
+                                answers[position] = changed
+                            } else { answers.append(answer) }
+                            continue
+                        }
                         let key = [choice.phase, selection.questionKey, selection.subject].compactMap { $0 }.joined(separator: "|")
                         if !oneOff, let text = selection.userText,
                            let position = answers.firstIndex(where: { $0.id == key }) {
@@ -119,6 +133,13 @@ struct DecisionHistoryProjection {
                           values: [decision.technique.title], scope: nil, reason: DecisionText.visible(decision.reason)), replace: false)
         }
         self.answers = answers
+    }
+
+    /// Every card has its own ID, so a question the AI asks again is recognized by its card title, control and wording.
+    private static func freeQuestion(_ selection: AgentChoiceRecord.Selection, in choice: AgentChoiceRecord) -> String? {
+        guard let control = selection.questionKey, selection.subject?.hasPrefix("dialog:") == true else { return nil }
+        let wording = [choice.dialogTitle ?? "", selection.label].map { GenerationBatchFacts.words($0).joined(separator: " ") }
+        return ([choice.phase ?? "", control] + wording).joined(separator: "|")
     }
 
     private static func distinct(_ texts: [String]) -> [String] {

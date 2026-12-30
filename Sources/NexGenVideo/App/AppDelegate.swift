@@ -308,6 +308,12 @@ enum LocalPackImport {
         }
     }
 
+    nonisolated static func restartText(for pack: String, wasInstalled: Bool) -> (title: String, detail: String) {
+        let detail = "Your projects keep their current format versions."
+        guard wasInstalled else { return (title: "Restart to use \(pack)", detail: detail) }
+        return (title: "\(pack) is already installed", detail: "Restart to use it. " + detail)
+    }
+
     @discardableResult
     static func install(_ url: URL, offerNewProject: Bool = true) -> Bool {
         guard AppState.shared.permitsNewProjectWork else { return false }
@@ -322,21 +328,27 @@ enum LocalPackImport {
         isPresenting = true
         defer { isPresenting = false }
         do {
+            let wasInstalled = PluginBundleInfo(bundleURL: url).map { info in
+                guard PluginPaths.isValidID(info.id), PluginPaths.isValidVersion(info.version),
+                      let installed = PluginPaths.installedBundle(id: info.id, version: info.version) else { return false }
+                return PluginSignature.verify(bundleURL: installed, host: PluginSignature.hostSigningState()) == nil
+            } ?? false
             let record = try PluginInstaller.installLocal(at: url)
             PluginUpdateCenter.shared.refreshInstalledAttention()
             NotificationCenter.default.post(name: .pluginInstallationChanged, object: record.id)
             let alert = NSAlert()
             alert.alertStyle = .informational
             if record.isUpdatePendingRestart {
-                alert.messageText = "Restart to use \(record.displayName) \(record.version)"
-                alert.informativeText = "Your projects keep their current format versions."
+                let text = restartText(for: "\(record.displayName) \(record.version)", wasInstalled: wasInstalled)
+                alert.messageText = text.title
+                alert.informativeText = text.detail
                 alert.addButton(withTitle: "Restart")
                 alert.addButton(withTitle: "Later")
                 if alert.runModal() == .alertFirstButtonReturn {
                     PluginUpdateCenter.shared.restartToApplyUpdates()
                 }
             } else {
-                alert.messageText = "\(record.displayName) \(record.version) installed"
+                alert.messageText = "\(record.displayName) \(record.version) " + (wasInstalled ? "is already installed" : "installed")
                 alert.informativeText = "Create a project to use this format. Existing projects keep their current version."
                 if offerNewProject { alert.addButton(withTitle: "New Project") }
                 alert.addButton(withTitle: "Done")

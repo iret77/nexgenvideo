@@ -16,7 +16,8 @@ enum ProjectWorkingCopy {
     ])
 
     static func isPackageRuntimePath(_ relativePath: String) -> Bool {
-        !relativePath.contains("/")
+        if let top = relativePath.split(separator: "/").first, WorkingCopyCommit.isInternal(String(top)) { return true }
+        return !relativePath.contains("/")
             && (internalNames.contains(relativePath) || relativePath.hasPrefix(".chat-"))
     }
 
@@ -39,12 +40,30 @@ enum ProjectWorkingCopy {
         var modelPreferences: ProjectModelPreferences? = nil
     }
 
+    /// Unsaved work whose last change can't be completed goes to the Trash whole, so the saved project stays usable.
     @discardableResult
-    static func open(key: String, packageURL: URL?) throws -> OpenResult {
+    static func open(
+        key: String,
+        packageURL: URL?,
+        trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    ) throws -> OpenResult {
         let fm = FileManager.default
         let existing = home(key)
         if isComplete(existing, fm: fm),
            fm.fileExists(atPath: existing.appendingPathComponent(dirtyMarker).path) {
+            do {
+                try WorkingCopyCommit.finishInterrupted(in: existing)
+            } catch let damage as WorkingCopyCommit.CommitError {
+                let name = (packageURL?.deletingPathExtension().lastPathComponent ?? Project.defaultProjectName) + " (Unsaved Work)"
+                do {
+                    try setAside(key: key, named: name, keepsUnfinishedChange: true, trash: trash)
+                } catch {
+                    Log.project.error("damaged unsaved work couldn't be set aside: \(error.localizedDescription)")
+                    throw damage
+                }
+                throw PersistError.unsavedWorkInTrash(name: name)
+            }
+            WorkingCopyCommit.removeLeftovers(in: existing)
             guard let packageURL else { throw PersistError.recoveredFormatMismatch }
             try requireCompatibleRecovery(existing, packageURL: packageURL, key: key)
             return OpenResult(
@@ -66,6 +85,7 @@ enum ProjectWorkingCopy {
         guard let key = ProjectIdentity.existingKey(for: packageURL) else { return nil }
         let existing = home(key), fm = FileManager.default
         guard isComplete(existing, fm: fm), fm.fileExists(atPath: existing.appendingPathComponent(dirtyMarker).path) else { return nil }
+        try WorkingCopyCommit.finishInterrupted(in: existing)
         try requireCompatibleRecovery(existing, packageURL: packageURL, key: key)
         return existing
     }
@@ -76,6 +96,9 @@ enum ProjectWorkingCopy {
            binding.id == HostProductionContractBinding.current.id,
            let saved = SemanticVersion(binding.version),
            let supported = SemanticVersion(HostProductionContractBinding.current.version), saved > supported {
+            throw PersistError.newerProject
+        }
+        if let saved = MediaManifest.savedVersion(in: project), saved > MediaManifest.currentVersion {
             throw PersistError.newerProject
         }
         guard let dataRoot = DataRootResolver.dataRoot(of: project) else { return }
@@ -228,6 +251,7 @@ enum ProjectWorkingCopy {
             }
             try validatePackage(packageURL, fm: fm)
             try fm.copyItem(at: packageURL, to: staging)
+            try requireSupportedVersion(staging)
             try Data().write(
                 to: staging.appendingPathComponent(completeSentinel),
                 options: .atomic
@@ -246,30 +270,32 @@ enum ProjectWorkingCopy {
             throw PersistError.noWorkingCopy(key: key)
         }
         try markDirty(key: key)
-        try snapshot.timeline.write(
-            to: root.appendingPathComponent(Project.timelineFilename),
-            options: .atomic
-        )
-        try writeOptional(snapshot.manifest, named: Project.manifestFilename, in: root, fm: fm)
-        try writeOptional(
-            snapshot.generationLog,
-            named: Project.generationLogFilename,
-            in: root,
-            fm: fm
-        )
-        if let thumbnail = snapshot.thumbnail {
-            try thumbnail.write(
-                to: root.appendingPathComponent(Project.thumbnailFilename),
-                options: .atomic
-            )
-        }
-        if let editorState = snapshot.editorState {
-            try editorState.write(to: root.appendingPathComponent(ProjectEditorState.filename), options: .atomic)
-        }
+        var change = WorkingCopyCommit.Change(files: [
+            (Project.timelineFilename, snapshot.timeline),
+            (Project.manifestFilename, snapshot.manifest),
+            (Project.generationLogFilename, snapshot.generationLog),
+        ])
+        if let thumbnail = snapshot.thumbnail { change.files.append((Project.thumbnailFilename, thumbnail)) }
+        if let editorState = snapshot.editorState { change.files.append((ProjectEditorState.filename, editorState)) }
         if let preferences = snapshot.modelPreferences {
-            try writeOptional(try preferences.encoded(), named: ProjectModelPreferences.filename, in: root, fm: fm)
+            change.files.append((ProjectModelPreferences.filename, try preferences.encoded()))
         }
-        try replaceChatDirectory(snapshot.chatSessionFiles, in: root, fm: fm)
+        try WorkingCopyCommit.perform(change, in: root)
+        // Separate, so a chat that can't be written never costs the edit.
+        let chats = WorkingCopyCommit.Change(folders: [(ChatSessionStore.dirName, { directory in
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+            for file in snapshot.chatSessionFiles {
+                try file.data.write(to: directory.appendingPathComponent(file.name))
+            }
+        })])
+        try WorkingCopyCommit.perform(chats, in: root)
+    }
+
+    /// Writes the named files and folders of the open working copy together, or none of them.
+    static func commit(key: String, change: WorkingCopyCommit.Change) throws {
+        guard isComplete(home(key), fm: .default) else { throw PersistError.noWorkingCopy(key: key) }
+        try markDirty(key: key)
+        try WorkingCopyCommit.perform(change, in: home(key))
     }
 
     static func markDirty(key: String) throws {
@@ -281,6 +307,7 @@ enum ProjectWorkingCopy {
         try Data().write(to: root.appendingPathComponent(dirtyMarker), options: .atomic)
     }
 
+    /// Refuses to replace a working copy that changed while the new one was prepared.
     static func transact(
         key: String,
         markDirty: Bool = true,
@@ -291,12 +318,15 @@ enum ProjectWorkingCopy {
         guard isComplete(current, fm: fm) else {
             throw PersistError.noWorkingCopy(key: key)
         }
+        try WorkingCopyCommit.finishInterrupted(in: current)
         let staging = AppPaths.ensure(AppPaths.recovery).appendingPathComponent(
             ".transaction-\(key)-\(UUID().uuidString)",
             isDirectory: true
         )
+        // While the copies are swapped, staging holds the only current state.
+        var stagingIsDisposable = true
         do {
-            try fm.copyItem(at: current, to: staging)
+            let source = try copySettled(from: current, to: staging)
             try mutate(staging)
             if markDirty {
                 try Data().write(
@@ -305,11 +335,49 @@ enum ProjectWorkingCopy {
                 )
             }
             try validatePackage(staging, fm: fm)
-            try installWorkingCopy(staging, at: current, key: key, fm: fm)
-        } catch {
+            try generationLock.withLock {
+                try WorkingCopyCommit.exclusively {
+                    guard try ProjectPackageRevision.capture(at: current).entries == source else { throw PersistError.changedDuringUpdate }
+                    try swap(current, staging)
+                    stagingIsDisposable = false
+                    // Checked again on the outgoing copy, which nothing reaches by its path any more.
+                    if (try? ProjectPackageRevision.capture(at: staging).entries) != source {
+                        try swap(current, staging)
+                        stagingIsDisposable = true
+                        throw PersistError.changedDuringUpdate
+                    }
+                    stagingIsDisposable = true
+                }
+            }
             try? fm.removeItem(at: staging)
+        } catch {
+            if stagingIsDisposable { try? fm.removeItem(at: staging) }
             throw error
         }
+    }
+
+    private static func swap(_ first: URL, _ second: URL) throws {
+        guard renameatx_np(AT_FDCWD, first.path, AT_FDCWD, second.path, UInt32(RENAME_SWAP)) == 0 else {
+            throw POSIXError(.init(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    /// Copies a working copy and returns the revision the copy stands for; refuses one written to meanwhile.
+    private static func copySettled(from source: URL, to destination: URL) throws -> [ProjectPackageRevision.Entry] {
+        let fm = FileManager.default
+        let before = try ProjectPackageRevision.capture(at: source).entries
+        try fm.copyItem(at: source, to: destination)
+        let after = try ProjectPackageRevision.capture(at: source).entries
+        guard before.count == after.count else { throw PersistError.changedDuringUpdate }
+        for (old, new) in zip(before, after) where old != new {
+            // Copying may touch a file's status date, so a file that differs only there is compared by content.
+            guard old.path == new.path, old.kind == new.kind, old.size == new.size, old.modificationDate == new.modificationDate,
+                  old.symbolicLinkDestination == new.symbolicLinkDestination,
+                  new.kind != .file || fm.contentsEqual(
+                    atPath: source.appendingPathComponent(new.path).path, andPath: destination.appendingPathComponent(new.path).path)
+            else { throw PersistError.changedDuringUpdate }
+        }
+        return after
     }
 
     @discardableResult
@@ -324,6 +392,7 @@ enum ProjectWorkingCopy {
         guard isComplete(current, fm: fm) else {
             throw PersistError.noWorkingCopy(key: key)
         }
+        try WorkingCopyCommit.finishInterrupted(in: current)
         let staging = AppPaths.ensure(AppPaths.recovery).appendingPathComponent(
             ".transaction-\(key)-\(UUID().uuidString)",
             isDirectory: true
@@ -371,6 +440,7 @@ enum ProjectWorkingCopy {
             isDirectory: true
         )
         do {
+            try WorkingCopyCommit.finishInterrupted(in: root)
             try fm.copyItem(at: root, to: staging)
             let result = try mutate(staging)
             if markDirty {
@@ -415,6 +485,7 @@ enum ProjectWorkingCopy {
             isDirectory: true
         )
         do {
+            try WorkingCopyCommit.finishInterrupted(in: projectHome)
             try cloneProjectReadView(
                 from: projectHome,
                 to: stagingHome,
@@ -447,6 +518,7 @@ enum ProjectWorkingCopy {
         func commit(validateCurrent: (URL) throws -> Void) throws -> Output {
             try state.lock.withLock {
                 guard state.available else { throw PersistError.transactionFinished }
+                try WorkingCopyCommit.finishInterrupted(in: projectHome)
                 try validateCurrent(projectHome)
                 guard renameatx_np(AT_FDCWD, root.path, AT_FDCWD, stagingRoot.path, UInt32(RENAME_SWAP)) == 0 else {
                     throw POSIXError(.init(rawValue: errno) ?? .EIO)
@@ -479,6 +551,7 @@ enum ProjectWorkingCopy {
             ".pipeline-transaction-\(home.lastPathComponent)-\(UUID().uuidString)", isDirectory: true)
         let stagingRoot = stagingHome.appendingPathComponent(pipelineDir, isDirectory: true)
         do {
+            try WorkingCopyCommit.finishInterrupted(in: home)
             try cloneProjectReadView(from: home, to: stagingHome, fm: fm)
             try Task.checkCancellation()
             let output = try BpyMediaReadScope.withTransaction(source: root, staging: stagingRoot) { try mutate(stagingRoot) }
@@ -611,6 +684,19 @@ enum ProjectWorkingCopy {
         }
     }
 
+    static func holdsUnsavedWork(key: String) -> Bool {
+        let fm = FileManager.default
+        return isComplete(home(key), fm: fm) && fm.fileExists(atPath: home(key).appendingPathComponent(dirtyMarker).path)
+    }
+
+    /// The session closed and its unsaved changes were declined. Its files are removed once running work has stopped.
+    static func declineUnsavedWork(key: String, ifGeneration generation: UUID) {
+        generationLock.withLock {
+            guard currentGeneration(key: key) == generation else { return }
+            try? FileManager.default.removeItem(at: home(key).appendingPathComponent(dirtyMarker))
+        }
+    }
+
     static func markSaved(key: String) {
         try? FileManager.default.removeItem(at: home(key).appendingPathComponent(dirtyMarker))
         UnsavedFormatChoice.clear(key: key)
@@ -627,6 +713,7 @@ enum ProjectWorkingCopy {
         guard isComplete(source, fm: fm) else {
             throw PersistError.noWorkingCopy(key: key)
         }
+        try WorkingCopyCommit.finishInterrupted(in: source)
         let parent = packageURL.deletingLastPathComponent()
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
         let staging = parent.appendingPathComponent(
@@ -661,6 +748,7 @@ enum ProjectWorkingCopy {
     enum PersistError: LocalizedError {
         case transactionFinished
         case workingCopyChanged
+        case changedDuringUpdate
         case noWorkingCopy(key: String)
         case incompletePackage(package: String)
         case identityNotRegenerated
@@ -668,6 +756,8 @@ enum ProjectWorkingCopy {
         case readViewCloneUnavailable(package: String, detail: String)
         case symbolicLink(path: String)
         case newerProject
+        case changedWhileSetAside
+        case unsavedWorkInTrash(name: String)
 
         var errorDescription: String? {
             switch self {
@@ -675,6 +765,9 @@ enum ProjectWorkingCopy {
                 return "This prepared change has already been applied or discarded. Prepare it again before applying."
             case .workingCopyChanged:
                 return "The open project changed while preparing recovery. Reopen the project before discarding unsaved work."
+            case .changedDuringUpdate:
+                return "The project changed while its upgrade was prepared, so the upgrade was not applied. "
+                    + "Your latest changes are kept. Try again."
             case .noWorkingCopy(let key):
                 return "Couldn't save the project: no complete working copy for \(key). "
                     + "Your work is still on disk — quit without saving and report this."
@@ -695,12 +788,22 @@ enum ProjectWorkingCopy {
                     + "NexGenVideo projects must be self-contained."
             case .newerProject:
                 return "This project can't be opened in this version of NexGenVideo."
+            case .changedWhileSetAside:
+                return "The project changed while its unsaved work was moved to the Trash. Your latest changes are kept. Try again."
+            case .unsavedWorkInTrash:
+                return "The unsaved work couldn't be recovered and is now in the Trash."
             }
         }
 
         var recoverySuggestion: String? {
-            guard case .newerProject = self else { return nil }
-            return "It was saved by a newer version. Update NexGenVideo, then open the project again."
+            switch self {
+            case .newerProject:
+                return "It was saved by a newer version. Update NexGenVideo, then open the project again."
+            case .unsavedWorkInTrash(let name):
+                return "Its last change was interrupted and is damaged. It is kept as “\(name)”. "
+                    + "Open the project again to continue from the last save."
+            default: return nil
+            }
         }
     }
 
@@ -711,6 +814,72 @@ enum ProjectWorkingCopy {
         try? FileManager.default.removeItem(at: home(key))
         UnsavedFormatChoice.clear(key: key)
     }
+
+    /// Moves unsaved work the project can no longer continue on to the Trash as a project of its own, then retires the
+    /// Recovery copy. The copy stays until the Trash holds it, and stays for good when it changed meanwhile.
+    /// Returns whether what is in the Trash can be opened as a project.
+    @discardableResult
+    static func setAside(
+        key: String, named name: String, keepsUnfinishedChange: Bool = false, trash: (URL) throws -> Void
+    ) throws -> Bool {
+        let fm = FileManager.default
+        let source = home(key)
+        guard isComplete(source, fm: fm) else { throw PersistError.noWorkingCopy(key: key) }
+        if !keepsUnfinishedChange { try WorkingCopyCommit.finishInterrupted(in: source) }
+        let recovery = AppPaths.ensure(AppPaths.recovery)
+        let directory = recovery.appendingPathComponent(".aside-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: directory) }
+        let copy = directory.appendingPathComponent(name, isDirectory: true).appendingPathExtension(Project.fileExtension)
+        let revision = try copySettled(from: source, to: copy)
+        if keepsUnfinishedChange {
+            // Under a visible name, or the cleanup below removes it.
+            for (index, change) in [WorkingCopyCommit.name, WorkingCopyCommit.revertName].enumerated() {
+                let unfinished = copy.appendingPathComponent(change)
+                guard fm.fileExists(atPath: unfinished.path) else { continue }
+                try fm.moveItem(at: unfinished, to: copy.appendingPathComponent("Unfinished Change" + (index == 0 ? "" : " 2")))
+            }
+        }
+        try sanitizePackageStaging(copy, fm: fm)
+        // Damaged format settings have no identity to replace and are kept as they are.
+        if ProjectIdentity.existingKey(for: copy) != nil { try ProjectIdentity.regenerate(at: copy) }
+        try validatePackage(copy, fm: fm)
+        let opens = (try? ProjectPluginSettings.validateProductionContractForOpen(projectURL: copy)) != nil
+        try trash(copy)
+        try generationLock.withLock {
+            try WorkingCopyCommit.exclusively {
+                // Out of every writer's reach first, then checked, so nothing newer than the Trash copy is removed.
+                let retired = recovery.appendingPathComponent(".retired-\(UUID().uuidString)", isDirectory: true)
+                try fm.moveItem(at: source, to: retired)
+                guard (try? ProjectPackageRevision.capture(at: retired).entries) == revision else {
+                    try fm.moveItem(at: retired, to: source)
+                    throw PersistError.changedWhileSetAside
+                }
+                BpyMediaReadScope.close(root: source.appendingPathComponent(pipelineDir))
+                try? fm.removeItem(at: retired)
+                UnsavedFormatChoice.clear(key: key)
+            }
+        }
+        return opens
+    }
+
+    /// Save As continues in a new working copy; the songs undo can bring back follow it there.
+    static func moveSongUndoFiles(from oldKey: String, to newKey: String) {
+        let fm = FileManager.default
+        let source = home(oldKey).appendingPathComponent(Project.mediaDirectoryName, isDirectory: true)
+        let destination = home(newKey).appendingPathComponent(Project.mediaDirectoryName, isDirectory: true)
+        for item in (try? fm.contentsOfDirectory(at: source, includingPropertiesForKeys: nil)) ?? []
+        where item.lastPathComponent.hasPrefix(songUndoPrefix) {
+            do {
+                try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+                try fm.moveItem(at: item, to: destination.appendingPathComponent(item.lastPathComponent))
+            } catch {
+                Log.project.error("couldn't keep a replaced song for undo: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    static let songUndoPrefix = ".song-undo-"
 
     @discardableResult
     static func discard(key: String, ifGeneration generation: UUID) -> Bool {
@@ -894,48 +1063,6 @@ enum ProjectWorkingCopy {
         }
     }
 
-    private static func writeOptional(
-        _ data: Data?,
-        named name: String,
-        in root: URL,
-        fm: FileManager
-    ) throws {
-        let destination = root.appendingPathComponent(name)
-        if let data {
-            try data.write(to: destination, options: .atomic)
-        } else if fm.fileExists(atPath: destination.path) {
-            try fm.removeItem(at: destination)
-        }
-    }
-
-    private static func replaceChatDirectory(
-        _ files: [(name: String, data: Data)],
-        in root: URL,
-        fm: FileManager
-    ) throws {
-        let destination = root.appendingPathComponent(
-            ChatSessionStore.dirName,
-            isDirectory: true
-        )
-        let staging = root.appendingPathComponent(
-            ".chat-\(UUID().uuidString)",
-            isDirectory: true
-        )
-        try fm.createDirectory(at: staging, withIntermediateDirectories: true)
-        do {
-            for file in files {
-                try file.data.write(
-                    to: staging.appendingPathComponent(file.name),
-                    options: .atomic
-                )
-            }
-            try replaceDirectory(at: destination, with: staging, fm: fm)
-        } catch {
-            try? fm.removeItem(at: staging)
-            throw error
-        }
-    }
-
     static func sanitizePackageStaging(
         _ root: URL,
         fm: FileManager = .default
@@ -947,7 +1074,7 @@ enum ProjectWorkingCopy {
         )
         for item in topLevel {
             let name = item.lastPathComponent
-            guard internalNames.contains(name) || name.hasPrefix(".chat-") else { continue }
+            guard internalNames.contains(name) || name.hasPrefix(".chat-") || WorkingCopyCommit.isInternal(name) else { continue }
             try fm.removeItem(at: item)
         }
         guard let enumerator = fm.enumerator(

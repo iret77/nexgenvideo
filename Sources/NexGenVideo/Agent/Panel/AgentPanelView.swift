@@ -298,6 +298,9 @@ struct AgentPanelView: View {
             return AgentLiveStatus(state: .waiting,
                 title: surfaceState.dockOwner == .spendApproval ? "Generation approval requested" : "Your response is needed",
                 detail: decisionLocation)
+        case .storyChoice:
+            return AgentLiveStatus(state: .waiting, title: String(localized: "Choose the story material"),
+                detail: String(localized: "The AI continues after your choice in the Brief."))
         case .hostFollowUp:
             return AgentLiveStatus(state: .ready, title: "Agent continuation pending")
         case .stream:
@@ -734,8 +737,6 @@ struct AgentPanelView: View {
         case .backendRecovery:
             AppDivider()
             backendRecoveryDock.layoutPriority(2)
-        case .none:
-            EmptyView()
         }
     }
 
@@ -795,7 +796,7 @@ struct AgentPanelView: View {
         let task = service.composerTask
         let blocker = AgentActivityComposer.sendBlocker(
             hasText: AgentService.hasWorkOrderDirection(service.draft, mentions: service.mentions),
-            isStreaming: service.isStreaming, canStream: service.canStream)
+            decision: service.composerBlocker, isStreaming: service.isStreaming, canStream: service.canStream)
         return VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             if let staged = service.pendingFunction, staged.replyToMessageID == nil {
                 HStack(spacing: AppTheme.Spacing.xs) {
@@ -809,7 +810,7 @@ struct AgentPanelView: View {
                 draft: $service.draft,
                 mentions: $service.mentions,
                 composerHeight: $service.composerHeight,
-                initiallyFocused: service.composerShouldFocus,
+                initiallyFocused: service.composerShouldFocus && !service.isComposerBlocked,
                 isSending: false,
                 canSend: activityCanSend(task),
                 onSend: submitActivity,
@@ -1531,6 +1532,16 @@ struct AgentPanelView: View {
                 .id(dialog.id)
                 .padding(.bottom, AppTheme.Spacing.xs)
             }
+        case .storyChoice:
+            DecisionBar(systemImage: "doc.text", tint: editor.projectPalette.accent,
+                        title: String(localized: "Choose the story material")) {
+                Text("Use your own story or develop one from scratch in the Brief. The AI continues after that.")
+            } details: { EmptyView() } secondary: { EmptyView() } primary: {
+                if editor.workspaceFocus != .production || (editor.productionSelectedPhase ?? "brief") != "brief" {
+                    Button("Show Brief") { openProduction() }
+                }
+            }
+            .reviewAcceptanceProbe("production.story-choice")
         case .handover:
             DecisionBar(systemImage: "arrow.up.circle", tint: editor.projectPalette.accent,
                         title: service.streamError == nil ? "Sending your answer to the AI…" : "Your answer could not be sent") {

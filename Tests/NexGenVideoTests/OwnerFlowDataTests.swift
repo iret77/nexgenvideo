@@ -71,7 +71,7 @@ struct OwnerFlowDataTests {
         let begin = ContinuousClock.now
         guard variant.isMusicvideo else {
             return (try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession,
-                directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle), begin)
+                directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle, finalResolution: .res720p), begin)
         }
         return (try await CurrentMusicvideoFixture.makeScript(finalResolution: .res720p,
             makeExecutor: { route.executor(editor: $0) }, presentation: .editorSession,

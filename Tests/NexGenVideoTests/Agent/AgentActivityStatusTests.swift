@@ -6,6 +6,18 @@ import Testing
 
 @Suite("Agent activity status")
 struct AgentActivityStatusTests {
+    @Test("VoiceOver hears a new task with its step, then only each new step")
+    func liveCardAnnouncements() {
+        func card(_ title: String, _ step: String?) -> AgentLiveAnnouncement { .init(title: title, step: step) }
+        let start = card("Continue Script", "Reading the Treatment")
+        #expect(start.text(after: card("Continue Brief", "Saving")) == "Continue Script. Reading the Treatment")
+        #expect(card("Continue Script", "Writing scene 2").text(after: start) == "Writing scene 2")
+        #expect(start.text(after: start) == nil)
+        #expect(card("Continue Script", nil).text(after: start) == nil)
+        #expect(card("Continue Script", "").text(after: start) == nil)
+        #expect(card("Continue Storyboard", nil).text(after: start) == "Continue Storyboard")
+    }
+
     @Test("An exact phase continuation avoids duplication without trimming a more specific task")
     func phaseContinuationTitle() {
         let continuation = AgentTaskActivityPresentation(task: .init(title: "Continue References", phase: "bible"))

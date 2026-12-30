@@ -11,6 +11,30 @@ struct DecisionDockIdentityTests {
     private static let missing = "agent.dialog.missing"
     private static let loaded = "pipeline.overview.dock.status"
 
+    /// The heights at 150 % text in a pane as low as the smallest window leaves.
+    private func heights(_ owner: AgentSurfaceState.DockOwner, writesNote: Bool = false, pending: Bool = false,
+                         placeholder: Bool = false) -> ProductionDockHeights {
+        .resolve(contentHeight: 500, scale: 1.5, owner: owner, writesNote: writesNote, hostDecisionPending: pending,
+                 showsPlaceholder: placeholder, reviewsImages: false, viewsImage: false)
+    }
+
+    @Test func anOpenNoteOrApprovalLeavesRoomForTheStepsContent() {
+        let kept = AppTheme.ComponentSize.productionArtifactMinHeight * 1.5
+        #expect(heights(.handover, writesNote: true).maximum == 250)
+        #expect(heights(.gateApproval, writesNote: true, pending: true).maximum == 250)
+        #expect(heights(.gateApproval, pending: true).maximum == 500 - kept)
+        #expect(heights(.dialog, pending: true).maximum == 500 - kept)
+        #expect(heights(.handover, writesNote: true, placeholder: true).maximum > 250, "nothing to look at, so the note may grow")
+    }
+
+    @Test func theNoteFieldShrinksToTheRoomButNeverBelowItsMinimum() {
+        let range = DecisionNoteEditor.lineRange
+        #expect(DecisionNoteEditor.visibleLines(room: 0, scale: 1.5) == range.lowerBound...range.lowerBound)
+        #expect(DecisionNoteEditor.visibleLines(room: 2000, scale: 1.5) == range)
+        let middle = DecisionNoteEditor.visibleLines(room: 130, scale: 1.5).upperBound
+        #expect(middle < range.upperBound && middle >= range.lowerBound)
+    }
+
     @Test func theOpenQuestionStaysTheSameCardWhenThePhasesFinishLoading() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("decision-dock-\(UUID().uuidString)", isDirectory: true)
         let harness = ToolHarness()

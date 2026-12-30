@@ -37,6 +37,13 @@ enum PipelineReadinessPresentation {
         return "\(PhaseDisplay.label(phase)) needs an approved image for " + items.joined(separator: ", ") + "."
     }
 
+    /// The content may be complete, but what it was made from has changed since.
+    static func outdatedMessage(phase: String) -> String {
+        "\(PhaseDisplay.label(phase)) no longer matches its approved inputs. Continue it to bring it up to date."
+    }
+
+    static let analysisTrackMessage = "Analysis needs exactly one track in this project. Keep the approved track, then continue."
+
     static func message(for stage: NativeGateApprovalStage, phase: String) -> String {
         let name = PhaseDisplay.label(phase)
         return switch stage {
@@ -54,6 +61,8 @@ enum PipelineReadinessPresentation {
 
 enum PipelinePhasePresentation: Equatable {
     case running, approved, outdated, needsRevision, checking, waiting, ready, incomplete, upcoming, question, notStarted, unreadable, paused
+    /// The check finished without learning whether the phase has a document.
+    case checkFailed
 
     static func resolve(phase: ProjectPhase, isCurrent: Bool, isRunning: Bool, checking: Bool = false,
                         waiting: Bool = false, ready: Bool, artifact: PhaseArtifactReadState = .unknown,
@@ -69,7 +78,7 @@ enum PipelinePhasePresentation: Equatable {
             switch artifact {
             case .missing: return hasResults ? .incomplete : .notStarted
             case .unreadable: return .unreadable
-            case .unknown: return ready ? .ready : .checking
+            case .unknown: return ready ? .ready : .checkFailed
             case .readable: return ready ? .ready : .incomplete
             }
         }
@@ -80,6 +89,7 @@ enum PipelinePhasePresentation: Equatable {
         switch self {
         case .notStarted: "Not started"
         case .unreadable: "Failed"
+        case .checkFailed: "Check failed"
         case .paused: "Generation paused"
         case .question: "Question from the AI"
         case .running: "In progress"
@@ -97,7 +107,7 @@ enum PipelinePhasePresentation: Equatable {
     var symbol: String {
         switch self {
         case .notStarted: "circle.lefthalf.filled"
-        case .unreadable: "exclamationmark.triangle.fill"
+        case .unreadable, .checkFailed: "exclamationmark.triangle.fill"
         case .paused: "pause.circle"
         case .question: "questionmark.circle"
         case .running: "circle.dotted.circle"

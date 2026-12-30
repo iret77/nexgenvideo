@@ -1,6 +1,7 @@
 import AVFoundation
 import Darwin
 import Foundation
+import ImageIO
 import NexGenEngine
 
 @MainActor
@@ -70,6 +71,7 @@ enum PipelineProductionSequenceReviewStore {
         let durationFrames: Int
         let soundtrackEndTicks: Int64?
         let musicRequirements: [ProductionMusicCoverageRequirementV2]
+        let visibleShotFrames: [String: [Range<Int>]]
     }
 
     private struct InputReviewHead: Codable, Sendable {
@@ -317,6 +319,7 @@ enum PipelineProductionSequenceReviewStore {
                 findingResolutions: findingResolutions, supersedes: previous)
             try review.validate(edl: snapshot.input.edl, shotIDs: Set(snapshot.shotIDs), rejectBlocking: false,
                 musicRequirements: snapshot.input.musicRequirements)
+            try requireObservedShots(review, inputs: snapshot.input)
             if let prior { try requireRetainedObservations(previous: prior, current: review) }
             let bytes = try PlanningWriterIO.json(review)
             let archive = archiveReference(bytes)
@@ -425,6 +428,7 @@ enum PipelineProductionSequenceReviewStore {
         let review = try JSONDecoder().decode(ProductionSequenceReviewV2.self, from: bytes)
         guard review.projectID == inputs.projectID, review.assembly == inputs.assembly, review.projection == inputs.projection,
               review.inputFingerprint == inputs.fingerprint, review.inputs == inputs.references else { throw changed() }
+        if rejectBlocking { try requireObservedShots(review, inputs: inputs) }
         try review.validate(edl: inputs.edl, shotIDs: Set(inputs.shotIDs), rejectBlocking: rejectBlocking,
             musicRequirements: inputs.musicRequirements)
         try requireSourceSnapshots(inputs.sources, dataRoot: dataRoot)
@@ -438,6 +442,14 @@ enum PipelineProductionSequenceReviewStore {
         let size = try ProjectLocalFile.resolve(review.reel.path, dataRoot: dataRoot).resourceValues(forKeys: [.fileSizeKey]).fileSize
         guard size.map(Int64.init) == review.reelByteCount else { throw changed() }
         return review
+    }
+
+    nonisolated private static func requireObservedShots(_ review: ProductionSequenceReviewV2, inputs: Inputs) throws {
+        guard let missed = ProductionMusicCoverageObservationV2.outsideRequiredShots(review.musicCoverage,
+            requirements: inputs.musicRequirements, visibleFrames: inputs.visibleShotFrames,
+            framesPerSecond: inputs.edl.timebase.framesPerSecond).first else { return }
+        let shots = missed.shotIDs.compactMap { id in inputs.shotIDs.firstIndex(of: id).map { "Shot \($0 + 1)" } }.joined(separator: ", ")
+        throw GateBlocked("The observed frames for \(missed.roleID) do not show \(shots) long enough. Enter the frames of \(shots) in the film review.")
     }
 
     nonisolated private static func inputHeadPath(_ fingerprint: String) throws -> String {
@@ -595,9 +607,149 @@ enum PipelineProductionSequenceReviewStore {
             let relative = min(end.partialValue, outputEnd.partialValue) - output.startTicks
             soundtrackEnd = relative > 0 ? relative : nil
         } else { soundtrackEnd = nil }
+        var visibleShotFrames: [String: [Range<Int>]] = [:]
+        if !musicRequirements.isEmpty {
+            let shots = Dictionary(clips.compactMap { clip in clip.shotID.map { (clip.clipID, $0) } }, uniquingKeysWith: { first, _ in first })
+            let pictures = timeline.tracks.filter { !$0.hidden }.flatMap(\.clips).filter { $0.mediaType == .video || $0.mediaType == .image }
+            let opaque = Set(pictures.filter { clip in urls[clip.mediaRef].map { isOpaque($0, type: clip.mediaType) } ?? false }.map(\.mediaRef))
+            visibleShotFrames = Self.visibleShotFrames(timeline: timeline, shotIDs: shots, opaqueMedia: opaque, film: firstFrame..<endFrame)
+        }
         try sourceFence.requireUnchanged()
         return Inputs(projectID: projection.header.projectID, fingerprint: fingerprint, assembly: assemblyRef,
-            projection: projectionRef, references: refs, sources: sourceSnapshots, edl: edl, shotIDs: projection.shots.map(\.id), durationFrames: frames, soundtrackEndTicks: soundtrackEnd, musicRequirements: musicRequirements)
+            projection: projectionRef, references: refs, sources: sourceSnapshots, edl: edl, shotIDs: projection.shots.map(\.id), durationFrames: frames, soundtrackEndTicks: soundtrackEnd, musicRequirements: musicRequirements,
+            visibleShotFrames: visibleShotFrames)
+    }
+
+    /// The film frames in which the picture of each placed shot can be seen, relative to the film start.
+    nonisolated static func visibleShotFrames(timeline: Timeline, shotIDs: [String: String], opaqueMedia: Set<String>,
+                                              film: Range<Int>) -> [String: [Range<Int>]] {
+        var result: [String: [Range<Int>]] = [:]
+        var above: [Clip] = []
+        let canvas = CGSize(width: timeline.width, height: timeline.height)
+        // The first track is the topmost picture.
+        for track in timeline.tracks where !track.hidden {
+            for clip in track.clips where clip.mediaType.isVisual {
+                guard let shotID = shotIDs[clip.id] else { continue }
+                let covers = above.filter { $0.startFrame < clip.endFrame && $0.endFrame > clip.startFrame }
+                var start: Int?
+                let end = min(clip.endFrame, film.upperBound)
+                for frame in max(clip.startFrame, film.lowerBound)..<max(end, clip.startFrame, film.lowerBound) {
+                    let visible = isSeen(clip, under: covers, at: frame, canvas: canvas)
+                    if visible { start = start ?? frame }
+                    else if let first = start {
+                        result[shotID, default: []].append(first - film.lowerBound..<frame - film.lowerBound)
+                        start = nil
+                    }
+                }
+                if let start { result[shotID, default: []].append(start - film.lowerBound..<end - film.lowerBound) }
+            }
+            above += track.clips.filter { ($0.mediaType == .video || $0.mediaType == .image) && opaqueMedia.contains($0.mediaRef) }
+        }
+        return result
+    }
+
+    nonisolated private static func isSeen(_ clip: Clip, under covers: [Clip], at frame: Int, canvas: CGSize) -> Bool {
+        guard clip.opacityAt(frame: frame) > 0 else { return false }
+        let picture = PictureArea(clip, at: frame, canvas: canvas)
+        guard picture.area > 1 else { return false }
+        var uncovered = [picture]
+        for cover in covers where hidesPicturesBelow(cover, at: frame) {
+            let hidden = PictureArea(cover, at: frame, canvas: canvas)
+            uncovered = uncovered.flatMap { $0.subtracting(hidden) }
+            if uncovered.isEmpty { return false }
+        }
+        // A rounding edge along a cover shows nothing of the shot.
+        return uncovered.reduce(0) { $0 + $1.area } > max(1, picture.area * 0.01)
+    }
+
+    /// Only a certainly opaque picture counts, so a logo with alpha or a keyed layer never removes a shot.
+    nonisolated private static func hidesPicturesBelow(_ clip: Clip, at frame: Int) -> Bool {
+        clip.contains(timelineFrame: frame) && clip.opacityAt(frame: frame) >= 1 && clip.blendMode == .normal
+            && !(clip.effects ?? []).contains(where: { $0.enabled && $0.type == "key.chroma" })
+    }
+
+    /// A convex part of the canvas, in canvas pixels.
+    private struct PictureArea {
+        private let points: [CGPoint]
+
+        /// Where the renderer places the cropped and transformed picture, cut off at the canvas edges.
+        init(_ clip: Clip, at frame: Int, canvas: CGSize) {
+            let crop = clip.cropAt(frame: frame)
+            var transform = clip.transformAt(frame: frame)
+            transform.flipHorizontal = clip.transform.flipHorizontal
+            transform.flipVertical = clip.transform.flipVertical
+            let placement = CompositionBuilder.affineTransform(for: transform, natSize: canvas, renderSize: canvas)
+            let left = CGFloat(crop.left) * canvas.width, right = CGFloat(1 - crop.right) * canvas.width
+            let top = CGFloat(crop.top) * canvas.height, bottom = CGFloat(1 - crop.bottom) * canvas.height
+            var picture = [CGPoint(x: left, y: top), CGPoint(x: right, y: top), CGPoint(x: right, y: bottom), CGPoint(x: left, y: bottom)]
+                .map { $0.applying(placement) }
+            // A mirrored picture runs the other way around.
+            if Self.signedArea(picture) < 0 { picture.reverse() }
+            let edges = [CGPoint(x: 0, y: 0), CGPoint(x: canvas.width, y: 0), CGPoint(x: canvas.width, y: canvas.height), CGPoint(x: 0, y: canvas.height)]
+            for index in edges.indices {
+                picture = Self.cut(picture, from: edges[index], to: edges[(index + 1) % edges.count], inside: true)
+            }
+            points = picture
+        }
+
+        private init(points: [CGPoint]) { self.points = points }
+
+        var area: CGFloat { Self.signedArea(points) }
+
+        /// What `other` leaves open, in convex parts.
+        func subtracting(_ other: PictureArea) -> [PictureArea] {
+            guard other.area > 0 else { return [self] }
+            var parts: [PictureArea] = []
+            var rest = points
+            for index in other.points.indices {
+                let from = other.points[index], to = other.points[(index + 1) % other.points.count]
+                let outside = PictureArea(points: Self.cut(rest, from: from, to: to, inside: false))
+                if outside.area > 0 { parts.append(outside) }
+                rest = Self.cut(rest, from: from, to: to, inside: true)
+            }
+            return parts
+        }
+
+        private static func signedArea(_ points: [CGPoint]) -> CGFloat {
+            guard points.count > 2 else { return 0 }
+            var sum: CGFloat = 0
+            for index in points.indices {
+                let a = points[index], b = points[(index + 1) % points.count]
+                sum += a.x * b.y - b.x * a.y
+            }
+            return sum / 2
+        }
+
+        /// The part of a convex polygon on one side of the line through `from` and `to`.
+        private static func cut(_ points: [CGPoint], from: CGPoint, to: CGPoint, inside: Bool) -> [CGPoint] {
+            func side(_ point: CGPoint) -> CGFloat {
+                let value = (to.x - from.x) * (point.y - from.y) - (to.y - from.y) * (point.x - from.x)
+                return inside ? value : -value
+            }
+            var result: [CGPoint] = []
+            for index in points.indices {
+                let a = points[index], b = points[(index + 1) % points.count]
+                let sideA = side(a), sideB = side(b)
+                if sideA >= 0 { result.append(a) }
+                if (sideA > 0 && sideB < 0) || (sideA < 0 && sideB > 0) {
+                    let t = sideA / (sideA - sideB)
+                    result.append(CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+                }
+            }
+            return result
+        }
+    }
+
+    nonisolated private static func isOpaque(_ url: URL, type: ClipType) -> Bool {
+        if type == .image {
+            guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return false }
+            return properties[kCGImagePropertyHasAlpha] as? Bool != true
+        }
+        guard let format = AVURLAsset(url: url).tracks(withMediaType: .video).first?.formatDescriptions.first,
+              CFGetTypeID(format as CFTypeRef) == CMFormatDescriptionGetTypeID() else { return false }
+        return CMFormatDescriptionGetExtension(format as! CMFormatDescription,
+            extensionKey: kCMFormatDescriptionExtension_ContainsAlphaChannel) as? Bool != true
     }
 
     nonisolated static func expectsAudibleAudio(timeline: Timeline, outputStartTicks: Int64, outputDurationTicks: Int64,

@@ -178,7 +178,7 @@ extension ToolExecutor {
         return filter
     }
 
-    /// Runnable matches for the task: setup members first, then shortlist order by `needs`.
+    /// Runnable matches for the task: setup members first, in setup order or ranked by `needs`, then the others by rank.
     private func searchIDs(
         task: GenerationTask,
         filter: ModelTagFilter,
@@ -196,7 +196,8 @@ extension ToolExecutor {
             profileTier: nil
         ).rankedIDs
         let members = state.setup(for: task)?.modelIDs ?? []
-        let ordered = members.filter(ranked.contains) + ranked.filter { !members.contains($0) }
+        let inSetup = needs.isEmpty ? members.filter(ranked.contains) : ranked.filter(members.contains)
+        let ordered = inSetup + ranked.filter { !members.contains($0) }
         return Array(ordered.prefix(Self.searchLimit))
     }
 

@@ -585,6 +585,51 @@ struct GateApprovalTests {
         #expect(service.hasPendingHostFollowUp)
     }
 
+    @Test("The held Brief handoff asks for the story material until the user picks either way", arguments: [nil, "A lighthouse keeper leaves."] as [String?])
+    func heldHandoffAsksForStoryChoice(pastedStory: String?) async throws {
+        let (h, savedRoot, cleanup) = try scaffold()
+        let home = FrameInventory.projectHome(of: savedRoot)
+        try Fixtures.prepareProjectPackage(at: home)
+        h.editor.projectURL = home
+        defer {
+            h.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: cleanup)
+        }
+        let dataRoot = try #require(h.editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
+        let service = h.editor.agentService
+        service.newChat()
+        let sessionID = try #require(service.currentSessionId)
+        service.messages = [AgentMessage(role: .assistant, blocks: [.text("Project setup is ready.")])]
+        service.isStreaming = true
+        _ = try service.requestGateApproval(GateApproval(
+            phase: "project_init",
+            dataRoot: dataRoot,
+            declaredProductionContract: .current
+        ), origin: .inAppChat(sessionID: sessionID))
+        service.isStreaming = false
+        let result = await service.resolveGate(.approved, approvalID: service.pendingGateApproval?.id ?? "missing")
+        #expect(result?.isError == false)
+        await h.editor.refreshEngineState()
+
+        #expect(h.editor.projectState?.nextPhaseName == "brief")
+        #expect(service.hasPendingHostFollowUp)
+        #expect(service.composerBlocker == .storyChoice)
+        #expect(AgentSurfaceState.resolve(.current(editor: h.editor)).dockOwner == .storyChoice)
+
+        service.newChat()
+        #expect(!service.awaitsStoryChoice)
+        service.selectSession(sessionID)
+        #expect(service.awaitsStoryChoice)
+
+        if let pastedStory {
+            try PipelineStorySourceWriter.confirmPastedSource(text: pastedStory, editor: h.editor)
+        } else {
+            try PipelineStorySourceWriter.confirmGreenfield(editor: h.editor)
+        }
+        #expect(!service.awaitsStoryChoice)
+        #expect(service.composerBlocker != .storyChoice)
+    }
+
     @Test("a gate decision suspends the tool batch before later calls execute")
     func gateSuspendsRemainingToolBatch() async throws {
         let (h, dataRoot, cleanup) = try scaffold(openProject: true)
@@ -840,6 +885,55 @@ struct GateApprovalTests {
         #expect(!service.hasPendingHostFollowUp)
         #expect(await service.resolveGate(.dismissed, approvalID: approval.id)?.isError == false)
         #expect(service.pendingGateApproval == nil)
+    }
+
+    @Test("A request without a document to bind stays current until that document appears")
+    func aRequestWithoutADocumentIsNotOutOfDate() throws {
+        let (h, root, cleanup) = try scaffold(openProject: true)
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
+        let service = h.editor.agentService
+        let packPhase = try #require(service.nativeGateDecision(phase: "pack_only_phase"))
+        #expect(packPhase.artifactFingerprint == nil)
+        #expect(service.gateBindingIsCurrent(packPhase))
+
+        let treatment = try #require(service.nativeGateDecision(phase: "treatment"))
+        #expect(treatment.artifactFingerprint == nil && service.gateBindingIsCurrent(treatment))
+        let file = root.appendingPathComponent(PipelineLayout.treatmentCurrentFile)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("A courier crosses town.".utf8).write(to: file)
+        #expect(!service.gateBindingIsCurrent(treatment))
+        #expect(service.gateBindingIsCurrent(packPhase))
+    }
+
+    @Test("Unreadable versions are an error, not a missing version")
+    func unreadableVersionsAreReported() throws {
+        let (h, root, cleanup) = try scaffold(openProject: true)
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
+        let path = PipelineLayout.treatmentCurrentFile, current = root.appendingPathComponent(path)
+        #expect(try PhaseArtifactVersion.versionedPath(path, dataRoot: root) == nil)
+        try FileManager.default.createDirectory(at: current.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let bytes = Data("A courier crosses town.".utf8)
+        try bytes.write(to: current)
+        let first = root.appendingPathComponent(PipelineLayout.treatmentVersionFile(1))
+        try bytes.write(to: first)
+        #expect(try PhaseArtifactVersion.current(phase: "treatment", dataRoot: root) == 1)
+
+        // A folder in the place of the numbered file cannot be read as a version.
+        try FileManager.default.removeItem(at: first)
+        try FileManager.default.createDirectory(at: first, withIntermediateDirectories: false)
+        #expect(throws: (any Error).self) { try PhaseArtifactVersion.versionedPath(path, dataRoot: root) }
+        let fingerprint = GateArtifactFingerprint(path: path, sha256: FileDigest.sha256(of: bytes), lineageSHA256: nil, phase: "treatment")
+        #expect(throws: ToolError.self) {
+            try h.editor.agentService.requestGateApproval(GateApproval(phase: "treatment", dataRoot: root, declaredPack: h.editor.declaredPluginName,
+                declaredBinding: h.editor.declaredPluginBinding, declaredProductionContract: h.editor.declaredProductionContract,
+                artifactFingerprint: fingerprint))
+        }
+        #expect(h.editor.agentService.pendingGateApproval == nil)
+
+        let folder = current.deletingLastPathComponent()
+        try FileManager.default.removeItem(at: folder)
+        try bytes.write(to: folder)
+        #expect(throws: CocoaError.self) { try PipelineTechniqueDecision.requireRecordedBeforeTreatment(dataRoot: root) }
     }
 
     @Test("Unseeded Brief fields are not user edits and cannot create an empty revision")

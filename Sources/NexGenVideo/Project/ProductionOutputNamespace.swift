@@ -14,12 +14,14 @@ enum ProductionOutputNamespace {
         case unavailableProduction
         case unreadableProjectFiles
         case invalidOutput
+        case changedSource
 
         var errorDescription: String? {
             switch self {
             case .unavailableProduction: "The production workflow for new media isn't available in this project."
             case .unreadableProjectFiles: "The project's existing files couldn't be read."
             case .invalidOutput: "The path for new production media isn't valid."
+            case .changedSource: "The media file changed while it was copied into the production."
             }
         }
     }
@@ -72,13 +74,41 @@ enum ProductionOutputNamespace {
     }
 
     static func requireNewOutput(_ path: String, dataRoot: URL) throws {
+        let destination = try outputLocation(path, dataRoot: dataRoot)
+        guard !FileManager.default.fileExists(atPath: destination.path) else { throw NamespaceError.invalidOutput }
+    }
+
+    /// Copies `source` under a leaf that names its content. A copy an interrupted run left there is taken over once its hash matches; other bytes move aside.
+    static func publishCopy(of source: URL, sha256: String, area: String, leaf: String, dataRoot: URL) throws -> String {
+        guard areas.contains(area), isValidRelativePath(leaf) else { throw NamespaceError.invalidOutput }
+        let path = area + "/" + (try load(dataRoot: dataRoot)).id + "/" + leaf
+        let destination = try outputLocation(path, dataRoot: dataRoot)
+        let files = FileManager.default
+        let leftover = try files.fileExists(atPath: destination.path) ? FileDigest.sha256(of: destination) : nil
+        if leftover == sha256 { return path }
+        _ = try ProjectLocalFile.ensureDirectory((path as NSString).deletingLastPathComponent, dataRoot: dataRoot)
+        let staging = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+            appropriateFor: destination.deletingLastPathComponent(), create: true)
+        defer { try? files.removeItem(at: staging) }
+        let copy = staging.appendingPathComponent(destination.lastPathComponent)
+        try files.copyItem(at: source, to: copy)
+        guard try FileDigest.sha256(of: copy) == sha256 else { throw NamespaceError.changedSource }
+        if let leftover {
+            // Its origin is unknown, so its bytes stay beside the output.
+            let kept = "\(destination.deletingPathExtension().lastPathComponent).\(leftover.prefix(12)).\(destination.pathExtension)"
+            _ = try files.replaceItemAt(destination, withItemAt: copy, backupItemName: kept, options: .withoutDeletingBackupItem)
+        } else { try files.moveItem(at: copy, to: destination) }
+        return path
+    }
+
+    private static func outputLocation(_ path: String, dataRoot: URL) throws -> URL {
         let record = try load(dataRoot: dataRoot)
         guard isValidRelativePath(path), areas.contains(where: { path.hasPrefix($0 + "/" + record.id + "/") }),
               !record.protectedPaths.contains(DataRootResolver.pipelineDirname + "/" + path) else { throw NamespaceError.invalidOutput }
         let destination = dataRoot.appendingPathComponent(path).standardizedFileURL
         guard destination.resolvingSymlinksInPath() == destination,
-              !FileManager.default.fileExists(atPath: destination.path),
               (try? FileManager.default.destinationOfSymbolicLink(atPath: destination.path)) == nil else { throw NamespaceError.invalidOutput }
+        return destination
     }
 
     private static func load(dataRoot: URL) throws -> Record {

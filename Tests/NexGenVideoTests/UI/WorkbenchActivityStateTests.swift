@@ -58,6 +58,7 @@ struct WorkbenchActivityStateTests {
         #expect(WorkbenchActivityState.agent(.init(hasBatchRun: true), batchPaused: true, batchError: false) == .needsAttention)
         #expect(WorkbenchActivityState.agent(.init(hasSpendRun: true), batchPaused: true, batchError: false) == .needsAttention)
         #expect(WorkbenchActivityState.agent(.init(hasHostFollowUp: true), batchPaused: false, batchError: false) == .idle)
+        #expect(WorkbenchActivityState.agent(.init(hasHostFollowUp: true, awaitsStoryChoice: true), batchPaused: false, batchError: false) == .needsAttention)
         #expect(WorkbenchActivityState.agent(.init(isStreaming: true), batchPaused: true, batchError: false) == .working)
     }
 

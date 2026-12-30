@@ -13,9 +13,12 @@ extension ToolExecutor {
         if phase == "production_design" { return try requests.map { try designRequest(.parse($0)) } }
         guard requests.allSatisfy({ $0["look"] == nil }) else { throw ToolError("look names an image of Production Design. Leave it out in this phase.") }
         guard phase == "bible" else {
-            return try requests.map { request in
-                try plannedRequest(request, phase: phase, editor: editor, dataRoot: root)
-            }
+            let planned = try requests.map { try plannedImage($0, phase: phase, editor: editor) }
+            let records = try await Task.detached(priority: .userInitiated) {
+                try ToolExecutor.plannedRequests(planned, workflow: workflow, dataRoot: root)
+            }.value
+            try requireOpen(root, editor: editor)
+            return records
         }
         let inputs = try requests.map { try StoryImageRequestInput.parse($0) }
         let prompts = requests.map { $0.bool("rawPrompt") == true ? nil : $0.string("prompt") }
@@ -39,26 +42,55 @@ extension ToolExecutor {
         return .init(expected: input.expected, look: look)
     }
 
+    private enum PlannedImage: Sendable {
+        case sketch(shotID: String, momentID: String)
+        case frame(shotID: String, role: String)
+        case described(StoryImageRequestV1)
+        /// A frame without a valid compiled prompt, which the generation refuses.
+        case uncompiledFrame
+    }
+
     /// A sketch shows what its moment says, a planned frame its start or end state; for any other image the agent says it.
-    /// Nil only for a frame without a valid compiled prompt, which the generation refuses.
-    private func plannedRequest(_ request: [String: Any], phase: String, editor: EditorViewModel, dataRoot: URL) throws -> StoryImageRequestV1? {
-        let workflow = try PipelineProductionPromptCompiler.workflow(editor: editor)
+    private func plannedImage(_ request: [String: Any], phase: String, editor: EditorViewModel) throws -> PlannedImage {
         if let sketch = try storyboardSketchRequest(request, phase: phase, editor: editor) {
-            let intent = try PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false).timing.shots
-                .flatMap(\.moments).first { $0.id == sketch.selection.momentID }?.intent
-            let lettering = StoryContext.lettering(shotID: sketch.selection.shotID, momentID: sketch.selection.momentID,
-                workflow: workflow, dataRoot: dataRoot)
-            return intent.map { StoryImageRequestV1.planned($0, showing: lettering) }
+            return .sketch(shotID: sketch.selection.shotID, momentID: sketch.selection.momentID)
         }
         guard let shotID = request.string("shotId"), shotID != "none" else {
-            return try StoryImageRequestV1(expected: StoryContext.collapsed(StoryImageRequestInput.parse(request).expected))
+            return .described(try StoryImageRequestV1(expected: StoryContext.collapsed(StoryImageRequestInput.parse(request).expected)))
         }
         guard let token = request.string("compileToken"), let prompt = request.string("prompt"),
               let model = PromptCompiler.rememberedModelID(token: token, text: prompt),
-              let role = PromptCompiler.rememberedBinding(token: token, text: prompt, modelId: model)?.frameRole,
-              let shot = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot).shots.first(where: { $0.id == shotID }) else { return nil }
-        return StoryImageRequestV1.planned(role == "end" ? shot.endState.summary : shot.startState.summary,
-            showing: StoryContext.lettering(shotID: shotID, frameRole: role, workflow: workflow, dataRoot: dataRoot))
+              let role = PromptCompiler.rememberedBinding(token: token, text: prompt, modelId: model)?.frameRole else { return .uncompiledFrame }
+        return .frame(shotID: shotID, role: role)
+    }
+
+    /// Reads the plan once for all images.
+    private nonisolated static func plannedRequests(_ images: [PlannedImage], workflow: HostWorkflowKey, dataRoot: URL) throws -> [StoryImageRequestV1?] {
+        var hasSketch = false, hasFrame = false
+        for image in images {
+            switch image {
+            case .sketch: hasSketch = true
+            case .frame: hasFrame = true
+            case .described, .uncompiledFrame: break
+            }
+        }
+        let board = try hasSketch ? PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false).timing : nil
+        let shots = try hasFrame ? ProductionPlanningLineageV2.projection(dataRoot: dataRoot).shots : []
+        let plan = hasSketch || hasFrame ? StoryContext.PlannedLettering(board: board, workflow: workflow, dataRoot: dataRoot) : nil
+        return images.map { image -> StoryImageRequestV1? in
+            switch image {
+            case .sketch(let shotID, let momentID):
+                let intent = board?.shots.flatMap(\.moments).first { $0.id == momentID }?.intent
+                return intent.map { StoryImageRequestV1.planned($0, showing: plan?.lettering(shotID: shotID, momentID: momentID)) }
+            case .frame(let shotID, let role):
+                return shots.first { $0.id == shotID }.map { shot in
+                    StoryImageRequestV1.planned(role == "end" ? shot.endState.summary : shot.startState.summary,
+                        showing: plan?.lettering(shotID: shotID, frameRole: role))
+                }
+            case .described(let request): return request
+            case .uncompiledFrame: return nil
+            }
+        }
     }
 
     /// The Shot Planning obligation a free image fulfils.

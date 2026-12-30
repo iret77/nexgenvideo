@@ -31,8 +31,6 @@ struct PipelineContinuityRequirements: Sendable, Equatable {
     /// Characters and ensembles first, then the location, then props.
     let subjects: [Subject]
     let predecessor: Predecessor?
-    /// Identifies what the row shows. A sketch made for another value shows an outdated state.
-    var shownSHA256 = ""
     /// Set for a shot whose elements end in another state or with another holder.
     var endStateText = ""
 
@@ -85,7 +83,6 @@ enum PipelineContinuityStore {
         }
         return .init(isEnforced: true, stateText: ContinuityTextV1.lines(shown, canon: context.canon).joined(separator: " "),
             subjects: subjects, predecessor: predecessor(of: target, rows: rows, context: context),
-            shownSHA256: FileDigest.sha256(of: try PlanningWriterIO.json(shown)),
             endStateText: ContinuityTextV1.lines(row.ends, canon: context.canon).joined(separator: " "))
     }
 

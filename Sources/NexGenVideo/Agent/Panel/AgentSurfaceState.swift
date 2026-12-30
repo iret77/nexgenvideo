@@ -7,6 +7,7 @@ struct AgentSurfaceState: Equatable {
         case dialog
         case repairRecovery
         case backendRecovery
+        case storyChoice
         case handover
         case composer
     }
@@ -19,6 +20,7 @@ struct AgentSurfaceState: Equatable {
         case phaseFailure
         case actionRequired
         case repairPaused
+        case storyChoice
         case hostFollowUp
         case stream
         case turnFailure
@@ -40,6 +42,8 @@ struct AgentSurfaceState: Equatable {
         var phaseIsRunning = false
         var phaseHasFailed = false
         var hasHostFollowUp = false
+        /// The follow-up waits for the user's story material, so nothing is being handed over yet.
+        var awaitsStoryChoice = false
         var isStreaming = false
         var agentIsUnresponsive = false
         var hasTurnFailure = false
@@ -53,6 +57,7 @@ struct AgentSurfaceState: Equatable {
     let statusOwner: StatusOwner
 
     static func resolve(_ input: Input) -> AgentSurfaceState {
+        let waitsForStory = input.hasHostFollowUp && input.awaitsStoryChoice && !input.isStreaming && !input.hasTurnFailure
         let dockOwner: DockOwner
         if input.hasSpendApproval {
             dockOwner = .spendApproval
@@ -62,6 +67,8 @@ struct AgentSurfaceState: Equatable {
             dockOwner = .dialog
         } else if input.hasRepairPause {
             dockOwner = .repairRecovery
+        } else if waitsForStory {
+            dockOwner = .storyChoice
         } else if input.hasHostFollowUp {
             dockOwner = .handover
         } else if input.needsBackendRecovery {
@@ -91,6 +98,8 @@ struct AgentSurfaceState: Equatable {
             statusOwner = input.agentIsUnresponsive ? .turnFailure : .stream
         } else if input.hasTurnFailure {
             statusOwner = .turnFailure
+        } else if waitsForStory {
+            statusOwner = .storyChoice
         } else if input.hasHostFollowUp {
             statusOwner = .hostFollowUp
         } else if input.isCheckingBackend {

@@ -146,6 +146,30 @@ struct AgentDecisionHistoryTests {
         #expect(service.messages.isEmpty)
     }
 
+    @Test("every kind of open decision keeps the typed reply and its target, and sends nothing", arguments: [
+        AgentDialog.Purpose.chatClarification, .generationIntent, .workflowIntake, .mediaOrganization, .captionRevision, .modelChoice, .storyDecision,
+    ])
+    func anOpenDecisionKeepsTheReply(purpose: AgentDialog.Purpose) throws {
+        let service = AgentService(refreshBackendStatusOnInit: false)
+        service.loadSessions(from: nil)
+        let question = AgentMessage(role: .assistant, blocks: [.text("Which ending should I use?")])
+        service.messages.append(question)
+        #expect(service.stageReply(to: question.id))
+        service.draft = "The quiet ending"
+        let reply = try #require(service.pendingFunction)
+        try service.presentDialog(AgentDialog(id: "open", title: "Open decision", symbol: "questionmark", intro: nil, costHint: nil,
+            confirmLabel: "Continue", textField: nil, sections: [], purpose: purpose))
+        #expect(!service.sendWorkOrder(reply, direction: service.draft, mentions: []))
+        #expect(service.messages.count == 1)
+        #expect(AgentActivityComposer.resolve(dockOwner: AgentSurfaceState.resolve(.init(hasDialog: true)).dockOwner) == .input)
+        #expect(AgentActivityComposer.sendBlocker(hasText: true, decision: service.composerBlocker, isStreaming: false, canStream: true)
+            == "Resolve the open decision before sending this reply.")
+        service.draft += " with the lamp"
+        service.abandonDialog()
+        #expect(service.pendingDialog == nil)
+        #expect(service.draft == "The quiet ending with the lamp" && service.pendingFunction?.replyToMessageID == question.id)
+    }
+
     @Test("the activity input answers the newest finished result, else sends a plain message")
     func composerAnswersNewestResult() throws {
         let service = AgentService(refreshBackendStatusOnInit: false)

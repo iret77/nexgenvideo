@@ -240,6 +240,7 @@ struct AgentDialogSubmissionTests {
         ])
 
         try PipelineAgentHarness.validateTreatmentPathDialog(dialog)
+        #expect(dialog.sections.first?.kind.options?.map(\.label) == ["Develop variants for me", "Write my own"])
         #expect(try PipelineAgentHarness.resolveTreatmentCreationPath(
             dialog,
             result: AgentDialogResult(

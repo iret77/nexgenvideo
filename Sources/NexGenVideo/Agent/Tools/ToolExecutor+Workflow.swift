@@ -338,7 +338,12 @@ extension ToolExecutor {
             throw ToolError("brief rejected — " + briefValidationViolation(e) + " Nothing was written; fix and re-call.")
         }
         try BriefWriteContract.bindFrameImageModel(&brief, models: modelCatalog.image)
-        try PipelineBriefArtifactWriter.write(brief, dataRoot: root)
+        if let supplied = args[BriefBibleImageModel.key], !(supplied is String) {
+            throw ToolError("brief rejected — field `\(BriefBibleImageModel.key)`: expected a string. Nothing was written; fix and re-call.")
+        }
+        let bibleModelID = try BriefWriteContract.bibleImageModelID(brief, supplied: args[BriefBibleImageModel.key] as? String,
+            models: modelCatalog.image)
+        try PipelineBriefArtifactWriter.write(brief, bibleImageModelID: bibleModelID, dataRoot: root)
         // Without this record Storyboard sketches ask the user for their model once.
         try? PipelineStoryboardSketchModel.recordBriefChoice(named: args["frame_image_model"] != nil, dataRoot: root)
         return try jsonResult([

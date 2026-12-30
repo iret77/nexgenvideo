@@ -189,6 +189,8 @@ final class VideoProject: NSDocument {
         if let manifestData = try optionalData(Project.manifestFilename, in: root) {
             do {
                 manifest = try JSONDecoder().decode(MediaManifest.self, from: manifestData)
+            } catch let error as ProjectWorkingCopy.PersistError {
+                throw error
             } catch {
                 Log.project.error("read manifest decode failed bytes=\(manifestData.count) error=\(error)")
                 throw CocoaError(.fileReadCorruptFile)
@@ -696,6 +698,7 @@ final class VideoProject: NSDocument {
                        let activeKey = editorViewModel.openWorkingCopyKey,
                        activeKey == editorViewModel.workingCopyKey,
                        oldKey != activeKey {
+                        ProjectWorkingCopy.moveSongUndoFiles(from: oldKey, to: activeKey)
                         ProjectWorkingCopy.discard(key: oldKey)
                     }
                 }
@@ -714,7 +717,13 @@ final class VideoProject: NSDocument {
         generationRestorationTask = nil
         // Clean close (any save/don't-save prompt already resolved) → drop the working copy so the next
         // launch doesn't mistake it for crash-surviving unsaved work.
-        if let fileURL { ProjectPackMigration.withdrawOnClose(projectURL: fileURL) }
+        if let key = editorViewModel.openWorkingCopyKey, let generation = editorViewModel.openWorkingCopyGeneration {
+            ProjectWorkingCopy.declineUnsavedWork(key: key, ifGeneration: generation)
+        }
+        // A recovered copy this session never opened still needs its upgrade request.
+        if let fileURL, (try? ProjectWorkingCopy.recoverableDirtyHome(for: fileURL)) == nil {
+            ProjectPackMigration.withdrawOnClose(projectURL: fileURL)
+        }
         editorViewModel.generationBatchCoordinator.cancelForClose()
         editorViewModel.releaseWorkingCopy(afterGenerationRestoration: generationRestoration)
         super.close()

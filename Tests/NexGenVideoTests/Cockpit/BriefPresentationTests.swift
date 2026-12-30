@@ -5,7 +5,7 @@ import Testing
 @Suite("Brief display names")
 struct BriefPresentationTests {
     @Test(arguments: ["concept_type", "visual_medium", "tone", "figures", "lyrics_integration", "mission", "aspect_ratio",
-                      "frame_image_model"])
+                      "frame_image_model", "bible_image_model"])
     func ownDetailReplacesEveryOtherChoice(_ key: String) throws {
         let object: [String: Any] = [key: key == "tone" ? ["other"] : "other", key + "_other": "My chosen value"]
         let brief = try JSONDecoder().decode(BriefData.self, from: JSONSerialization.data(withJSONObject: object))
@@ -18,6 +18,7 @@ struct BriefPresentationTests {
         case "lyrics_integration": pair = (brief.lyricsIntegration, brief.lyricsIntegrationOther)
         case "mission": pair = (brief.mission, brief.missionOther)
         case "aspect_ratio": pair = (brief.aspectRatio, brief.aspectRatioOther)
+        case "bible_image_model": pair = (brief.bibleImageModel, brief.bibleImageModelOther)
         default: pair = (brief.frameImageModel, brief.frameImageModelOther)
         }
         #expect(BriefPresentation.choice(pair.0, other: pair.1) == "My chosen value")

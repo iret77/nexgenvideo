@@ -19,15 +19,22 @@ enum PipelineStoryboardSketchModel {
     /// user chose none.
     static func choice(editor: EditorViewModel, sessionID: UUID?, dataRoot: URL, references: Bool,
                        catalog: ModelCatalog, isRunnable: (String) -> Bool = { _ in true }) -> Choice? {
-        let tasks = tasks(references: references)
-        if let sessionID {
-            // The same order as the reservation at generation.
-            let open = editor.agentService.oneTimeModelChoices.filter { $0.sessionID == sessionID && $0.reservedBy == nil }
-            for task in tasks {
-                if let once = open.first(where: { $0.task == task }) { return Choice(modelID: once.modelID, source: .thisTime) }
-            }
+        if let once = oneTimeChoice(service: editor.agentService, sessionID: sessionID, references: references, isRunnable: isRunnable) {
+            return Choice(modelID: once.modelID, source: .thisTime)
         }
         return standing(editor: editor, dataRoot: dataRoot, references: references, catalog: catalog, isRunnable: isRunnable)
+    }
+
+    /// The chat's open This Time Only choice for a sketch, for its compilation and its reservation alike. One whose model
+    /// no longer runs gives way.
+    static func oneTimeChoice(service: AgentService, sessionID: UUID?, references: Bool,
+                              isRunnable: (String) -> Bool) -> OneTimeModelChoice? {
+        guard let sessionID else { return nil }
+        let open = service.oneTimeModelChoices.filter { $0.sessionID == sessionID && $0.reservedBy == nil && isRunnable($0.modelID) }
+        for task in tasks(references: references) {
+            if let once = open.first(where: { $0.task == task }) { return once }
+        }
+        return nil
     }
 
     static func tasks(references: Bool) -> [GenerationTask] {

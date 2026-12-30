@@ -674,6 +674,58 @@ struct PipelineRenderRecordWriterTests {
         #expect(try PipelineProductionRenderWriter.nextPending(dataRoot: root)?.id == shot.id)
     }
 
+    @Test("A further take joins the history while the selected take stays the shot's render")
+    func alternativeTakeKeepsTheSelectedRender() async throws {
+        let fixture = try await ProductionFramesFixture.make()
+        defer { fixture.context.document.close() }
+        let root = fixture.root
+        let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
+        let shotID = try #require(projection.shots.first?.id)
+        let project = projection.header.projectID
+        let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: fixture.home)
+        let generation = try validGenerationProof(shotID: shotID, predecessor: nil, projectID: project, dataRoot: root)
+        var input = GenerationInput(prompt: "Compiled video prompt.", model: "fixture-model", duration: 5, aspectRatio: "16:9")
+        input.promptShotId = shotID
+        input.promptShotFingerprint = String(repeating: "a", count: 64)
+        input.productionRouting = generation
+        func take(_ name: String) throws -> PipelineRenderRecordWriter.AlternativeTake {
+            let bytes = Data(name.utf8), output = name + ".mov"
+            try bytes.write(to: fixture.home.appendingPathComponent(output))
+            let sha256 = FileDigest.sha256(of: bytes)
+            return .init(entry: RenderEntry(shotId: shotID, phase: "final", status: .rendered, output: output),
+                proof: RenderProofEntry(shotId: shotID, output: output, outputSha256: sha256,
+                    providerPrompt: input.prompt, generationModel: input.model),
+                routing: .init(shotID: shotID, output: output, outputSHA256: sha256, generation: generation))
+        }
+        let chosen = try take("take-a"), further = try take("take-b")
+        func publish(_ alternative: PipelineRenderRecordWriter.AlternativeTake?, event: String, selecting: Bool,
+                     after transactionID: String?) throws -> RenderRecordPublicationV1 {
+            try PipelineRenderRecordWriter.publish(
+                manifest: RenderManifest(project: project, phase: "final", entries: [shotID: chosen.entry]),
+                proof: RenderProofManifest(project: project, phase: "final", entries: [shotID: chosen.proof]),
+                routingProof: PipelineRenderRoutingProofManifestV1(project: project, phase: "final", entries: [shotID: chosen.routing]),
+                framesManifest: nil, replacingShotID: shotID, preparedLastFrame: nil,
+                completedTake: .init(eventID: event, generationInput: input, reviewedSelection: selecting),
+                alternativeTake: alternative, expectedPublicationTransactionID: transactionID, dataRoot: root,
+                declaredPack: declaration.packName, declaredBinding: declaration.binding,
+                declaredProductionContract: declaration.productionContract)
+        }
+        let selected = try publish(nil, event: "event-a", selecting: true, after: nil)
+        let published = try publish(further, event: "event-b", selecting: false, after: selected.transactionID)
+
+        #expect(try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: root, phase: "final") == published)
+        #expect(try loadRenderManifest(dataRoot: root, phase: "final").entries[shotID]?.output == "take-a.mov")
+        let first = PipelineRenderTakeStore.identity(eventID: "event-a", outputSHA256: chosen.proof.outputSha256)
+        let second = PipelineRenderTakeStore.identity(eventID: "event-b", outputSHA256: further.proof.outputSha256)
+        let history = try PipelineRenderTakeStore.load(dataRoot: root, project: project, phase: "final")
+        #expect(history.takeIDs == [first, second])
+        #expect(history.selected == [shotID: first])
+        #expect(try PipelineRenderTakeStore.take(id: second, dataRoot: root).output.path == "take-b.mov")
+        #expect(throws: (any Error).self) {
+            try publish(further, event: "event-b", selecting: true, after: published.transactionID)
+        }
+    }
+
     @Test("Three chained renders retain immutable predecessor provenance")
     func threeChainedRendersRetainImmutablePredecessorProvenance() throws {
         let fixture = try makeDataRoot(project: "project-001")

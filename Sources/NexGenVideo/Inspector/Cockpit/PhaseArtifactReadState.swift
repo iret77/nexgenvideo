@@ -1,11 +1,44 @@
 import Foundation
 import NexGenEngine
 
+/// Why a saved document cannot be read, in one line; the diagnostic keeps the full error.
+enum PhaseReadFailure: Sendable, Equatable {
+    case damaged, incomplete, access, unavailable
+
+    init(_ error: any Error) {
+        self = switch error {
+        case is DecodingError: .incomplete
+        case is ProjectLocalFileError: .unavailable
+        case let error as CocoaError:
+            switch error.code {
+            case .fileReadNoPermission: .access
+            case .propertyListReadCorrupt, .fileReadCorruptFile, .fileReadInapplicableStringEncoding, .fileReadUnknownStringEncoding: .damaged
+            default: .unavailable
+            }
+        default: .damaged
+        }
+    }
+
+    var message: String {
+        switch self {
+        case .damaged: "The saved document is damaged or was only partly saved."
+        case .incomplete: "The saved document is missing required parts or has them in the wrong form."
+        case .access: "NexGenVideo is not allowed to open the saved document."
+        case .unavailable: "The saved document could not be opened."
+        }
+    }
+}
+
 enum PhaseArtifactReadState: Sendable, Equatable {
-    case unknown, missing, readable, unreadable(String)
+    case unknown, missing, readable, unreadable(String, PhaseReadFailure = .damaged)
 
     var diagnostic: String? {
-        if case .unreadable(let reason) = self { return reason }
+        if case .unreadable(let diagnostic, _) = self { return diagnostic }
+        return nil
+    }
+
+    var readFailure: PhaseReadFailure? {
+        if case .unreadable(_, let failure) = self { return failure }
         return nil
     }
 
@@ -28,7 +61,7 @@ enum PhaseArtifactReadState: Sendable, Equatable {
                 try checkDecoding(phase: phase, bytes: bytes, url: url)
             }
             return found ? .readable : .missing
-        } catch { return .unreadable(error.localizedDescription) }
+        } catch { return .unreadable(error is DecodingError ? String(describing: error) : error.localizedDescription, PhaseReadFailure(error)) }
     }
 
     /// Whether `read` will find no document, without opening one.
@@ -36,6 +69,13 @@ enum PhaseArtifactReadState: Sendable, Equatable {
         do {
             guard let paths = try documentPaths(phase: phase, dataRoot: dataRoot) else { return false }
             return try !paths.contains { try exists($0, dataRoot: dataRoot) }
+        } catch { return false }
+    }
+
+    /// Whether a document is saved for the phase, without opening it.
+    static func hasDocument(phase: String, dataRoot: URL) -> Bool {
+        do {
+            return try documentPaths(phase: phase, dataRoot: dataRoot)?.contains { try exists($0, dataRoot: dataRoot) } ?? false
         } catch { return false }
     }
 

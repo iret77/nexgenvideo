@@ -5,7 +5,8 @@ struct GenerationView: View {
     let workspace: EditorViewModel.WorkspaceFocus
     private let suppliedServices: GenerationPanelServices?
     private var services: GenerationPanelServices {
-        suppliedServices ?? (WorkspaceUIAcceptance.isRequested ? editor.generationPanelServicesOverride : nil) ?? .live
+        (suppliedServices ?? (WorkspaceUIAcceptance.isRequested ? editor.generationPanelServicesOverride : nil) ?? .live)
+            .scoped(to: editor)
     }
 
     init(maxPanelHeight: Double, workspace: EditorViewModel.WorkspaceFocus, services: GenerationPanelServices? = nil) {
@@ -255,7 +256,8 @@ struct GenerationView: View {
         switch selectedType {
         case .video:
             [GenerationTaskInference.video(startFrame: firstFrame != nil, endFrame: lastFrame != nil,
-                                           references: !allRefs.isEmpty, sourceVideo: sourceVideo != nil)]
+                                           references: !allRefs.isEmpty, sourceVideo: sourceVideo != nil,
+                                           operation: selectedVideoInputPolicy?.sourceOperation)]
         case .image:
             [GenerationTaskInference.image(mask: seededImageOptions?.imageMaskAssetId != nil,
                                            references: !imageReferences.isEmpty)]
@@ -281,7 +283,7 @@ struct GenerationView: View {
         guard ProjectModelRouting.isRoutedPreference(
             currentModelId, for: requestTasks, offered: ids.filter { isUsable($0) },
             preferences: editor.projectModelPreferences, state: preferences.state,
-            isEnabled: { preferences.isEnabled($0) }
+            isEnabled: services.isEnabled
         ) else { return }
         pickedModelTypes.remove(selectedType)
     }
@@ -292,7 +294,7 @@ struct GenerationView: View {
         let preferences = services.preferences
         guard let id = ProjectModelRouting.routedModelID(
             for: requestTasks, offered: ids.filter { isUsable($0) }, preferences: editor.projectModelPreferences,
-            state: preferences.state, isEnabled: { preferences.isEnabled($0) }
+            state: preferences.state, isEnabled: services.isEnabled
         ) else { return nil }
         return ids.firstIndex(of: id)
     }
@@ -354,9 +356,8 @@ struct GenerationView: View {
     private func enabledIndex(_ current: Int, in ids: [String]) -> Int {
         if ids.indices.contains(current), isUsable(ids[current]) { return current }
         if let firstUsable = ids.firstIndex(where: { isUsable($0) }) { return firstUsable }
-        let prefs = services.preferences
-        if ids.indices.contains(current), prefs.isEnabled(ids[current]) { return current }
-        return ids.firstIndex { prefs.isEnabled($0) } ?? (ids.indices.contains(current) ? current : 0)
+        if ids.indices.contains(current), services.isEnabled(ids[current]) { return current }
+        return ids.firstIndex { services.isEnabled($0) } ?? (ids.indices.contains(current) ? current : 0)
     }
 
     private var trimmedPrompt: String { prompt.trimmingCharacters(in: .whitespaces) }

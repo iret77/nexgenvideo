@@ -6,12 +6,17 @@ struct ProjectReferenceImage: Equatable, Sendable {
     enum Subject: Equatable, Sendable {
         case entity(BibleEntityRef)
         case generationInput(assetID: String, sha256: String)
+        /// An image that belongs to another object, such as a shot.
+        case image(id: String, object: InspectedObject)
     }
 
     let projectHome: URL
     let path: String
     let name: String
     let subject: Subject
+    /// Where `path` starts; nil for the project's data root.
+    var dataRoot: URL? = nil
+    private var recordedSHA256: String?
 
     init(projectHome: URL, path: String, name: String, subject: Subject) {
         self.projectHome = projectHome
@@ -24,10 +29,21 @@ struct ProjectReferenceImage: Equatable, Sendable {
         self.init(projectHome: projectHome, path: path, name: name, subject: .entity(entity))
     }
 
+    /// Keeps the image's own folder, recorded bytes if there are any, and the object it belongs to.
+    init(_ image: ProductionImage) {
+        let subject: Subject = switch image.object {
+        case .entity(let entity)?: .entity(entity)
+        case let object: .image(id: image.id, object: object ?? .projectReference(image.id))
+        }
+        self.init(projectHome: image.home, path: image.path, name: image.title, subject: subject)
+        dataRoot = image.root
+        recordedSHA256 = image.sha256
+    }
+
     var id: String {
         switch subject {
         case .entity(let entity): "reference:\(projectHome.path):\(entity.compositeID):\(path)"
-        case .generationInput(let assetID, _): "reference:\(projectHome.path):\(assetID):\(path)"
+        case .generationInput(let id, _), .image(let id, _): "reference:\(projectHome.path):\(id):\(path)"
         }
     }
 
@@ -35,11 +51,12 @@ struct ProjectReferenceImage: Equatable, Sendable {
         switch subject {
         case .entity(let entity): .entity(entity)
         case .generationInput(let assetID, _): .projectReference(assetID)
+        case .image(_, let object): object
         }
     }
 
     var expectedSHA256: String? {
-        if case .generationInput(_, let sha256) = subject { sha256 } else { nil }
+        if case .generationInput(_, let sha256) = subject { sha256 } else { recordedSHA256 }
     }
 
     var kindLabel: String {

@@ -83,8 +83,15 @@ shot needs at least one planned moment. Shot List adds `compile_storyboard_sketc
 `assign_storyboard_sketch`, `generate_image` and `prepare_generation_batch` for sketches of those
 moments; `generate_image` accepts only a compiled sketch request there. An assigned sketch is written to
 `storyboard/sketch-assignments.v1.json`, which no phase lineage reads, so the approved Storyboard, Shot
-Planning and Bible stay valid. A generated sketch never replaces an image the user chose. Shot List
-approval requires a verified sketch for every Storyboard moment.
+Planning and Bible stay valid. A generated sketch never replaces an image the user chose, nor a damaged
+image that nothing shows to be generated. Shot List approval requires a verified sketch for every Storyboard moment.
+
+A sketch request and its assignment record the shot's story steps and what the moment shows: its continuity
+row with the states and holders the Bible resolves. When one of them changes, the moment opens again. A request
+of an earlier build without these values is compiled again before it is sent or assigned; an assignment of an
+earlier build is judged by what it recorded, and a generated sketch also by the states and holders its request
+stated; without such evidence it stays. A sketch that cannot be read is marked at its own moment and leaves
+the rest of the Board in view.
 
 Every generated still that is not a frame gets one recorded look in `image-verdicts.v1.json`, written by
 `record_image_verdict` and bound to the project, the exact file, its request, its target and the approved
@@ -106,8 +113,11 @@ sketches, frames and videos passed their own approval, and what the user sends f
 the user's choice.
 
 The sketch pass relies on the approved Bible. `ApprovedBibleCheck` runs its full check once, away from the main
-actor, and holds until a file it read changes. Every later step of a batch, including the one right before a
-request is sent, only confirms by file stamps that nothing changed; after a change the full check runs again.
+actor, and holds until a file it read changes. Later steps only confirm by file stamps that nothing changed;
+after a change the full check runs again, and what it finds is the step's refusal. Preparing a batch confirms
+this away from the main actor before its first request and once more before the user reviews the batch, not for
+every request. When the batch is sent, each request is confirmed again right before it goes out,
+also away from the main actor.
 
 From the second run on for the same storyboard moment, shot frame, reference obligation and view, or shot
 video, a request carries `retake`: the newest result, the finding, one cause (wording, reference, model or

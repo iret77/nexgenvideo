@@ -262,6 +262,13 @@ struct GenerationAuthorization: Sendable {
     let batchItem: GenerationBatchAuthorization?
     /// A library request the user made: its failed outputs are named in the failure banner.
     var reportsFailures = false
+    /// Why the uploaded source no longer shows the cut.
+    var staleSource: (@MainActor @Sendable () -> String?)?
+
+    @MainActor
+    func requireCurrentSource() throws {
+        if let reason = staleSource?() { throw GenerationRequestError.outdated(reason) }
+    }
 
     init(
         transactionId: String?,

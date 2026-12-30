@@ -2,7 +2,8 @@ import Foundation
 import NexGenEngine
 
 enum PipelineBriefArtifactWriter {
-    static func write(_ brief: Brief, dataRoot: URL, replacingNativePatternChoice: Bool = false) throws {
+    /// Without a Bible image model ID, the one of the replaced Brief stays as long as that role does.
+    static func write(_ brief: Brief, bibleImageModelID: String? = nil, dataRoot: URL, replacingNativePatternChoice: Bool = false) throws {
         try brief.validate()
         guard let mode = Mode(rawValue: brief.projectMode) else {
             throw ToolError("brief rejected — project_mode '\(brief.projectMode)' is unsupported.")
@@ -20,6 +21,7 @@ enum PipelineBriefArtifactWriter {
         catch { throw ToolError("brief rejected — project metadata would be invalid: \(error.agentMessage)") }
         let briefURL = dataRoot.appendingPathComponent(PipelineLayout.briefFile)
         let projectURL = dataRoot.appendingPathComponent(PipelineLayout.projectFile)
+        let bibleModelID = try brief.bibleImageModel == .other ? bibleImageModelID ?? BriefBibleImageModel.read(dataRoot: dataRoot) : nil
         let previousChoice = try PipelinePatternSelectionEvidence.read(dataRoot: dataRoot)
         let choiceURL = dataRoot.appendingPathComponent(PatternRecommendationsStore.decisionPath)
         try ArtifactTransaction.perform(paths: [briefURL, projectURL, choiceURL], dataRoot: dataRoot) {
@@ -32,7 +34,7 @@ enum PipelineBriefArtifactWriter {
                         to: history.appendingPathComponent("brief-\(stamp)-\(UUID().uuidString).yaml"))
                 } catch { throw ToolError("Couldn't preserve the previous \(PipelineLayout.briefFile): \(error.agentMessage)") }
             }
-            try store.save(brief, to: PipelineLayout.briefFile)
+            try BriefBibleImageModel.yaml(brief, modelID: bibleModelID).write(to: briefURL, atomically: true, encoding: .utf8)
             try store.save(synchronized, to: PipelineLayout.projectFile)
             if previousChoice != nil, !replacingNativePatternChoice { try FileManager.default.removeItem(at: choiceURL) }
         }

@@ -330,6 +330,7 @@ final class GenerationService {
                     try PipelineProductionRouting.validateSubmission(genInput: finalGenInput,
                         binding: authorization.generationPackage?.payload.binding, target: target, references: references, editor: editor)
                 }
+                try authorization.requireCurrentSource()
                 await self.runJob(
                     placeholders: placeholders,
                     params: params,
@@ -1044,8 +1045,13 @@ final class GenerationService {
     ) async {
         let runId = String(UUID().uuidString.prefix(8))
         guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
-        do { try authorization.batchItem?.consume(authorization: authorization, editor: editor) }
-        catch {
+        do {
+            if let batchItem = authorization.batchItem {
+                let bible = try await batchItem.confirmedBible(editor: editor)
+                guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
+                try batchItem.consume(authorization: authorization, editor: editor, bible: bible)
+            }
+        } catch {
             return failBeforeSubmission(placeholders, error.localizedDescription,
                 authorization: authorization, editor: editor, onFailure: onFailure)
         }
@@ -1522,6 +1528,7 @@ final class GenerationService {
             // recognized fields and reject every job, so no fal generation ever produced an asset.
             let inputBody = try JSONSerialization.data(withJSONObject: input)
             let client = FalClient(apiKey: apiKey, session: reconciliation.session)
+            try authorization.requireCurrentSource()
             let submittedId = try await client.submit(endpoint: endpoint, inputBody: inputBody)
             requestId = submittedId
             markSubmitted(
@@ -1674,6 +1681,7 @@ final class GenerationService {
                 try await GenerationPackageInputs.requireCurrentReferences(package: package, editor: editor)
                 try authorization.projectMutationScope?.requireCurrent(editor: editor)
             }
+            try authorization.requireCurrentSource()
             Log.generation.notice(
                 "MCP submit provider=\(provider.rawValue) tool=\(tool.name) model=\(modelParam ?? "<implicit>") fields=\(arguments.keys.sorted().joined(separator: ","))"
             )
@@ -2143,10 +2151,12 @@ final class GenerationService {
         onComplete: (@MainActor (MediaAsset) -> Void)?,
         onFailure: (@MainActor () -> Void)?
     ) async {
+        recordUndelivered(resultCount: images.count, placeholders: placeholders, completedAssetIDs: [],
+            batchItem: batchItem, editor: editor)
         var finalized: [MediaAsset] = []
         for (i, placeholder) in placeholders.enumerated() {
             guard i < images.count else {
-                placeholder.generationStatus = .failed("No image for placeholder")
+                markUndelivered(placeholder)
                 continue
             }
             guard isAwaited(placeholder, editor: editor, mutationScope: mutationScope) else { continue }
@@ -2200,11 +2210,13 @@ final class GenerationService {
         guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
         keepAddresses(outputMedia.map { if case .remoteURL(let value) = $0 { value } else { nil } },
             placeholders: placeholders, completedAssetIDs: completedAssetIDs, editor: editor)
+        recordUndelivered(resultCount: outputMedia.count, placeholders: placeholders, completedAssetIDs: completedAssetIDs,
+            batchItem: batchItem, editor: editor)
         var finalized: [MediaAsset] = []
         for (index, placeholder) in placeholders.enumerated() {
             if completedAssetIDs.contains(placeholder.id) { continue }
             guard outputMedia.indices.contains(index) else {
-                placeholder.generationStatus = .failed("No media for placeholder")
+                markUndelivered(placeholder)
                 continue
             }
             guard isAwaited(placeholder, editor: editor, mutationScope: mutationScope) else { continue }
@@ -2598,6 +2610,20 @@ final class GenerationService {
         return URL(fileURLWithPath: path)
     }
 
+    /// Before the first result is saved: a job with a failed download is settled later, maybe in another session.
+    private func recordUndelivered(resultCount: Int, placeholders: [MediaAsset], completedAssetIDs: Set<String>,
+                                   batchItem: GenerationBatchAuthorization?, editor: EditorViewModel) {
+        guard let batchItem else { return }
+        let missing = placeholders.dropFirst(resultCount).map(\.id).filter { !completedAssetIDs.contains($0) }
+        do { try batchItem.recordUndelivered(missing, editor: editor) } catch {
+            Log.generation.error("undelivered results not recorded batch=\(batchItem.batchID): \(Log.detail(error))")
+        }
+    }
+
+    private func markUndelivered(_ placeholder: MediaAsset) {
+        placeholder.generationStatus = .failed(String(localized: "The provider delivered fewer results than ordered."))
+    }
+
     /// Before the first download starts, so that no delivered result depends on this session.
     private func keepAddresses(_ addresses: [String?], placeholders: [MediaAsset], completedAssetIDs: Set<String>, editor: EditorViewModel) {
         for (placeholder, address) in zip(placeholders, addresses) where !completedAssetIDs.contains(placeholder.id) {
@@ -2630,11 +2656,17 @@ final class GenerationService {
             Log.generation.notice("backend returned \(urlStrings.count) URL(s) for \(placeholders.count) placeholder(s); marking extras as failed")
         }
         keepAddresses(urlStrings, placeholders: placeholders, completedAssetIDs: completedAssetIDs, editor: editor)
+        recordUndelivered(resultCount: urlStrings.count, placeholders: placeholders, completedAssetIDs: completedAssetIDs,
+            batchItem: batchItem, editor: editor)
 
         var finalized: [MediaAsset] = []
         for (i, placeholder) in placeholders.enumerated() {
             if completedAssetIDs.contains(placeholder.id) { continue }
-            guard i < urlStrings.count, let remote = URL(string: urlStrings[i]) else {
+            guard i < urlStrings.count else {
+                markUndelivered(placeholder)
+                continue
+            }
+            guard let remote = URL(string: urlStrings[i]) else {
                 placeholder.generationStatus = .failed("No URL for placeholder")
                 continue
             }

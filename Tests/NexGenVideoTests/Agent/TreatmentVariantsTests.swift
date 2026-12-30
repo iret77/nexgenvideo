@@ -68,8 +68,27 @@ struct TreatmentVariantsTests {
     @Test func variantChoiceIsBoundToTheVisibleCards() throws {
         let recorded = try TreatmentVariants.parse(["variants": [variant("gifts", "Gifts"), variant("prisoner", "Prisoner")]], hasSong: true)
         try recorded.validateSelectionDialog(try selection([("gifts", "Gifts"), ("prisoner", "Prisoner")]))
-        let direction: [String: Any] = ["id": "direction", "label": "What should change?", "type": "text", "required": false]
-        try recorded.validateSelectionDialog(try selection([("gifts", "Gifts"), ("prisoner", "Prisoner")], then: [direction]))
+        let direction: [String: Any] = ["id": "direction", "label": "Paste your treatment here", "type": "text", "required": false]
+        let withDirection = try selection([("gifts", "Gifts"), ("prisoner", "Prisoner")], then: [direction])
+        try recorded.validateSelectionDialog(withDirection)
+        #expect(withDirection.sections.last?.label == "What should change in it?", "the host words the free line")
+        for change: [String: Any] in [["id": "treatment"], ["multiline": true], ["offersProposals": true]] {
+            #expect(throws: ToolError.self) {
+                try recorded.validateSelectionDialog(try selection([("gifts", "Gifts"), ("prisoner", "Prisoner")],
+                    then: [direction.merging(change) { _, new in new }]))
+            }
+        }
+        let options = withDirection.sections[0]
+        #expect(throws: ToolError.self, "the card's own text field is no way around the direction line") {
+            try recorded.validateSelectionDialog(AgentDialog(id: "field", title: "Pick", symbol: "film", intro: nil, costHint: nil,
+                confirmLabel: "Continue", textField: .init(placeholder: "Your treatment", multiline: false), sections: [options],
+                workflowDecision: .treatmentVariant))
+        }
+        #expect(throws: ToolError.self, "Review must not open over the cards") {
+            try recorded.validateSelectionDialog(AgentDialog(id: "projection", title: "Pick", symbol: "film", intro: nil, costHint: nil,
+                confirmLabel: "Continue", textField: nil, sections: [options], projection: .init(reviewShot: "s1"),
+                workflowDecision: .treatmentVariant))
+        }
         #expect(throws: ToolError.self) {
             try recorded.validateSelectionDialog(try selection([("gifts", "Gifts"), ("prisoner", "Prisoner")],
                 then: [direction.merging(["required": true]) { _, new in new }]))
@@ -83,6 +102,25 @@ struct TreatmentVariantsTests {
         #expect(throws: ToolError.self) {
             try recorded.validateSelectionDialog(try selection([("gifts", "Gifts"), ("prisoner", "Prisoner")], section: "variant"))
         }
+    }
+
+    @Test func aRestoredVariantChoiceOpensItsCards() throws {
+        let service = AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,
+            runtimeReadinessOverride: { .upstream("This test starts no agent runtime.") })
+        let editor = EditorViewModel(agentService: service)
+        editor.revealCockpit(.review)
+        let dialog = try selection([("gifts", "Gifts"), ("prisoner", "Prisoner")])
+        var session = ChatSession(title: "Story", messages: [AgentMessage(role: .user, blocks: [.text("Go on")])])
+        session.decision = .init(dialog: dialog, origin: .inAppChat(sessionID: session.id), draft: AgentDialogDraft(),
+            selections: [:])
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("Restored variants \(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let chat = home.appendingPathComponent(ChatSessionStore.dirName)
+        try FileManager.default.createDirectory(at: chat, withIntermediateDirectories: true)
+        try #require(ChatSessionStore.encodeSession(session)).write(to: chat.appendingPathComponent(session.id.uuidString + ".json"))
+        service.loadSessions(from: home)
+        #expect(service.pendingDialog?.id == dialog.id)
+        #expect(editor.cockpitTab == .treatment && editor.productionSelectedPhase == "treatment" && editor.workspaceFocus == .production)
     }
 
     @Test func toolSchemaRequiresLoglineAndApproach() throws {

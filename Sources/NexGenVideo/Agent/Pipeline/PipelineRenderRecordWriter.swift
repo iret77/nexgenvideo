@@ -31,6 +31,13 @@ enum PipelineRenderRecordWriter {
         let data: Data
     }
 
+    /// A further take of a shot that keeps its current render.
+    struct AlternativeTake: Sendable {
+        let entry: RenderEntry
+        let proof: RenderProofEntry
+        let routing: PipelineRenderRoutingProofEntryV1
+    }
+
     struct MutationSnapshot: Sendable {
         let publication: RenderRecordPublicationV1?
         let manifest: RenderManifest
@@ -132,6 +139,7 @@ enum PipelineRenderRecordWriter {
         preparedLastFrame: PreparedLastFrame?,
         reconciledLastFrames: [String: RenderLastFrameProofV1]? = nil,
         completedTake: PipelineRenderTakeStore.Completed? = nil,
+        alternativeTake: AlternativeTake? = nil,
         additionalArtifacts: [String: Data] = [:],
         stillShotIDs: Set<String> = [],
         expectedPublicationTransactionID: String?,
@@ -186,6 +194,16 @@ enum PipelineRenderRecordWriter {
                 )
             }
             lastFrames = reconciledLastFrames
+        } else if let alternativeTake {
+            guard preparedLastFrame == nil, completedTake?.reviewedSelection == false,
+                  alternativeTake.entry.shotId == replacingShotID,
+                  let current = manifest.entries[alternativeTake.entry.shotId], current.status == .rendered,
+                  current.output != alternativeTake.entry.output else {
+                throw PipelineRenderRecordError.invalidArtifact(
+                    "An alternative take cannot replace its shot's current render."
+                )
+            }
+            lastFrames = previousPublication?.lastFrames ?? [:]
         } else {
             guard let replacingShotID else {
                 throw PipelineRenderRecordError.invalidArtifact(
@@ -224,6 +242,9 @@ enum PipelineRenderRecordWriter {
             stillShotIDs: stillShotIDs,
             dataRoot: dataRoot
         )
+        let alternativeProvenance = try alternativeTake.map {
+            try makeAlternativeProvenance($0, manifest: manifest, dataRoot: dataRoot)
+        }
         let committedAt = currentTimestamp()
         let publication = RenderRecordPublicationV1(
             transactionID: transactionID,
@@ -268,10 +289,12 @@ enum PipelineRenderRecordWriter {
         )
         var relativeData: [(String, Data, FailurePoint)] = []
         if manifest.phase != "frames" {
-            let replaced = replacingShotID.flatMap { shotProvenance[$0] }
+            let replaced = alternativeProvenance ?? replacingShotID.flatMap { shotProvenance[$0] }
+            var takeManifest = manifest
+            if let alternativeTake { takeManifest.entries[alternativeTake.entry.shotId] = alternativeTake.entry }
             let take = try PipelineRenderTakeStore.prepare(completed: completedTake,
                 provenance: replaced?.artifact, shotProof: replaced?.proof,
-                manifest: manifest, shotID: replacingShotID, stillShotIDs: stillShotIDs, dataRoot: dataRoot)
+                manifest: takeManifest, shotID: replacingShotID, stillShotIDs: stillShotIDs, dataRoot: dataRoot)
             for item in take.files {
                 try requireSafeDataRootPath(item.path, dataRoot: dataRoot)
                 relativeData.append((item.path, item.data, .takeHistory))
@@ -315,7 +338,7 @@ enum PipelineRenderRecordWriter {
                 .renderRoutingProof
             ))
         }
-        for item in shotProvenance.values.sorted(by: {
+        for item in (Array(shotProvenance.values) + [alternativeProvenance].compactMap { $0 }).sorted(by: {
             $0.artifact.path < $1.artifact.path
         }) {
             try requireSafeDataRootPath(item.artifact.path, dataRoot: dataRoot)
@@ -1104,6 +1127,25 @@ enum PipelineRenderRecordWriter {
                 proof: shotProof,
                 data: data
             )
+        }
+        return result
+    }
+
+    private static func makeAlternativeProvenance(
+        _ take: AlternativeTake,
+        manifest: RenderManifest,
+        dataRoot: URL
+    ) throws -> EncodedShotProvenance {
+        let shotID = take.entry.shotId
+        let render = RenderManifest(project: manifest.project, phase: manifest.phase, entries: [shotID: take.entry])
+        let proof = RenderProofManifest(project: manifest.project, phase: manifest.phase, entries: [shotID: take.proof])
+        let routing = PipelineRenderRoutingProofManifestV1(project: manifest.project, phase: manifest.phase,
+            entries: [shotID: take.routing])
+        try validateArtifacts(manifest: render, proof: proof, routingProof: routing, framesManifest: nil,
+            lastFrames: [:], preparedLastFrame: nil, stillShotIDs: [], dataRoot: dataRoot)
+        guard let result = try makeShotProvenance(manifest: render, proof: proof, routingProof: routing,
+            framesManifest: nil, lastFrames: [:], stillShotIDs: [], dataRoot: dataRoot)[shotID] else {
+            throw PipelineRenderRecordError.invalidArtifact("The alternative take has no completed render.")
         }
         return result
     }

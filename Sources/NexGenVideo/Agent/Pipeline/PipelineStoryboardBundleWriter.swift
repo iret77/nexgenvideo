@@ -297,6 +297,11 @@ enum PipelineStoryboardSketchEvidence {
     }
 
     static func requireCurrent(_ proof: StoryboardSketchProofV1, _ dataRoot: URL) throws {
+        _ = try requireCurrent(proof, dataRoot, visited: [])
+    }
+
+    /// The same check, with the request that made a generated sketch, so its receipt is read only once.
+    static func requireCurrentRequest(_ proof: StoryboardSketchProofV1, _ dataRoot: URL) throws -> GenerationInput? {
         try requireCurrent(proof, dataRoot, visited: [])
     }
 
@@ -328,7 +333,7 @@ enum PipelineStoryboardSketchEvidence {
         }
     }
 
-    private static func requireCurrent(_ proof: StoryboardSketchProofV1, _ dataRoot: URL, visited: Set<String>) throws {
+    private static func requireCurrent(_ proof: StoryboardSketchProofV1, _ dataRoot: URL, visited: Set<String>) throws -> GenerationInput? {
         try proof.requireCurrentBytes(dataRoot: dataRoot)
         switch proof.source {
         case .uploaded(_, let receiptID):
@@ -350,14 +355,15 @@ enum PipelineStoryboardSketchEvidence {
             guard original.projectID == proof.projectID, original.image == originalImage else {
                 throw GateBlocked("The sketch reassignment does not preserve its original image provenance.")
             }
-            try requireCurrent(original, dataRoot, visited: visited.union([originalProof.path]))
+            _ = try requireCurrent(original, dataRoot, visited: visited.union([originalProof.path]))
         case .generated:
-            try PipelineStoryboardSketchGeneration.requireGenerated(proof, dataRoot: dataRoot)
+            return try PipelineStoryboardSketchGeneration.requireGenerated(proof, dataRoot: dataRoot)
         case .spatialDerived:
             try PipelineSpatialDerivationWriter.requireStoryboardSketch(proof, dataRoot: dataRoot)
         case .sourceFrame, .externalConfirmed:
             try PipelineStoryboardNativeMedia.requireCurrent(proof, dataRoot: dataRoot)
         }
+        return nil
     }
 
     private static func selectionPath(_ id: String) throws -> String {

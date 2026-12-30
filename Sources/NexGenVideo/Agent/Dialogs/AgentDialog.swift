@@ -559,10 +559,10 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             .map(\.shortLabel)
     }
 
-    /// Whether a question asks for a long written answer.
-    var requestsLongText: Bool {
-        textField?.multiline == true || sections.contains {
-            if case .text(true, _) = $0.kind { return true }
+    /// Whether the card asks for a written answer in any shape.
+    var requestsText: Bool {
+        textField != nil || sections.contains {
+            if case .text = $0.kind { return true }
             return false
         }
     }
@@ -745,7 +745,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             id: UUID().uuidString,
             title: display.title,
             symbol: (args["symbol"] as? String) ?? "slider.horizontal.3",
-            intro: args["intro"] as? String,
+            intro: workflowDecision == .treatmentPath ? nil : args["intro"] as? String,
             costHint: args["costHint"] as? String,
             confirmLabel: (args["confirmLabel"] as? String) ?? "Continue",
             textField: nil,
@@ -760,36 +760,93 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         return dialog
     }
 
+    /// The host words both Treatment paths, so a label can never name the other path.
+    static var treatmentPathLabels: [String: String] {
+        [
+            "agent_proposal": String(
+                localized: "treatment.path.agent_proposal",
+                defaultValue: "Develop variants for me",
+                comment: "Choice asking the AI to write treatment variants"
+            ),
+            "user_supplied": String(
+                localized: "treatment.path.user_supplied",
+                defaultValue: "Write my own",
+                comment: "Choice indicating the user brings their own treatment"
+            ),
+        ]
+    }
+
+    /// The same card with the host's current wording, also for one saved before the host worded it.
+    var withHostWording: AgentDialog {
+        let display = Self.canonicalWorkflowDisplay(title: title, sections: sections, workflowDecision: workflowDecision)
+        guard display.title != title || display.sections != sections else { return self }
+        var dialog = AgentDialog(id: id, title: display.title, symbol: symbol, intro: workflowDecision == .treatmentPath ? nil : intro,
+            costHint: costHint, confirmLabel: confirmLabel, textField: textField, sections: display.sections,
+            fileIntake: fileIntake, projection: projection, purpose: purpose, workflowDecision: workflowDecision,
+            mediaOrganization: mediaOrganization, captionRevision: captionRevision, modelChoice: modelChoice,
+            storyDecision: storyDecision, imageBatchID: imageBatchID)
+        dialog.generatedImageQuestion = generatedImageQuestion
+        return dialog
+    }
+
     private static func canonicalWorkflowDisplay(
         title: String,
         sections: [Section],
         workflowDecision: WorkflowDecision?
     ) -> (title: String, sections: [Section]) {
-        guard workflowDecision == .storyboardMode else { return (title, sections) }
-        let canonicalTitle = String(
-            localized: "storyboard.mode.title",
-            defaultValue: "Storyboard setup",
-            comment: "Title for choosing who creates storyboard step sequences"
-        )
-        let canonicalQuestion = String(
-            localized: "storyboard.mode.question",
-            defaultValue: "How should the step sequences be created?",
-            comment: "Question for choosing who creates storyboard step sequences"
-        )
-        let canonicalLabels = [
-            "agent_created": String(
-                localized: "storyboard.mode.agent_created",
-                defaultValue: "Create sequences for me",
-                comment: "Choice asking NexGenVideo to create storyboard step sequences"
-            ),
-            "user_supplied": String(
-                localized: "storyboard.mode.user_supplied",
-                defaultValue: "I'll provide sequences",
-                comment: "Choice indicating the user will provide storyboard step sequences"
-            ),
-        ]
+        let canonicalTitle: String, canonicalQuestion: String, canonicalLabels: [String: String]
+        switch workflowDecision {
+        case .treatmentPath:
+            canonicalTitle = String(
+                localized: "treatment.path.title",
+                defaultValue: "Treatment setup",
+                comment: "Title for choosing who writes the treatment"
+            )
+            canonicalQuestion = String(
+                localized: "treatment.path.question",
+                defaultValue: "Who writes the treatment?",
+                comment: "Question for choosing who writes the treatment"
+            )
+            canonicalLabels = treatmentPathLabels
+        case .storyboardMode:
+            canonicalTitle = String(
+                localized: "storyboard.mode.title",
+                defaultValue: "Storyboard setup",
+                comment: "Title for choosing who creates storyboard step sequences"
+            )
+            canonicalQuestion = String(
+                localized: "storyboard.mode.question",
+                defaultValue: "How should the step sequences be created?",
+                comment: "Question for choosing who creates storyboard step sequences"
+            )
+            canonicalLabels = [
+                "agent_created": String(
+                    localized: "storyboard.mode.agent_created",
+                    defaultValue: "Create sequences for me",
+                    comment: "Choice asking NexGenVideo to create storyboard step sequences"
+                ),
+                "user_supplied": String(
+                    localized: "storyboard.mode.user_supplied",
+                    defaultValue: "I'll provide sequences",
+                    comment: "Choice indicating the user will provide storyboard step sequences"
+                ),
+            ]
+        case .treatmentVariant:
+            // The free line beside the cards never asks for a story text.
+            let question = String(
+                localized: "treatment.variant.direction",
+                defaultValue: "What should change in it?",
+                comment: "Optional question for changes to the chosen story variant"
+            )
+            return (title, sections.map { section in
+                guard section.id == TreatmentVariants.directionID, case .text = section.kind else { return section }
+                return Section(id: section.id, label: question, kind: section.kind,
+                    allowsCustom: section.allowsCustom, required: section.required)
+            })
+        default: return (title, sections)
+        }
         let canonicalSections = sections.map { section in
-            guard section.id == "storyboard_mode",
+            guard section.id == workflowDecision?.rawValue,
                   case .choices(let options, let multiSelect) = section.kind else {
                 return section
             }
@@ -833,6 +890,52 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         sections.contains { section in
             guard case .choices(let options, _) = section.kind else { return false }
             return !options.isEmpty && options.allSatisfy { $0.mediaRef != nil }
+        }
+    }
+
+    /// The media IDs of every image this question offers as an answer.
+    var imageChoices: [String] { sections.flatMap { $0.kind.options ?? [] }.compactMap(\.mediaRef) }
+
+    var showsImages: Bool { generatedImageQuestion != nil || !imageChoices.isEmpty }
+
+    /// The same card without its images and answers, for as long as the images cannot be shown.
+    func withholdingImages(intro: String) -> AgentDialog {
+        AgentDialog(id: id, title: title, symbol: symbol, intro: intro, costHint: nil,
+            confirmLabel: String(localized: "Let AI Check"), textField: nil, sections: [])
+    }
+
+    /// What the agent learns when this question's images need a check before the user can see them.
+    func lookHandover(_ request: String) -> String {
+        if let batchID = generatedImageQuestion?.batchID ?? imageBatchID {
+            return "The image question for batch \(batchID) is still open and nothing was decided: use none of its images as a reference and "
+                + "regenerate none. \(request) Then present show_dialog with that imageBatchID."
+        }
+        let questions = sections.map { section in
+            let options = (section.kind.options ?? []).map { $0.label + ($0.mediaRef.map { " (media \($0))" } ?? "") }
+            return section.label + (options.isEmpty ? "" : " [" + options.joined(separator: "; ") + "]")
+        }
+        return "The question \u{201C}\(title)\u{201D} is still open and nothing was decided: do not answer it yourself. \(request) "
+            + "Then ask it again with show_dialog: " + questions.joined(separator: " ")
+    }
+
+    /// What the agent learns when the user closes this card without an answer.
+    var dismissalMessage: String {
+        if let batchID = generatedImageQuestion?.batchID ?? imageBatchID {
+            return "The user closed the image question without deciding. The images of batch \(batchID) still wait for that decision: none is kept or "
+                + "rejected, so use none as a reference and regenerate none. Say in one sentence that the decision is open, and present show_dialog "
+                + "with that imageBatchID again before any step that needs these images."
+        }
+        return switch purpose {
+        case .mediaOrganization: "The user dismissed the media organization proposal. Do not propose it again unless the user asks."
+        case .modelChoice:
+            "The user dismissed the model choice. Use the model list_models returns first and do not propose a model again unless the user asks."
+        case .captionRevision:
+            "The user dismissed the caption revision proposal. This task is complete; do not change the timeline or propose again unless asked."
+        case .storyDecision:
+            "The user closed \u{201C}\(title)\u{201D} because the answer could not be saved. The question is still open and nothing was recorded: do not "
+                + "answer it yourself and do not request the approval. The app asks again with the next write_shot_planning_draft."
+        case .chatClarification, .workflowIntake, .generationIntent:
+            "The user dismissed the \u{201C}\(title)\u{201D} dialog without answering. Ask in prose or move on."
         }
     }
 

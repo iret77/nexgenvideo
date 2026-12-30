@@ -77,7 +77,7 @@ struct ProductionBibleGateTests {
         try FileManager.default.createDirectory(at: beside.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.moveItem(at: root.appendingPathComponent(look), to: beside)
         harness.reset()
-        await harness.prepareApprovedBible(tool: .prepareGenerationBatch, dataRoot: root, declaredBinding: editor.declaredPluginBinding,
+        try await harness.prepareApprovedBible(tool: .prepareGenerationBatch, dataRoot: root, declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract)
         let prepared = try #require(harness.bibleCheck)
         for tool in Self.sketchTools {
@@ -89,7 +89,14 @@ struct ProductionBibleGateTests {
         #expect(!url.path.hasPrefix(root.standardizedFileURL.path + "/"))
         let bytes = try Data(contentsOf: url)
         try Data("changed".utf8).write(to: url)
+        // A step that just confirmed the Bible does not read its files again.
+        #expect(try harness.guardCurrentPhaseWork(tool: .generateImage, dataRoot: root, declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract, confirmed: prepared) == "shotlist")
         #expect(refusal(.generateImage, context) != nil)
+        #expect(harness.bibleCheck == nil)
+        // The check away from the main actor passes its finding on.
+        await #expect { try await harness.prepareApprovedBible(tool: .generateImage, dataRoot: root, declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract) } throws: { ($0 as? ToolError)?.kind == .reviewChangedSource }
         #expect(harness.bibleCheck == nil)
         try bytes.write(to: url)
         #expect(try guardedPhase(.generateImage, context) == "shotlist")

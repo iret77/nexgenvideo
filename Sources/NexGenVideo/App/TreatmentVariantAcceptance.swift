@@ -4,7 +4,12 @@ import NexGenEngine
 /// Treatment variants are chosen from cards in the actual Treatment workspace, never from bare dialog labels.
 @MainActor
 enum TreatmentVariantAcceptance {
-    static func run(context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver) async throws {
+    /// Closes the document, opens the same package again and moves the driver to its window.
+    typealias Reopening = @MainActor () async throws -> ProductionPlanningAcceptanceFixture.Context
+
+    /// Returns the reopened project; the document of `context` is closed.
+    static func run(context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver,
+                    reopening: Reopening) async throws -> ProductionPlanningAcceptanceFixture.Context {
         let editor = context.editor
         let service = editor.agentService
         let window = driver.window
@@ -18,9 +23,20 @@ enum TreatmentVariantAcceptance {
         guard let path = service.pendingDialog, path.workflowDecision == .treatmentPath else {
             throw GateBlocked("The Treatment path choice was not presented.")
         }
-        service.submitDialog(path, result: AgentDialogResult(selectedLabels: ["treatment_path": ["Create variants for me"]],
+        let ownWords = "Keep it close to the lyrics"
+        service.submitDialog(path, result: AgentDialogResult(selectedLabels: [:], toggles: [:], direction: "",
+            customValues: ["treatment_path": ownWords]))
+        try await driver.wait("Treatment path answered in own words") { service.pendingDialog == nil && service.submittingDialogID == nil && !service.isStreaming }
+        let ownWordsTextRefusal = try await refusal(singleLineTextDialog, context: context)
+        try await present(pathDialog, context: context)
+        guard let asked = service.pendingDialog, let label = AgentDialog.treatmentPathLabels["agent_proposal"],
+              asked.sections.first?.kind.options?.first?.label == label else {
+            throw GateBlocked("The host did not word the Treatment path choice.")
+        }
+        service.submitDialog(asked, result: AgentDialogResult(selectedLabels: ["treatment_path": [label]],
             toggles: [:], direction: "", selectedOptionIDs: ["treatment_path": ["agent_proposal"]]))
         try await driver.wait("Treatment path answered") { service.pendingDialog == nil && service.submittingDialogID == nil && !service.isStreaming }
+        let textRefusal = try await refusal(singleLineTextDialog, context: context)
 
         let blindDialog = try await refusal(bareLabelDialog, context: context)
         let unrecordedDialog = try await refusal(variantDialog(titles: variants.map { $0["title"] as! String }), context: context)
@@ -41,13 +57,30 @@ enum TreatmentVariantAcceptance {
         }
         let saved = DataRootResolver.dataRoot(of: context.packageURL).flatMap { try? TreatmentVariants.load(dataRoot: $0) }
         guard saved == recorded else { throw GateBlocked("Saving the project lost the recorded story variants.") }
-        editor.pipelineAgentHarness.reset()
-        guard let pending = service.pendingDialog else { throw GateBlocked("The variant dialog disappeared before its choice.") }
-        try editor.pipelineAgentHarness.guardAgentDecision(pending, editor: editor)
-        await editor.refreshEngineState()
-        try await requireCards(recorded, driver: driver, window: window, label: "story variant cards after resume")
-
         let chosen = recorded.variants[1]
+        let projectID = editor.projectId
+        let reopened = try await reopen(recorded, driver: driver, with: reopening)
+        guard reopened.document !== context.document, reopened.packageURL == context.packageURL, reopened.editor.projectId == projectID else {
+            throw GateBlocked("The Treatment acceptance did not reopen the same project.")
+        }
+        try await choose(chosen, service: reopened.editor.agentService, driver: driver)
+        guard try recorded.isChosen(in: PhaseDecisionLedger.current(phase: "treatment", dataRoot: reopened.dataRoot)) else {
+            throw GateBlocked("The reopened project did not keep the chosen story variant.")
+        }
+        try driver.record("treatment variants chosen in the workspace", fields: [
+            "variants": recorded.variants.map(\.id), "chosen": chosen.id, "reopenedProject": projectID ?? "",
+            "ownWordsTextRefusal": ownWordsTextRefusal, "agentPathTextRefusal": textRefusal,
+            "blindDialogRefusal": blindDialog, "unrecordedDialogRefusal": unrecordedDialog,
+            "mismatchedDialogRefusal": mismatchedDialog, "savedVariantsSHA256": try FileDigest.sha256(
+                of: TreatmentVariants.url(dataRoot: reopened.dataRoot)),
+        ])
+        return reopened
+    }
+
+    private static func choose(_ chosen: TreatmentVariants.Variant, service: AgentService,
+                               driver: ProductionVisualSourcesDriver) async throws {
+        let window = driver.window
+        guard let pending = service.pendingDialog else { throw GateBlocked("The variant dialog disappeared before its choice.") }
         let messagesBeforeChoice = service.messages.count
         try await driver.click("treatment.variant.choose." + chosen.id, in: window)
         try await driver.wait("story variant selected without confirming") {
@@ -66,12 +99,23 @@ enum TreatmentVariantAcceptance {
                     return false
                 }) == true
         }
-        try driver.record("treatment variants chosen in the workspace", fields: [
-            "variants": recorded.variants.map(\.id), "chosen": chosen.id,
-            "blindDialogRefusal": blindDialog, "unrecordedDialogRefusal": unrecordedDialog,
-            "mismatchedDialogRefusal": mismatchedDialog, "savedVariantsSHA256": try FileDigest.sha256(
-                of: TreatmentVariants.url(dataRoot: context.dataRoot)),
-        ])
+    }
+
+    /// Reopens the same project and requires the variants, their open choice and the chosen path as they were saved.
+    private static func reopen(_ recorded: TreatmentVariants, driver: ProductionVisualSourcesDriver,
+                               with reopening: Reopening) async throws -> ProductionPlanningAcceptanceFixture.Context {
+        let context = try await reopening()
+        let editor = context.editor
+        await editor.refreshEngineState()
+        guard try TreatmentVariants.load(dataRoot: context.dataRoot) == recorded,
+              try editor.pipelineAgentHarness.openTreatmentPath(dataRoot: context.dataRoot) == .agentProposal,
+              let pending = editor.agentService.pendingDialog, pending.workflowDecision == .treatmentVariant else {
+            throw GateBlocked("Reopening the project lost the story variants, their open choice or the chosen Treatment path.")
+        }
+        try editor.pipelineAgentHarness.guardAgentDecision(pending, editor: editor)
+        try await requireCards(recorded, driver: driver, window: driver.window, label: "story variant cards in the reopened project")
+        try driver.capture("treatment-variant-cards-reopened", target: driver.window)
+        return context
     }
 
     private static func recordTechnique(context: ProductionPlanningAcceptanceFixture.Context,
@@ -157,6 +201,11 @@ enum TreatmentVariantAcceptance {
         "sections": [["id": "treatment_path", "label": "Who develops the treatment?", "type": "choices", "allowsCustom": true,
             "options": [["id": "agent_proposal", "label": "Create variants for me"],
                         ["id": "user_supplied", "label": "I will supply a treatment"]]]],
+    ]
+
+    private static let singleLineTextDialog: [String: Any] = [
+        "title": "Your treatment",
+        "sections": [["id": "treatment", "label": "What is your treatment?", "type": "text"]],
     ]
 
     private static let bareLabelDialog: [String: Any] = [

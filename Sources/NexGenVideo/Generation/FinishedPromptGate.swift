@@ -77,6 +77,13 @@ enum FinishedPromptGate {
                 review.readingTasks.append((finding.isCertain ? "" : "The words alone do not settle this, read it: ") + result.line)
             }
         }
+        // A plan steers the camera and a still has none, so a movement of unclear origin matters in both.
+        if isStill || own == nil {
+            review.readingTasks += ProductionPromptPolicy.movementsToRead(in: prompt).map {
+                "The words alone do not settle this, read it: “\($0)”. A person or an object must be moving here, not the camera. "
+                    + "If the camera moves, change the text."
+            }
+        }
         if isStill { addStillChecks(prompt, own: own, modelID: modelID, content: content, to: &review) }
         return review
     }

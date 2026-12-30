@@ -82,13 +82,13 @@ extension ProjectPluginSettings {
         case .absent:
             switch bindingResolution(projectURL: projectURL) {
             case .bound: return
-            case .unreadable: throw ProjectFormatSettingsUnavailableError()
+            case .unreadable: throw ProjectFormatSettingsUnavailableError(operation: .open)
             case .absent: if holdsProductionData(projectURL) { throw UnsupportedProductionError() }
             }
-        case .unreadable: throw ProjectFormatSettingsUnavailableError()
+        case .unreadable: throw ProjectFormatSettingsUnavailableError(operation: .open)
         case .bound(let binding):
             guard binding == .current, case .absent = bindingResolution(projectURL: projectURL) else {
-                throw ProjectFormatSettingsUnavailableError(problem: "declare an unavailable or conflicting production workflow")
+                throw ProjectFormatSettingsUnavailableError(problem: "declare an unavailable or conflicting production workflow", operation: .open)
             }
         }
     }

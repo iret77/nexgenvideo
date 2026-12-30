@@ -5,11 +5,12 @@ import NexGenEngine
 enum PipelineRenderReviewWriter {
     static let nativeCaptureLabel = "Prepare render review"
 
-    static func waitForNativeCapture(editor: EditorViewModel, root: URL) async throws {
+    /// `owner` is the chat whose Stop releases this wait; the capture itself runs on.
+    static func waitForNativeCapture(editor: EditorViewModel, root: URL, owner: UUID? = nil) async throws {
         let coordinator = editor.pipelinePhaseRunCoordinator
         let generation = editor.openWorkingCopyGeneration
         while coordinator.activeMutation(projectRoot: root) == nativeCaptureLabel {
-            await coordinator.waitUntilIdle(projectRoot: root)
+            try await coordinator.waitUntilMutationEnds(projectRoot: root, owner: owner)
             try Task.checkCancellation()
             guard editor.openWorkingCopyGeneration == generation,
                   editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) == root else {

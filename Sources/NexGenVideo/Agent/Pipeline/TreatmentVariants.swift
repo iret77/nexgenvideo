@@ -23,6 +23,8 @@ struct TreatmentVariants: Codable, Equatable, Sendable {
     static let relativePath = "treatment/variants.json"
     static let toolName = "record_story_variants"
     static let sectionID = "treatment_variant"
+    /// The optional line beside the choice; the host words it.
+    static let directionID = "direction"
     static let minVariants = 2
     static let maxVariants = 3
     static let maxIDLength = 32
@@ -103,7 +105,7 @@ struct TreatmentVariants: Codable, Equatable, Sendable {
     func validateSelectionDialog(_ dialog: AgentDialog) throws {
         guard dialog.workflowDecision == .treatmentVariant,
               dialog.fileIntake == nil,
-              !dialog.requestsLongText,
+              dialog.textField == nil,
               dialog.sections.count == 1 || (dialog.sections.count == 2 && Self.isDirection(dialog.sections[1])),
               let section = dialog.sections.first,
               section.id == Self.sectionID,
@@ -113,15 +115,28 @@ struct TreatmentVariants: Codable, Equatable, Sendable {
               options.map(\.id) == variants.map(\.id),
               options.map(\.label) == variants.map(\.title) else {
             throw ToolError(
-                "The story variant dialog must start with one single-select treatment_variant section with Other enabled; only one optional single-line text section for the user's direction may follow. Its options are exactly the recorded variants, in order: "
+                "The story variant dialog must start with one single-select treatment_variant section with Other enabled; only one optional single-line text section with id direction may follow. Its options are exactly the recorded variants, in order: "
                     + variants.map { "\($0.id) “\($0.title)”" }.joined(separator: ", ")
                     + ". Record changed variants with \(Self.toolName) first."
             )
         }
+        // A projection would open another workspace over the cards.
+        guard dialog.projection.isEmpty else {
+            throw ToolError("The story variant dialog opens beside its cards in the Treatment workspace. Leave out projection.")
+        }
+    }
+
+    /// The user picked one of these cards, or answered this choice in their own words.
+    func isChosen(in answers: [PhaseDecisionLedger.Answer]) -> Bool {
+        guard let answer = answers.last(where: { $0.sectionID == Self.sectionID }),
+              answer.optionIDs == variants.map(\.id).sorted() else { return false }
+        return answer.selectedOptionIDs.isEmpty
+            ? !answer.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            : Set(answer.selectedOptionIDs).isSubset(of: variants.map(\.id))
     }
 
     private static func isDirection(_ section: AgentDialog.Section) -> Bool {
-        guard case .text = section.kind else { return false }
+        guard section.id == directionID, case .text(multiline: false, offersProposals: false) = section.kind else { return false }
         return !section.required
     }
 

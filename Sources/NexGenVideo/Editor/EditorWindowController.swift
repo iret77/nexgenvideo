@@ -97,9 +97,12 @@ final class EditorWindowController: NSWindowController, NSWindowDelegate {
         }
     }
 
+    /// Space and Return belong to a focused thumbnail; every other shortcut stays with the editor.
+    static func opensFocusedThumbnail(_ keyCode: UInt16) -> Bool { keyCode == 49 || keyCode == 36 }
+
     private func handleKeyDown(_ event: NSEvent) -> Bool {
         if editorViewModel.productionImagePresentation?.isCurrent(editorViewModel) == true
-            || editorViewModel.focusedImageThumbnail != nil { return false }
+            || (editorViewModel.focusedImageThumbnail != nil && Self.opensFocusedThumbnail(event.keyCode)) { return false }
         if event.keyCode == 6, event.modifierFlags.contains(.command), !isTextInputFocused,
            (editorViewModel.isProjectEditingPaused || PipelineLedgerWriter.isRestoring(editor: editorViewModel)) { return true }
         if !canRouteEditorCommands || isTextInputFocused || window?.firstResponder is NSControl {

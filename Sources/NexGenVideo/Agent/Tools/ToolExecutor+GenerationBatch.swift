@@ -126,13 +126,17 @@ extension ToolExecutor {
             throw ToolError("Finish the current native decision or generation before preparing a batch.")
         }
         let scope = try GenerationProjectMutationScope(projectHome: home, editor: editor)
+        let collector = GenerationBatchPreparation()
+        collector.bible = try await confirmBible(editor)
+        defer { collector.bible = nil }
+        try scope.requireCurrent(editor: editor)
         let sketchRequests = entries.compactMap { entry -> [String: Any]? in
             guard entry["tool"] as? String == ToolName.generateImage.rawValue,
                   let request = entry["request"] as? [String: Any], request.string("storyboardCompileReceipt") != nil else { return nil }
             return request
         }
         if !sketchRequests.isEmpty {
-            let sketchPhase = try imageRequestPhase(editor: editor)
+            let sketchPhase = try GenerationBatchPreparation.$current.withValue(collector) { try imageRequestPhase(editor: editor) }
             try Self.requireIndependentSketches(sketchRequests.compactMap {
                 try storyboardSketchRequest($0, phase: sketchPhase, editor: editor)?.selection
             })
@@ -144,8 +148,9 @@ extension ToolExecutor {
         let imageRequests = entries.compactMap { entry in
             entry["tool"] as? String == ToolName.generateImage.rawValue ? entry["request"] as? [String: Any] ?? [:] : nil
         }
-        var storyRequests = try await checkStoryRequests(imageRequests, editor: editor)
-        let collector = GenerationBatchPreparation()
+        var storyRequests = try await GenerationBatchPreparation.$current.withValue(collector) {
+            try await checkStoryRequests(imageRequests, editor: editor)
+        }
         var items: [GenerationBatch.Item] = []
         var recoveries: [String: GenerationBatchRecovery] = [:]
         var phase: String?
@@ -193,6 +198,9 @@ extension ToolExecutor {
                     recoveries[itemID] = prepared.recovery
                 }
             }
+            collector.bible = nil
+            _ = try await confirmBible(editor)
+            try scope.requireCurrent(editor: editor)
             let batch = try GenerationBatch(payload: .init(nonce: nonce, projectKey: projectKey, phase: phase,
                 items: items, requestSHA256: requestHash))
             if let root = DataRootResolver.dataRoot(of: home) {

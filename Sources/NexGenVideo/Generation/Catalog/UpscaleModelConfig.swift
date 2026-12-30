@@ -58,9 +58,9 @@ struct UpscaleModelConfig: Identifiable, Sendable {
     static var allIds: Set<String> { Set(allModels.map(\.id)) }
 
     @MainActor
-    static func models(for type: ClipType) -> [UpscaleModelConfig] {
+    static func models(for type: ClipType, in project: EditorViewModel) -> [UpscaleModelConfig] {
         availableModels(in: allModels, for: type,
-                        isEnabled: ModelPreferences.shared.isEnabled,
+                        isEnabled: { ModelPreferences.shared.isEnabled($0, in: project) },
                         canRun: { GenerationProvider.canRun(modelId: $0) })
     }
 
@@ -74,9 +74,10 @@ struct UpscaleModelConfig: Identifiable, Sendable {
     @MainActor
     static func selections(
         for asset: MediaAsset,
-        effectiveDuration: Double? = nil
+        effectiveDuration: Double? = nil,
+        in project: EditorViewModel
     ) -> [UpscaleSelection] {
-        models(for: asset.type).flatMap {
+        models(for: asset.type, in: project).flatMap {
             $0.selections(
                 sourceType: asset.type,
                 sourceWidth: asset.sourceWidth,

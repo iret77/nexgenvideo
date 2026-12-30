@@ -13,6 +13,7 @@ struct ProductionReferenceRoleTests {
     private final class Providers {
         var catalog = ModelCatalog()
         var activation = ProviderActivation(active: [.init(provider: .fal, transport: .api)])
+        var priced: [GenerationPricingInput] = []
 
         init() { catalog.load(entries: ModelCatalog.launchEntries) }
     }
@@ -35,14 +36,7 @@ struct ProductionReferenceRoleTests {
         let context = project.context
         defer { context.document.close() }
         try await Planning.run("write_shotlist", args: arguments(project, modelID: Self.modelID), in: context)
-        try await Planning.approve("shotlist", in: context)
-        try await Planning.prepareImportedSanity(in: context)
-        try await Planning.approve("sanity", in: context)
-        try await Planning.prepareEmptyFrames(in: context)
-        try await Planning.approve("frames", in: context)
-        let review = try await Planning.captureReview(in: context)
-        _ = try await PipelineRenderReviewWriter.recordNativeReview(snapshot: review, findings: [], editor: context.editor)
-        try await Planning.approve("render_review", in: context)
+        try await approveUpToRender(in: context)
 
         let next = try await Planning.run("next_render_shot", args: ["phase": "final"], in: context)
         let shot = try #require(JSONSerialization.jsonObject(with: Data(next.utf8)) as? [String: Any])
@@ -83,6 +77,79 @@ struct ProductionReferenceRoleTests {
         #expect(changed.contains("The capabilities of \(Self.modelID) changed after it was chosen"))
     }
 
+    /// The first resolution of this model is 480p; the Brief asks for 720p.
+    @Test func aPlannedVideoIsSubmittedAndPricedAtTheResolutionOfTheBrief() async throws {
+        if !ModelCatalog.shared.video.contains(where: { $0.id == Self.modelID }) { ModelCatalog.shared.load(entries: ModelCatalog.launchEntries) }
+        let project = try await makeProject()
+        let context = project.context, editor = context.editor, root = context.dataRoot
+        defer { context.document.close() }
+        let candidates = project.providers.catalog.productionRouteCandidates(activation: project.providers.activation)
+        #expect(candidates.first(where: { $0.modelID == Self.modelID })?.target?.binding?.resolvedVideoCapabilities?.resolutions?.first == "480p")
+        let lower = await project.refusal("write_shotlist", try arguments(project, modelID: Self.modelID, resolution: "480p"))
+        #expect(lower.contains("The shot orders 480p; the Brief asks for 720p."), "\(lower)")
+        try await Planning.run("write_shotlist", args: arguments(project, modelID: Self.modelID, resolution: nil), in: context)
+        let written = try ProductionPlanningLineageV2.projection(dataRoot: root)
+        #expect(written.shots.allSatisfy { $0.generationRequirement?.resolution == "720p" })
+
+        // An older plan names no resolution. Writing it again keeps it, so its takes stay valid.
+        let shotID = try #require(written.shots.first?.id)
+        func settle(_ resolution: String?) async throws -> ProductionPlanProjectionV1 {
+            let snapshot = try await PipelineProductionPlanWriter.readCandidateSnapshot(shotID: shotID, editor: editor, candidateProvider: { candidates })
+            let current = snapshot.currentChange
+            return try await PipelineProductionPlanWriter.applyNative(.init(delivery: current.delivery, candidateID: current.candidateID,
+                modeID: current.modeID, conditioning: current.conditioning, nativeDurationTicks: current.nativeDurationTicks,
+                sourceInTicks: current.sourceInTicks, resolution: resolution, endFrameBoundary: current.endFrameBoundary),
+                snapshot: snapshot, editor: editor, candidateProvider: { candidates })
+        }
+        // The user may choose another resolution in the technical settings.
+        #expect(try await settle("480p").shots.first?.generationRequirement?.resolution == "480p")
+        let open = try #require(try await settle(nil).shots.first?.generationRequirement)
+        #expect(open.resolution == nil)
+        let placed = try await Task.detached { try PipelineProductionPlanWriter.nativeInputs(dataRoot: root).proposal }.value
+        let inputs = candidates.map(PipelineProductionPlanWriter.CandidateInput.init)
+        #expect(try PipelineProductionPlanWriter.orderingBriefResolution(placed, candidates: inputs, brief: .res720p, kept: placed.shots) == placed)
+        #expect(try PipelineProductionPlanWriter.orderingBriefResolution(placed, candidates: inputs, brief: .res720p, kept: [])
+            .shots.first?.execution.generationRequirement?.resolution == "720p")
+
+        try await approveUpToRender(in: context)
+        let next = try await Planning.run("next_render_shot", args: ["phase": "final"], in: context)
+        let shot = try #require(JSONSerialization.jsonObject(with: Data(next.utf8)) as? [String: Any])
+        #expect(shot["shot_id"] as? String == shotID)
+        let request: [String: Any] = ["prompt": try #require(shot["compiled_prompt"] as? String),
+            "compileToken": try #require(shot["compileToken"] as? String), "shotId": shotID, "model": Self.modelID]
+        let refused = await project.refusal("generate_video", request.merging(["resolution": "480p"]) { $1 })
+        #expect(refused.contains("The shot orders 480p; the Brief asks for 720p."), "\(refused)")
+
+        let collector = GenerationBatchPreparation()
+        let prepared = await GenerationBatchPreparation.$current.withValue(collector) {
+            await context.executor.execute(name: "generate_video", args: request)
+        }
+        try #require(!prepared.isError, Comment(rawValue: ToolHarness.textOf(prepared)))
+        let package = try #require(collector.entries.first?.package)
+        let submitted = package.payload.generationInput
+        #expect(submitted.resolution == "720p")
+        #expect(try package.pricingInput().resolution == "720p")
+        #expect(project.providers.priced.map { $0.resolution } == ["720p"])
+
+        // A take ordered lower before can be repaired at the resolution of the Brief, never the other way round.
+        #expect(submitted.productionRouting != nil)
+        var earlier = submitted
+        earlier.resolution = "480p"
+        try TakeRepairPlan.validateChange(from: earlier, to: submitted, operation: .reroll)
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: submitted, to: earlier, operation: .reroll) }
+    }
+
+    private func approveUpToRender(in context: ProductionPlanningAcceptanceFixture.Context) async throws {
+        try await Planning.approve("shotlist", in: context)
+        try await Planning.prepareImportedSanity(in: context)
+        try await Planning.approve("sanity", in: context)
+        try await Planning.prepareEmptyFrames(in: context)
+        try await Planning.approve("frames", in: context)
+        let review = try await Planning.captureReview(in: context)
+        _ = try await PipelineRenderReviewWriter.recordNativeReview(snapshot: review, findings: [], editor: context.editor)
+        try await Planning.approve("render_review", in: context)
+    }
+
     @Test func theShotListRefusesARouteWithItsCause() async throws {
         let project = try await makeProject()
         defer { project.context.document.close() }
@@ -104,7 +171,7 @@ struct ProductionReferenceRoleTests {
     }
 
     private func makeProject() async throws -> Fixture {
-        let original = try await Planning.makeScript(presentation: .editorSession)
+        let original = try await Planning.makeScript(presentation: .editorSession, finalResolution: .res720p)
         let editor = original.editor, root = original.dataRoot
         do {
             let providers = Providers()
@@ -112,7 +179,11 @@ struct ProductionReferenceRoleTests {
             editor.generationBatchCoordinator.providerActivation = { providers.activation }
             let executor = ToolExecutor(editor: editor, providerActivation: { providers.activation }, modelCatalog: providers.catalog,
                 productionRouteCandidates: { providers.catalog.productionRouteCandidates(activation: $0) }, catalogReadiness: { true },
-                modelAvailability: ModelAvailabilityGate(), isModelEnabled: { _ in true })
+                modelAvailability: ModelAvailabilityGate(), isModelEnabled: { _ in true },
+                generationQuoteLoader: { _, input in
+                    providers.priced.append(input)
+                    return GenerationPackageFixture.money(0.1)
+                })
             let context = Planning.Context(document: original.document, packageURL: original.packageURL,
                 dataRoot: root, executor: executor, presentation: .editorSession)
             try await Planning.approve("script", in: context)
@@ -192,7 +263,7 @@ struct ProductionReferenceRoleTests {
                 ["path": voice, "modality": "audio", "allowed_use_ids": [CoreReferenceSemanticJobIDV1.voiceReference]]]
     }
 
-    private func arguments(_ project: Fixture, modelID: String) throws -> [String: Any] {
+    private func arguments(_ project: Fixture, modelID: String, resolution: String? = "720p") throws -> [String: Any] {
         let root = project.context.dataRoot
         let candidate = try #require(project.providers.catalog.productionRouteCandidates(activation: project.providers.activation)
             .first { $0.modelID == modelID && $0.candidate.providerActivated })
@@ -216,7 +287,7 @@ struct ProductionReferenceRoleTests {
                 generationRequirement: .init(modalityID: "video", modeIDs: [mode], visibleEntityCount: 1,
                     identityLockAssetIDs: project.assets.filter { ["hero", "lantern"].contains($0.entityID) }.map(\.id),
                     referenceDemandIDs: demands.map(\.id), duration: .init(preferredSeconds: 8, minimumSeconds: 8, maximumSeconds: 8),
-                    resolution: "720p", aspectRatio: "16:9"))
+                    resolution: resolution, aspectRatio: "16:9"))
             return .init(execution: shot, nativeDurationTicks: 8 * board.timing.timebase.ticksPerSecond,
                 sourceInTicks: board.timing.timebase.ticksPerSecond, sourceInputRange: nil, coreInputs: .init(),
                 referenceDemands: demands, selectedModelID: modelID, selectedOffering: candidate.candidate.capabilities.offering)

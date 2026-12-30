@@ -299,15 +299,30 @@ struct StoryboardSketchRequestTests {
                 shotID: "shot", momentID: moment, intentSHA256: "same", framingSHA256: "same", script: reference, compiled: reference,
                 modelID: "m", modelSource: .project, references: [], predecessorMomentIDs: [], actionsSHA256: actions)
         }
-        try PipelineStoryboardSketchGeneration.requireSameMoment(selection("a", actions: "run"), selection("a", actions: "run"))
-        #expect(throws: GateBlocked.self) {
-            try PipelineStoryboardSketchGeneration.requireSameMoment(selection("a", actions: "run"), selection("b", actions: "run"))
+        func check(_ generated: String?, _ target: String, moment: String = "a", isAssigned: Bool = false) throws {
+            try PipelineStoryboardSketchGeneration.requireSameMoment(selection("a", actions: generated), selection(moment, actions: target), isAssigned: isAssigned)
         }
-        #expect(throws: GateBlocked.self) {
-            try PipelineStoryboardSketchGeneration.requireSameMoment(selection("a", actions: "run"), selection("a", actions: "hide"))
+        try check("run", "run")
+        #expect(throws: GateBlocked.self) { try check("run", "run", moment: "b") }
+        #expect(throws: GateBlocked.self) { try check("run", "hide") }
+        // Compiled before story steps were recorded: a new assignment is refused, a sketch assigned that way stays.
+        #expect(throws: GateBlocked.self) { try check(nil, "run") }
+        try check(nil, "run", isAssigned: true)
+        #expect(throws: GateBlocked.self) { try check(nil, "run", moment: "b", isAssigned: true) }
+
+        let current = selection("a", actions: "run")
+        func isCurrent(_ value: PipelineStoryboardSketchGeneration.CompileSelection, shown: String?) -> Bool {
+            PipelineStoryboardSketchGeneration.requestIsCurrent(value, actionsSHA256: "run", shownSHA256: shown)
         }
-        // Recorded before compilations carried the story steps: the moment still has to match.
-        try PipelineStoryboardSketchGeneration.requireSameMoment(selection("a", actions: nil), selection("a", actions: "run"))
+        #expect(isCurrent(current, shown: nil))
+        // The Storyboard has rows, but the request does not say what it showed.
+        #expect(!isCurrent(current, shown: "resolved-now"))
+        #expect(!isCurrent(selection("a", actions: nil), shown: nil))
+        #expect(!isCurrent(selection("a", actions: "hide"), shown: nil))
+        var recorded = current
+        recorded.shownSHA256 = "resolved-now"
+        #expect(isCurrent(recorded, shown: "resolved-now"))
+        #expect(!isCurrent(recorded, shown: "resolved-later"))
     }
 
     @Test func aSketchReopensWhenOnlyTheHolderOfItsPropChanges() throws {
@@ -318,16 +333,88 @@ struct StoryboardSketchRequestTests {
             .init(targetID: "carry", shows: [.init(kind: .character, entityID: "cleo"), .init(kind: .character, entityID: "rex"),
                 .init(kind: .prop, entityID: "letter", holderEntityID: holder, holding: .held)])
         }
-        let cleo = try PipelineStoryboardSketchAssignments.shownSHA256(row(holder: "cleo"))
-        let rex = try PipelineStoryboardSketchAssignments.shownSHA256(row(holder: "rex"))
+        typealias Shown = PipelineStoryboardSketchAssignments.Shown
+        let canon = ContinuityCanonV1(bible: nil)
+        let cleo = try Shown(row(holder: "cleo"), canon: canon), rex = try Shown(row(holder: "rex"), canon: canon)
+        func stands(_ recorded: String?, now: Shown?) -> Bool {
+            PipelineStoryboardSketchAssignments.stands(entry(shown: recorded), moment: moment, actionsSHA256: "actions", shown: now)
+        }
         func entry(shown: String?) -> PipelineStoryboardSketchAssignments.Entry {
             .init(shotID: "shot", momentID: "carry", asset: .init(image: image, proof: image), replacedProofSHA256: nil,
                 actionsSHA256: "actions", shownSHA256: shown)
         }
-        #expect(PipelineStoryboardSketchAssignments.stands(entry(shown: cleo), moment: moment, actionsSHA256: "actions", shownSHA256: cleo))
-        #expect(!PipelineStoryboardSketchAssignments.stands(entry(shown: cleo), moment: moment, actionsSHA256: "actions", shownSHA256: rex))
-        // Assigned before the row was recorded: only text, framing and story steps decide.
-        #expect(PipelineStoryboardSketchAssignments.stands(entry(shown: nil), moment: moment, actionsSHA256: "actions", shownSHA256: rex))
+        #expect(stands(cleo.sha256, now: cleo))
+        #expect(!stands(cleo.sha256, now: rex))
+        #expect(!stands(cleo.sha256, now: nil))
+        // Recorded by a build that knew only the row: the row decides.
+        #expect(stands(cleo.rowSHA256, now: cleo))
+        #expect(!stands(cleo.rowSHA256, now: rex))
+        // Assigned before the row was recorded: text, framing and story steps decide, and what its request stated.
+        #expect(stands(nil, now: rex))
+    }
+
+    @Test func aSketchReopensWhenTheHolderOrStateComesFromTheBibleAndChangesThere() throws {
+        let row = ContinuityRowV1(targetID: "carry", shows: [.init(kind: .prop, entityID: "letter", stateID: "letter_sealed")])
+        func shown(holder: String, condition: String = "sealed") throws -> String {
+            try PipelineStoryboardSketchAssignments.Shown(row, canon: ContinuityCanonV1(bible: nil, states: [
+                .init(stateID: "letter_sealed", entityID: "letter", description: "cream envelope", condition: condition, holderEntityID: holder)])).sha256
+        }
+        #expect(try shown(holder: "cleo") == shown(holder: "cleo"))
+        #expect(try shown(holder: "cleo") != shown(holder: "rex"))
+        #expect(try shown(holder: "cleo") != shown(holder: "cleo", condition: "opened"))
+    }
+
+    @Test func anEarlierAssignmentReopensOnlyWhenItsRequestStatedAnotherStateOrHolder() throws {
+        let bible = try bible()
+        let row = ContinuityRowV1(targetID: "carry", shows: [.init(kind: .character, entityID: "cleo"),
+            .init(kind: .prop, entityID: "letter", stateID: "letter_sealed")])
+        func canon(holder: String?, condition: String = "sealed") -> ContinuityCanonV1 {
+            ContinuityCanonV1(bible: bible, states: [.init(stateID: "letter_sealed", entityID: "letter", description: "cream envelope",
+                condition: condition, holderEntityID: holder)])
+        }
+        func shown(_ canon: ContinuityCanonV1) throws -> PipelineStoryboardSketchAssignments.Shown { try .init(row, canon: canon) }
+        /// The setting a request recorded in its compiled prompt.
+        func recorded(_ stateText: String) throws -> String {
+            var value = try moment("Cleo walks away", action: "Cleo walks away", bible: bible)
+            value.stateText = stateText
+            let setting = Context.setting(value, framing: .init(scale: "wide", composition: "centered", cameraView: "eye level"), look: "ink")
+            return try ProductionCompiledPromptStore.imageSetting(ProductionCompiledPromptStore.imageIR(payload: PromptPayload(subject: "Cleo walks away", setting: setting)))
+        }
+        func text(_ canon: ContinuityCanonV1) -> String { ContinuityTextV1.lines(row.appearances(role: nil), canon: canon).joined(separator: " ") }
+        let request = try recorded(text(canon(holder: "cleo")))
+        #expect(request.contains("held by"))
+        #expect(try !shown(canon(holder: "cleo")).isContradicted(by: request))
+        #expect(try shown(canon(holder: "rex")).isContradicted(by: request))
+        #expect(try shown(canon(holder: nil)).isContradicted(by: request))
+        #expect(try shown(canon(holder: "cleo", condition: "opened")).isContradicted(by: request))
+        #expect(try shown(canon(holder: "cleo")).isContradicted(by: recorded(text(canon(holder: "cleo", condition: "sealed with wax")))))
+        #expect(try shown(canon(holder: "cleo")).isContradicted(by: recorded(text(canon(holder: nil)))))
+        // Nothing stated, or a holder name the Bible no longer has: no evidence of a change.
+        #expect(try !shown(canon(holder: "rex")).isContradicted(by: recorded("")))
+        let former = ContinuityCanonV1(bible: bible, states: [.init(stateID: "letter_sealed", entityID: "letter", description: "cream envelope",
+            condition: "sealed", holderEntityID: "former name")])
+        #expect(try !shown(canon(holder: "rex")).isContradicted(by: recorded(text(former))))
+    }
+
+    @Test func aOneTimeModelThatNoLongerRunsGivesWayInCompilationAndReservation() throws {
+        let service = AgentService(refreshBackendStatusOnInit: false), session = UUID()
+        func choice(isRunnable: (String) -> Bool) -> OneTimeModelChoice? {
+            PipelineStoryboardSketchModel.oneTimeChoice(service: service, sessionID: session, references: true, isRunnable: isRunnable)
+        }
+        service.rememberOneTimeModelChoice(.init(sessionID: session, task: .imageEdit, modelID: "off/edit"))
+        #expect(choice { _ in true }?.modelID == "off/edit")
+        #expect(choice { $0 != "off/edit" } == nil)
+        service.rememberOneTimeModelChoice(.init(sessionID: session, task: .imageConcept, modelID: "on/concept"))
+        #expect(choice { _ in true }?.task == .imageEdit)
+        #expect(choice { $0 != "off/edit" }?.task == .imageConcept)
+        #expect(PipelineStoryboardSketchModel.oneTimeChoice(service: service, sessionID: UUID(), references: true, isRunnable: { _ in true }) == nil)
+
+        // The project's own choice counts once the one-time model is off.
+        let editor = EditorViewModel(agentService: service)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("sketch-once-" + UUID().uuidString, isDirectory: true)
+        editor.setPreferredModel("on/project", for: .imageConcept)
+        #expect(PipelineStoryboardSketchModel.choice(editor: editor, sessionID: session, dataRoot: root, references: true, catalog: ModelCatalog(),
+            isRunnable: { $0 == "on/project" }) == PipelineStoryboardSketchModel.Choice(modelID: "on/project", source: .project))
     }
 
     @Test func aSketchReopensWhenAnAnchorItReferencedChanged() throws {
@@ -620,6 +707,69 @@ struct StoryboardSketchRequestTests {
         #expect(service.pendingSpendResultPhase == "storyboard")
         service.declineSpend()
         #expect(service.pendingSpendResultPhase == nil)
+    }
+
+    @MainActor private final class QuoteStep {
+        var run: (() throws -> Void)?
+    }
+
+    @Test func aBibleChangedWhileABatchIsPreparedNeverReachesTheReview() async throws {
+        let context = try await shotListProject()
+        defer { context.document.close() }
+        let editor = context.editor, root = context.dataRoot, step = QuoteStep()
+        let catalog = ModelCatalog()
+        let entries = FalModelRegistry.liveEntries(availableModelIds: ["fal-ai/nano-banana-2", "fal-ai/nano-banana-2/edit"])
+            .filter { $0.kind == .image }
+        catalog.load(entries: entries)
+        catalog.applyDiscovered(entries, for: .fal)
+        let executor = ToolExecutor(editor: editor,
+            providerActivation: { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) },
+            modelCatalog: catalog, catalogReadiness: { true }, catalogDiscoveryProgress: { .idle }, modelAvailability: ModelAvailabilityGate(),
+            isModelEnabled: { _ in true }, modelSetupChoices: { ModelSetupChoices() },
+            generationQuoteLoader: { _, _ in
+                try step.run?()
+                step.run = nil
+                return GenerationPackageFixture.money(0.1)
+            })
+        editor.setPreferredModel("fal-ai/nano-banana-2", for: .imageConcept)
+        let board = try PlanningWriterIO.sketchedStoryboard(dataRoot: root)
+        let shot = try #require(board.timing.shots.first)
+        let compiled = await executor.execute(name: "compile_storyboard_sketch", args: ["shot_id": shot.id, "moment_id": "moment-1",
+            "expected_fingerprint": board.fingerprint])
+        #expect(!compiled.isError, "\(ToolHarness.textOf(compiled))")
+        let value = try #require(try JSONSerialization.jsonObject(with: Data(ToolHarness.textOf(compiled).utf8)) as? [String: Any])
+        let request: [String: Any] = ["prompt": try #require(value["compiledPrompt"]), "compileToken": try #require(value["compileToken"]),
+            "shotId": "none", "storyboardCompileReceipt": try #require(value["storyboardCompileReceipt"]), "aspectRatio": "16:9", "numImages": 1]
+        func prepare() async -> ToolResult {
+            await executor.execute(name: "prepare_generation_batch", args: ["requestID": UUID().uuidString,
+                "items": [["tool": "generate_image", "purpose": "Shot 1, moment 1", "request": request]]])
+        }
+
+        let look = try ProjectLocalFile.resolve("production_design/refs/lighting.png", dataRoot: root), bytes = try Data(contentsOf: look)
+        step.run = { try Data("changed".utf8).write(to: look) }
+        let refused = await prepare()
+        #expect(step.run == nil, "The price was not read while the batch was prepared")
+        #expect(refused.isError)
+        #expect(editor.generationBatchCoordinator.pending == nil)
+
+        try bytes.write(to: look)
+        let prepared = await prepare()
+        #expect(!prepared.isError, "\(ToolHarness.textOf(prepared))")
+        let pending = try #require(editor.generationBatchCoordinator.pending)
+
+        // Sending: the check away from the main actor is the one that counts, so the images are not read a second time.
+        editor.generationBatchCoordinator.providerActivation = { ProviderActivation(active: [.init(provider: .fal, transport: .api)]) }
+        editor.generationBatchCoordinator.modelCatalog = catalog
+        editor.generationBatchCoordinator.decline(editor: editor)
+        _ = try await GenerationBatchStore.approve(pending, editor: editor)
+        let item = try #require(pending.payload.items.first)
+        let authorization = GenerationBatchAuthorization(batchID: pending.id, itemID: item.id)
+        _ = try await GenerationController.restoreApprovedBatchItem(authorization, editor: editor)
+        let confirmed = try #require(try await authorization.confirmedBible(editor: editor))
+        try Data("changed".utf8).write(to: look)
+        try authorization.requireQueued(package: item.package, editor: editor, bible: confirmed)
+        #expect(throws: ToolError.self) { try authorization.requireQueued(package: item.package, editor: editor) }
+        await #expect(throws: ToolError.self) { try await GenerationController.restoreApprovedBatchItem(authorization, editor: editor) }
     }
 
     @Test func aSketchOfAnEarlierMomentTextIsJudgedAndRepeatedButNotAssigned() async throws {

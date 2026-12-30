@@ -170,6 +170,25 @@ public enum MusicvideoProductionExtensionStoreV2 {
         return try sectionBindings(analysis, timing: timing)
     }
 
+    /// The mouth intervals of a sung phrase without a measured word while one of its shots is on screen.
+    /// Asked before a plan is stored, approved or paid for, never when it is read: its paid takes stay usable.
+    public static func unsungMouths(_ segment: MusicPerformanceSegmentDraftV1, analysis reference: CanonicalArtifactReferenceV1,
+                                    timing: StoryboardTimingV1, dataRoot: URL) throws -> [MusicMouthOwnershipV1] {
+        guard segment.purpose == .performedSong else { return [] }
+        let words = try loadAnalysis(reference, timing: timing, dataRoot: dataRoot).alignment?.flatMap(\.words) ?? []
+        let sung = words.filter { $0.start.isFinite && $0.end.isFinite && !$0.text.isEmpty }
+        let shots = try timing.shots.filter { segment.shotIDs.contains($0.id) }.map { shot in
+            (start: timing.timebase.seconds(for: shot.startTicks), end: timing.timebase.seconds(for: try shot.endTicks()))
+        }
+        return segment.mouthOwnership.filter { mouth in
+            !shots.contains { shot in
+                sung.contains { word in
+                    max(word.start, mouth.timelineStartSeconds, shot.start) < min(word.end, mouth.timelineEndSeconds, shot.end)
+                }
+            }
+        }
+    }
+
     public static func validate(_ value: MusicvideoProductionExtensionV2, shots: [ExecutionShotV1], timing: StoryboardTimingV1,
                                 draft: ShotPlanningDraftV1, graph: AssetGraphV1, bible: Bible, dataRoot: URL) throws {
         try PlanningValidation.require(value.schema == MusicvideoProductionExtensionV2.schemaVersion

@@ -15,6 +15,22 @@ enum GenerationTaskInference {
         return references ? .videoFromReferences : .videoFromText
     }
 
+    /// A panel request: what the selected model does with the source video decides between editing and extending it.
+    static func video(
+        startFrame: Bool,
+        endFrame: Bool,
+        references: Bool,
+        sourceVideo: Bool,
+        operation: VideoSourceOperationV1?
+    ) -> GenerationTask {
+        let extends = switch operation {
+        case .extendForward, .extendBackward: true
+        case .transform, nil: false
+        }
+        return video(startFrame: startFrame, endFrame: endFrame, references: references, sourceVideo: sourceVideo,
+                     extendsSource: extends)
+    }
+
     static func image(mask: Bool, references: Bool) -> GenerationTask {
         if mask { return .imageInpaint }
         return references ? .imageEdit : .imageConcept

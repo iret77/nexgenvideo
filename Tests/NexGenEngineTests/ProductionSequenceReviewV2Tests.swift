@@ -109,6 +109,24 @@ struct ProductionSequenceReviewV2Tests {
         }
     }
 
+    @Test func aMusicObservationCountsOnlyWhereItsShotsAreVisible() {
+        func missed(_ start: Int, _ end: Int, minimum: Double, singer: [Range<Int>] = [30..<60]) -> Bool {
+            !ProductionMusicCoverageObservationV2.outsideRequiredShots(
+                [.init(id: "mouth", visible: true, startFrame: start, endFrame: end, evidence: "The mouth is visible.")],
+                requirements: [.init(id: "mouth", roleID: "singer", shotIDs: ["singer"], checks: ["Check the mouth."], minimumContinuousSeconds: minimum)],
+                visibleFrames: ["first": [0..<30], "singer": singer, "last": [60..<90]], framesPerSecond: 30).isEmpty
+        }
+        #expect(!missed(30, 60, minimum: 1))
+        #expect(!missed(0, 90, minimum: 1))
+        #expect(!missed(59, 60, minimum: 0))
+        #expect(missed(0, 30, minimum: 0))
+        #expect(missed(60, 90, minimum: 0))
+        #expect(missed(15, 45, minimum: 1))
+        #expect(missed(0, 90, minimum: 0, singer: []))
+        #expect(missed(0, 90, minimum: 1, singer: [30..<44, 46..<62]))
+        #expect(!missed(0, 90, minimum: 1, singer: [45..<60, 30..<45]))
+    }
+
     private func fixture(adjacent: Bool = true, whole: Bool = true, findings: [SequenceReviewFindingV1] = [],
                          resolutions: [ProductionSequenceReviewV2.FindingResolution] = [], duration: Int64 = 1_200) -> (review: ProductionSequenceReviewV2, edl: ProductionSequenceEDLV2) {
         let source = ref("source", "reviews/sequence/sources/source.mov")

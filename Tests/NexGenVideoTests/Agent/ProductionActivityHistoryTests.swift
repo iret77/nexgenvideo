@@ -203,6 +203,26 @@ struct ProductionActivityHistoryTests {
     }
 
     @MainActor
+    @Test("A question the AI asks again counts every changed answer, chosen or typed")
+    func aRepeatedQuestionCountsItsAnswers() throws {
+        func message(_ title: String, answer: AgentDialogResult) throws -> AgentMessage {
+            let dialog = try AgentDialog.parse(["title": title, "sections": [["id": "ending", "label": "How does it end?", "type": "choices",
+                "options": [["id": "open", "label": "Open"], ["id": "happy", "label": "Happy"]]]]])
+            return AgentMessage(role: .user, blocks: [],
+                userPresentation: AgentService.dialogResponse(from: dialog, result: answer, phase: "brief").presentation)
+        }
+        func chosen(_ label: String) -> AgentDialogResult { .init(selectedLabels: ["ending": [label]], toggles: [:], direction: "") }
+        let typed = AgentDialogResult(selectedLabels: [:], toggles: [:], direction: "", customValues: ["ending": "He gets home."])
+        let messages = try [message("Story", answer: chosen("Open")), message("Story", answer: typed), message("Story", answer: chosen("Happy"))]
+        let answers = DecisionHistoryProjection(messages: messages).answers
+        #expect(answers.map(\.values) == [["Happy"]])
+        #expect(answers.first?.history == ["Open", "He gets home."])
+        #expect(answers.first?.userText == nil && answers.first?.userNotes.isEmpty == true)
+        let other = try DecisionHistoryProjection(messages: messages + [message("Epilogue", answer: chosen("Open"))]).answers
+        #expect(other.map(\.history.count) == [2, 0])
+    }
+
+    @MainActor
     @Test("An ordinary question with the section ID scope is kept; only the model choice scope is omitted")
     func scopeSectionIDs() throws {
         let dialog = try AgentDialog.parse(["title": "Story", "sections": [

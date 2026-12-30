@@ -134,6 +134,8 @@ enum PipelineProductionRouting {
             )
         }
         try PipelineProductionSubmissionAuthority.requireReviewed(input: genInput, binding: binding, proof: proof, editor: editor, dataRoot: dataRoot)
+        try PipelineMusicvideoProductionWriterV2.requireSungMouths(
+            projection: ProductionPlanningLineageV2.projection(dataRoot: dataRoot), shotID: proof.shotID, dataRoot: dataRoot)
         let catalog = editor.generationBatchCoordinator.modelCatalog
         let activation = editor.generationBatchCoordinator.providerActivation()
         try catalog.requireIndex(activation: activation)
@@ -141,7 +143,7 @@ enum PipelineProductionRouting {
             shotID: proof.shotID,
             dataRoot: dataRoot,
             activation: activation,
-            candidateProvider: { catalog.productionRouteCandidates(activation: $0) }
+            candidateProvider: { catalog.productionRouteCandidates(activation: $0, in: editor) }
         )
         guard selection.modelID == proof.modelID,
               selection.target == target,

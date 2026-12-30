@@ -20,6 +20,7 @@ enum EditSubmitter {
         onComplete: (@MainActor (MediaAsset) -> Void)? = nil,
         onFailure: (@MainActor () -> Void)? = nil
     ) async -> String? {
+        let services = services.scoped(to: editor)
         await services.awaitModelIndex()
         do {
             return try await submitReviewedUpscale(asset: asset, model: model, targetResolution: targetResolution,
@@ -205,6 +206,7 @@ enum EditSubmitter {
         replacementTarget: GenerationClipReplacement.Snapshot? = nil,
         services: GenerationPanelServices = .live
     ) async throws -> String? {
+        let services = services.scoped(to: editor)
         await services.awaitModelIndex()
         guard let stored = asset.generationInput else { throw RerunError.notGenerated }
         var gen = stored
@@ -575,7 +577,7 @@ enum EditSubmitter {
     // MARK: - Panel seeds
 
     /// GenerationInput for an Edit action — opens the generation panel pre-filled with the asset as source.
-    static func editSeed(for asset: MediaAsset) -> GenerationInput? {
+    static func editSeed(for asset: MediaAsset, in project: EditorViewModel) -> GenerationInput? {
         let modelId: String
         switch asset.type {
         case .video:
@@ -589,7 +591,7 @@ enum EditSubmitter {
             }) else { return nil }
             modelId = m.id
         case .image:
-            guard let m = ImageModelConfig.nanoBananaPro else { return nil }
+            guard let m = ImageModelConfig.nanoBananaPro(in: project) else { return nil }
             modelId = m.id
         case .audio, .text, .lottie, .subtitle, .document:
             return nil

@@ -190,7 +190,7 @@ struct GenerationBatchCard: View {
                                     showsDestination: projection.commonDestinationLabel == nil,
                                     isExpanded: expandedItemIDs.contains(item.id),
                                     isRecovering: editor.generationBatchCoordinator.recoveringItemIDs.contains(item.id),
-                                    routeOptions: editor.generationBatchCoordinator.routeOptions(itemID: item.id),
+                                    routeOptions: editor.generationBatchCoordinator.routeOptions(itemID: item.id, editor: editor),
                                     canEdit: controls.canEdit,
                                     runtimeEvidenceEnabled: runtimeEvidenceEnabled,
                                     focusedRemoveItemID: $focusedRemoveItemID,

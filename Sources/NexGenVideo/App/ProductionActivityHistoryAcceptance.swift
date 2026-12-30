@@ -88,6 +88,7 @@ enum ProductionActivityHistoryAcceptance {
             throw failed("The reply does not explain why Send must wait for the current task.")
         }
         try driver.visible(["agent.composer.input", "agent.composer.send", "agent.reply.blocker"], in: window)
+        try ProductionPlanningAcceptanceFixture.recordStoryChoice(in: context)
         let retry = try await runtime.perform(id: "retried-treatment", name: "write_treatment",
             args: ProductionPlanningAcceptanceFixture.treatmentArguments(), service: service)
         guard !retry.isError else { throw failed("The second actual Treatment write failed: " + text(retry)) }

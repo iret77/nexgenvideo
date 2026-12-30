@@ -36,7 +36,16 @@ extension ToolExecutor {
             result = written
         }
         guard let result else { throw ToolError("The Brief could not be published.") }
-        return result
+        guard let bound = (args["final_resolution"] as? String).flatMap(VideoResolution.init(rawValue:)),
+              let note = BriefResolutionBinding.preferenceNote(bound,
+                  model: BriefResolutionBinding.preferredModel(editor: editor, models: modelCatalog.video)) else { return result }
+        return ToolResult(content: result.content + [.text(note)], isError: false)
     }
 
+    /// Render orders nothing while the project and its approved Brief name different resolutions.
+    func requireRenderResolution(_ editor: EditorViewModel) throws {
+        guard editor.projectState?.nextPhaseName == "render",
+              let block = try BriefResolutionBinding.orderBlock(editor: editor) else { return }
+        throw ToolError("\(block) Tell the user; nothing was ordered.")
+    }
 }

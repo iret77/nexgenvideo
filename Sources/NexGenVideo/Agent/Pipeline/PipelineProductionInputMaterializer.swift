@@ -58,7 +58,7 @@ enum PipelineProductionInputMaterializer {
         let plannedRoute = try PipelineShotPlanningPromotionStore.route(for: shotID, promotion: promotion, dataRoot: root)
         guard let routeRef = promotion.routes.first(where: { $0.shotID == shotID })?.route else { throw changed() }
         let (candidate, target) = try PipelineProductionRouting.liveRoute(plannedRoute,
-            candidates: catalog.productionRouteCandidates(activation: editor.generationBatchCoordinator.providerActivation()))
+            candidates: catalog.productionRouteCandidates(activation: editor.generationBatchCoordinator.providerActivation(), in: editor))
         var assets = Dictionary(uniqueKeysWithValues: originalGraph.assets.map { ($0.path, $0) })
         var demands = originalDemand.demands
         var inputs: [CanonicalArtifactReferenceV1] = []

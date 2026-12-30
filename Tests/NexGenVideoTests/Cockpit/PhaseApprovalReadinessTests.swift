@@ -250,6 +250,32 @@ struct PhaseApprovalReadinessTests {
         #expect(model.verdict(phase: requested, rewind: false, editor: editor) == .checking)
     }
 
+    @Test("Treatment approval waits until the current version is the one on screen")
+    func treatmentApprovalFollowsTheShownVersion() throws {
+        let home = try scaffold()
+        let editor = EditorViewModel()
+        editor.projectURL = home
+        defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: home) }
+        let dataRoot = try #require(editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
+        func write(_ version: Int) throws {
+            let url = PipelineLayout.url(PipelineLayout.treatmentVersionFile(version), in: dataRoot)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("Version \(version)".utf8).write(to: url)
+        }
+        try write(1)
+        #expect(editor.shownTreatmentBlock(phase: "treatment") == nil)
+        editor.storyPanelDrafts.shownTreatment = .init(version: nil)
+        #expect(editor.shownTreatmentBlock(phase: "treatment") != nil)
+        editor.storyPanelDrafts.shownTreatment = .init(version: 1)
+        #expect(editor.shownTreatmentBlock(phase: "treatment") == nil)
+        try write(2)
+        #expect(editor.shownTreatmentBlock(phase: "treatment") != nil)
+        #expect(throws: GateBlocked.self) { try editor.requireShownTreatment(phase: "treatment") }
+        #expect(editor.shownTreatmentBlock(phase: "script") == nil)
+        editor.storyPanelDrafts.shownTreatment = .init(version: 2)
+        #expect(editor.shownTreatmentBlock(phase: "treatment") == nil)
+    }
+
     @Test("A starting check already knows whether the phase has a document")
     func startingCheckKnowsWhetherADocumentExists() async throws {
         let home = try scaffold()

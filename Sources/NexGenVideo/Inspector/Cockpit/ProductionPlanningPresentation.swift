@@ -61,15 +61,14 @@ enum ProductionPlanningPresentation {
                             analysis: analysis, sceneSpans: sceneSpans, sceneSections: sceneSections)
     }
 
-    static func sketchImages(_ snapshot: StoryboardBundleSnapshot, dataRoot: URL) throws -> [String: CGImage] {
+    /// The readable sketches by moment; one that changed or cannot be decoded is left out, so the others still show.
+    static func sketchImages(_ snapshot: StoryboardBundleSnapshot, dataRoot: URL) -> [String: CGImage] {
         var images: [String: CGImage] = [:]
         var byHash: [String: CGImage] = [:]
         for moment in snapshot.timing.shots.flatMap(\.moments) {
-            guard let asset = moment.asset, snapshot.sketchProblems[moment.id] == nil else { continue }
-            let bytes = try Data(contentsOf: ProjectLocalFile.resolve(asset.image.path, dataRoot: dataRoot))
-            guard FileDigest.sha256(of: bytes) == asset.image.sha256 else {
-                throw ToolError("A Storyboard sketch changed. Reload or replace the sketch.")
-            }
+            guard let asset = moment.asset, snapshot.sketchProblems[moment.id] == nil,
+                  let url = try? ProjectLocalFile.resolve(asset.image.path, dataRoot: dataRoot),
+                  let bytes = try? Data(contentsOf: url), FileDigest.sha256(of: bytes) == asset.image.sha256 else { continue }
             if let image = byHash[asset.image.sha256] { images[moment.id] = image; continue }
             guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
                   let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
@@ -77,9 +76,7 @@ enum ProductionPlanningPresentation {
                     kCGImageSourceCreateThumbnailWithTransform: true,
                     kCGImageSourceShouldCacheImmediately: true,
                     kCGImageSourceThumbnailMaxPixelSize: sketchPreviewPixels,
-                  ] as CFDictionary) else {
-                throw ToolError("A Storyboard sketch changed or could not be decoded. Reload or replace the sketch.")
-            }
+                  ] as CFDictionary) else { continue }
             images[moment.id] = image
             byHash[asset.image.sha256] = image
         }

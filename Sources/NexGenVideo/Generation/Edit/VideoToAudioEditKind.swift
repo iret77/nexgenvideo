@@ -66,7 +66,7 @@ enum VideoToAudioEditKind {
     @MainActor
     func model(spanSeconds: Double?, services: GenerationPanelServices = .live) -> AudioModelConfig? {
         select(in: services.catalog.audio, spanSeconds: spanSeconds,
-            isEnabled: services.preferences.isEnabled, canRun: services.canRun)
+            isEnabled: services.isEnabled, canRun: services.canRun)
     }
 
     func select(in models: [AudioModelConfig], spanSeconds: Double?,

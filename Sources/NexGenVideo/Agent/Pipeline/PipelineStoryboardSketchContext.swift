@@ -393,6 +393,8 @@ enum StoryboardSketchContext {
         }
     }
 
+    static let continuityLabel = "Continuity: "
+
     /// The setting block of the compiled prompt: place and era, everyone in frame with their appearance, props, framing.
     static func setting(_ moment: Moment, framing: StoryboardTimingV1.FramingIntent, look: String = "",
                         hasReferences: Bool = false, detail: Detail = .full) -> String {
@@ -403,7 +405,7 @@ enum StoryboardSketchContext {
             parts.append("In frame: " + description(entity, pronoun: pronoun, detail: detail))
         }
         for prop in moment.props where detail != .names { parts.append("Prop: " + description(prop, detail: detail)) }
-        if !moment.stateText.isEmpty { parts.append("Continuity: " + shortened(moment.stateText, detail: .full)) }
+        if !moment.stateText.isEmpty { parts.append(continuityLabel + shortened(moment.stateText, detail: .full)) }
         if !look.isEmpty, detail != .names { parts.append("Project look: " + shortened(look, detail: detail)) }
         if hasReferences, detail != .names {
             parts.append("Match each reference image; keep the props, positions and light of a previous sketch. Output one single full-frame image")

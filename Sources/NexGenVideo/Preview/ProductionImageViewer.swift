@@ -192,12 +192,7 @@ struct ProductionImageThumbnail: View {
         else if opensViewer {
             editor.showProductionImages(gallery, selectedID: image.id, backLabel: backLabel)
         } else {
-            if case .entity(let entity)? = image.object {
-                editor.openReferencePreview(ProjectReferenceImage(projectHome: image.home, path: image.path, name: image.title, entity: entity))
-            } else {
-                editor.openReferencePreview(ProjectReferenceImage(projectHome: image.home, path: image.path,
-                    name: image.title, subject: .generationInput(assetID: image.id, sha256: image.sha256 ?? "")))
-            }
+            editor.openReferencePreview(ProjectReferenceImage(image))
         }
     }
 }
@@ -369,9 +364,11 @@ struct ProductionImageViewer: View {
         guard fitted.width > 0, backingScale > 0 else { return 1 }
         return pixels.width / fitted.width / backingScale
     }
+    private var zoomRange: ClosedRange<CGFloat> { PreviewCanvasNavigation.imageZoomRange(actualSize: oneToOne) }
 
     private func canvas(_ size: CGSize) -> some View {
-        let scale = max(0.01, zoom * magnification)
+        let scale = PreviewCanvasNavigation.boundedZoom(zoom * magnification, in: zoomRange)
+        let shown = PreviewCanvasNavigation.boundedOffset(offset, zoom: scale, contentSize: fitted, viewport: size)
         return ZStack {
             ProjectReferenceImageView(projectHome: image.home, path: image.path, expectedSHA256: image.sha256,
                 dataRoot: image.root, onImageLoaded: { pixels = $0 })
@@ -379,8 +376,8 @@ struct ProductionImageViewer: View {
                 .id(image.id)
                 .reviewAcceptanceProbe("production.image.rendered", state: pixels.width > 0,
                     text: "\(image.id)|\(Int(pixels.width))x\(Int(pixels.height))")
-                .position(x: size.width / 2 + offset.width, y: size.height / 2 + offset.height)
-            PreviewCanvasNavigation(editor: editor, contentSize: fitted, enabled: true, zoom: $zoom, offset: $offset)
+                .position(x: size.width / 2 + shown.width, y: size.height / 2 + shown.height)
+            PreviewCanvasNavigation(editor: editor, contentSize: fitted, enabled: true, zoom: $zoom, offset: $offset, zoomRange: zoomRange)
         }
         .contentShape(Rectangle()).clipped()
         .gesture(DragGesture().onChanged { value in
@@ -389,7 +386,11 @@ struct ProductionImageViewer: View {
                 height: dragOrigin.height + value.translation.height), zoom: scale, contentSize: fitted, viewport: size)
         }.onEnded { _ in dragging = false; dragOrigin = offset })
         .simultaneousGesture(MagnifyGesture().updating($magnification) { value, state, _ in state = value.magnification }
-            .onEnded { value in zoom = max(0.01, zoom * value.magnification) })
+            .onEnded { value in
+                let ended = PreviewCanvasNavigation.boundedZoom(zoom * value.magnification, in: zoomRange)
+                zoom = ended
+                offset = PreviewCanvasNavigation.boundedOffset(offset, zoom: ended, contentSize: fitted, viewport: size)
+            })
         .onChange(of: size, initial: true) { _, value in viewport = value }
     }
 

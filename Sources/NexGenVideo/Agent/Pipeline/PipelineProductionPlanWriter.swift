@@ -116,7 +116,7 @@ enum PipelineProductionPlanWriter {
 
     nonisolated static func writeResolved(proposal: Proposal, origin: PlanningArtifactHeaderV1.Origin,
         access: PipelinePlanningWriteAccess, musicvideo: PipelineMusicvideoProductionWriterV2.Prepared?,
-        candidates: [CandidateInput]) throws -> ProductionPlanProjectionV1 {
+        candidates: [CandidateInput], settingsChosenByUser: Bool = false) throws -> ProductionPlanProjectionV1 {
         guard access.phase == "shotlist" else { throw GateBlocked("Production promotion belongs to Shot List.") }
         let root = access.dataRoot
         let storyboard = try PlanningWriterIO.storyboard(dataRoot: root)
@@ -125,6 +125,13 @@ enum PipelineProductionPlanWriter {
         guard preparation.draft.sha256 == proposal.expectedDraftFingerprint,
               preparation.graph.sha256 == proposal.expectedAssetGraphFingerprint,
               proposal.shots.map(\.execution.id) == draft.shots.map(\.shotID) else { throw changed() }
+        let brief = try YAMLArtifactStore(dataRoot: root).load(Brief.self, at: PipelineLayout.briefFile)
+        try BriefResolutionBinding.requireRoutes(in: proposal, candidates: candidates, brief: brief.finalResolution,
+            inPlace: { try? nativeInputs(dataRoot: root).proposal })
+        try PipelineProductionCutHandles.requireExtraFootage(in: proposal, candidates: candidates, brief: brief,
+            timing: storyboard.timing, draft: draft, inPlace: { try? nativeInputs(dataRoot: root).proposal })
+        let ordered = try settingsChosenByUser ? proposal
+            : orderingBriefResolution(proposal, candidates: candidates, brief: brief.finalResolution, dataRoot: root)
         let graph = try PlanningWriterIO.read(AssetGraphV1.self, at: preparation.graph.path, dataRoot: root)
         try AssetGraphValidatorV1.validateProjectFiles(graph, dataRoot: root)
         let identitySubjects: Set<String>
@@ -156,7 +163,7 @@ enum PipelineProductionPlanWriter {
         var routeBindings: [ShotPlanningPromotionV1.RouteBinding] = []
         var files: [(path: String, bytes: Data)] = [(graphPath, graphBytes)]
         var plannedReferences: [CanonicalArtifactReferenceV1] = [graphRef]
-        for ((intent, planned), input) in zip(zip(draft.shots, storyboard.timing.shots), proposal.shots) {
+        for ((intent, planned), input) in zip(zip(draft.shots, storyboard.timing.shots), ordered.shots) {
             let source = try sourceAsset(intent: intent, assets: assets, resolutions: resolutions)
             let mode: ExecutionSourceModeV1 = intent.sourceMode == .generated ? .generated : intent.sourceMode == .imported ? .imported : .aiEnhanced
             let proposed = input.execution
@@ -387,6 +394,36 @@ enum PipelineProductionPlanWriter {
 
     nonisolated static func selectedCandidate(_ input: ShotProposal, in candidates: [CandidateInput]) -> CandidateInput? {
         candidates.first { $0.modelID == input.selectedModelID && $0.candidate.capabilities.offering == input.selectedOffering }
+    }
+
+    /// The plan orders the Brief's resolution. A shot keeps what the plan in place records for the same model, so its takes stay valid.
+    nonisolated private static func orderingBriefResolution(_ proposal: Proposal, candidates: [CandidateInput],
+                                                            brief: VideoResolution, dataRoot: URL) throws -> Proposal {
+        let kept = (try? nativeInputs(dataRoot: dataRoot).proposal)?.shots ?? []
+        return try orderingBriefResolution(proposal, candidates: candidates, brief: brief, kept: kept)
+    }
+
+    nonisolated static func orderingBriefResolution(_ proposal: Proposal, candidates: [CandidateInput],
+                                                    brief: VideoResolution, kept: [ShotProposal]) throws -> Proposal {
+        let shots = try proposal.shots.enumerated().map { index, input -> ShotProposal in
+            guard let requirement = input.execution.generationRequirement,
+                  let selected = selectedCandidate(input, in: candidates),
+                  let capabilities = selected.target?.binding?.resolvedVideoCapabilities,
+                  !kept.contains(where: {
+                      $0.execution.id == input.execution.id && $0.selectedModelID == input.selectedModelID
+                          && $0.selectedOffering == input.selectedOffering
+                          && $0.execution.generationRequirement?.resolution == requirement.resolution
+                  }) else { return input }
+            let result: String?
+            do { result = try BriefResolutionBinding.ordering(requirement.resolution, brief: brief, offered: capabilities.resolutions) }
+            catch let error as GateBlocked { throw GateBlocked("Shot \(index + 1): \(error.message)") }
+            let stated = selected.candidate.capabilities.effective.fields.strings[CapabilityFieldIDV1.resolutions]?.value ?? []
+            // A Draft mode renders below the Brief first, so the plan leaves the value to each take.
+            guard let order = result, order != requirement.resolution, stated.contains(order), !capabilities.offersDraftToFinal else { return input }
+            return replacingResolution(input, order)
+        }
+        return Proposal(expectedDraftFingerprint: proposal.expectedDraftFingerprint,
+            expectedAssetGraphFingerprint: proposal.expectedAssetGraphFingerprint, shots: shots, musicvideoPlan: proposal.musicvideoPlan)
     }
 
     /// The plan orders the Brief's picture format, so every later step takes it from the plan.

@@ -134,28 +134,29 @@ final class ToolExecutor {
         catalogReadiness: @escaping CatalogReadiness = { await CatalogDiscovery.ensureCurrent() },
         catalogDiscoveryProgress: CatalogDiscoveryProgressProvider? = nil,
         modelAvailability: ModelAvailabilityGate = .shared,
-        isModelEnabled: @escaping @MainActor (String) -> Bool = { ModelPreferences.shared.isEnabled($0) },
+        isModelEnabled: (@MainActor (String) -> Bool)? = nil,
         modelSetupChoices: @escaping @MainActor () -> ModelSetupChoices = { ModelPreferences.shared.choices },
         phaseMutationRecorder: @escaping PhaseMutationRecorder = ToolExecutor.defaultPhaseMutationRecorder,
         configureAudioAnalysis: @escaping AudioAnalysisConfiguration = { AudioAnalysisRuntime.configure($0) },
         generationQuoteLoader: @escaping GenerationBudgetGuard.QuoteLoader = LiveGenerationPricing.quote,
         spendApprovalDefaults: UserDefaults = .standard
     ) {
-        self.editorProvider = { [weak editor] in editor }
+        let editorProvider: () -> EditorViewModel? = { [weak editor] in editor }
+        self.editorProvider = editorProvider
         self.enforceHardGates = enforceHardGates
         self.providerActivation = providerActivation
         self.modelCatalog = modelCatalog
         self.catalogReadiness = catalogReadiness
         self.catalogDiscoveryProgress = catalogDiscoveryProgress ?? { CatalogDiscovery.progress() }
         self.modelAvailability = modelAvailability
-        self.isModelEnabled = isModelEnabled
+        self.isModelEnabled = isModelEnabled ?? { ModelPreferences.shared.isEnabled($0, in: editorProvider()) }
         self.modelSetupChoices = modelSetupChoices
         self.phaseMutationRecorder = phaseMutationRecorder
         self.configureAudioAnalysis = configureAudioAnalysis
         self.generationQuoteLoader = generationQuoteLoader
         self.spendApprovalDefaults = spendApprovalDefaults
         self.productionRouteCandidates = productionRouteCandidates ?? {
-            modelCatalog.productionRouteCandidates(activation: $0)
+            modelCatalog.productionRouteCandidates(activation: $0, in: editorProvider())
         }
     }
 
@@ -168,7 +169,7 @@ final class ToolExecutor {
         catalogReadiness: @escaping CatalogReadiness = { await CatalogDiscovery.ensureCurrent() },
         catalogDiscoveryProgress: CatalogDiscoveryProgressProvider? = nil,
         modelAvailability: ModelAvailabilityGate = .shared,
-        isModelEnabled: @escaping @MainActor (String) -> Bool = { ModelPreferences.shared.isEnabled($0) },
+        isModelEnabled: (@MainActor (String) -> Bool)? = nil,
         modelSetupChoices: @escaping @MainActor () -> ModelSetupChoices = { ModelPreferences.shared.choices },
         phaseMutationRecorder: @escaping PhaseMutationRecorder = ToolExecutor.defaultPhaseMutationRecorder,
         configureAudioAnalysis: @escaping AudioAnalysisConfiguration = { AudioAnalysisRuntime.configure($0) },
@@ -182,14 +183,14 @@ final class ToolExecutor {
         self.catalogReadiness = catalogReadiness
         self.catalogDiscoveryProgress = catalogDiscoveryProgress ?? { CatalogDiscovery.progress() }
         self.modelAvailability = modelAvailability
-        self.isModelEnabled = isModelEnabled
+        self.isModelEnabled = isModelEnabled ?? { ModelPreferences.shared.isEnabled($0, in: editorProvider()) }
         self.modelSetupChoices = modelSetupChoices
         self.phaseMutationRecorder = phaseMutationRecorder
         self.configureAudioAnalysis = configureAudioAnalysis
         self.generationQuoteLoader = generationQuoteLoader
         self.spendApprovalDefaults = spendApprovalDefaults
         self.productionRouteCandidates = productionRouteCandidates ?? {
-            modelCatalog.productionRouteCandidates(activation: $0)
+            modelCatalog.productionRouteCandidates(activation: $0, in: editorProvider())
         }
     }
 
@@ -318,8 +319,15 @@ final class ToolExecutor {
             tool: tool,
             dataRoot: dataRoot,
             declaredBinding: declaration.binding,
-            declaredProductionContract: declaration.productionContract
+            declaredProductionContract: declaration.productionContract,
+            confirmed: GenerationBatchPreparation.current?.bible
         )
+    }
+
+    func confirmBible(_ editor: EditorViewModel) async throws -> ApprovedBibleCheck? {
+        guard enforceHardGates, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
+        return try await editor.pipelineAgentHarness.prepareApprovedBible(tool: .generateImage, dataRoot: root,
+            declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
     }
 
     func spendPipelineScope(
@@ -399,10 +407,13 @@ final class ToolExecutor {
             telemetry: "Agent tool started",
             data: ["tool": tool.rawValue, "projectId": editor.projectId ?? "unknown"]
         )
+        var bible = Result<ApprovedBibleCheck?, any Error>.success(nil)
         if enforceHardGates, tool.usesCurrentPipelinePhase,
            let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
-            await editor.pipelineAgentHarness.prepareApprovedBible(tool: tool, dataRoot: root,
-                declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
+            do {
+                bible = .success(try await editor.pipelineAgentHarness.prepareApprovedBible(tool: tool, dataRoot: root,
+                    declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract))
+            } catch { bible = .failure(error) }
         }
         do {
             if let reason = ColorReferenceComparisonStore.refusal(tool: tool, editor: editor, origin: origin, turn: hostTurnReference) {
@@ -428,7 +439,7 @@ final class ToolExecutor {
             let resolved = try expandingIdPrefixes(in: args, editor: editor)
             if tool == .getRenderReviewInputs {
                 let root = try resolveDataRoot(resolved, editor: editor)
-                try await PipelineRenderReviewWriter.waitForNativeCapture(editor: editor, root: root)
+                try await PipelineRenderReviewWriter.waitForNativeCapture(editor: editor, root: root, owner: origin.chatSessionID)
             }
             if writesArtifact {
                 hostStatePhase = tool.advancingPhase(args: resolved)
@@ -461,7 +472,8 @@ final class ToolExecutor {
                         tool: tool,
                         dataRoot: root,
                         declaredBinding: declaration.binding,
-                        declaredProductionContract: declaration.productionContract
+                        declaredProductionContract: declaration.productionContract,
+                        confirmed: try bible.get()
                     )
                     guardedRoot = root
                     guardedDeclaration = declaration
@@ -1027,6 +1039,7 @@ final class ToolExecutor {
         case .compileStoryboardSketch: return try await compileStoryboardSketchTool(editor, args, origin: origin)
         case .assignStoryboardSketch: return try assignStoryboardSketchTool(editor, args)
         case .generateVideo:
+            try requireRenderResolution(editor)
             try await awaitOfferedModels([(.generateVideo, args.string("model"))])
             return try await finishingOneTimeModelChoices(editor) {
                 try await self.generate(editor, args, type: .video, origin: origin)
@@ -1037,6 +1050,7 @@ final class ToolExecutor {
                 try await self.generate(editor, args, type: .image, origin: origin)
             }
         case .prepareGenerationBatch:
+            try requireRenderResolution(editor)
             return try await finishingOneTimeModelChoices(editor) {
                 try await self.prepareGenerationBatch(editor, args, origin: origin)
             }
@@ -1173,7 +1187,12 @@ final class ToolExecutor {
         guard undoManager.undoActionName == expected else {
             throw ToolError("The most recent change ('\(undoManager.undoActionName)') wasn't made by the assistant — not undoing it.")
         }
+        let before = editor.timeline
         undoManager.undo()
+        guard editor.timeline != before else {
+            agentUndoStack.removeAll()
+            throw ToolError("Couldn't undo '\(expected)'. The timeline is unchanged.")
+        }
         agentUndoStack.removeLast()
         return .ok("Undid: \(expected). The timeline is restored to its state before that edit; re-read with get_timeline or get_transcript before editing again.")
     }

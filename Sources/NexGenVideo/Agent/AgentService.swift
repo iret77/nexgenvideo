@@ -653,6 +653,7 @@ final class AgentService {
             dialogChoiceSelections = [:]
             dialogDraft = AgentDialogDraft()
             dialogSubmissionError = nil
+            withheldImages = nil
             submittingDialogID = nil
             if pendingDialog == nil { activeIntakeDraftKey = nil }
         }
@@ -745,6 +746,8 @@ final class AgentService {
             dialogChoiceSelections = saved.selections
         }
         editor?.agentPanelVisible = true
+        // The variants are cards in the Treatment workspace, so the choice opens beside them.
+        if dialog.workflowDecision == .treatmentVariant { editor?.revealReviewSurface(for: "treatment") }
     }
 
     /// A newer one-time choice for the same session and task replaces the older one.
@@ -780,6 +783,12 @@ final class AgentService {
         let reserving = jobs.filter { entry in oneTimeModelChoices.contains { $0.reservedBy == entry.value } }
         guard !reserving.isEmpty else { return }
         oneTimeBatchJobs[batchID] = reserving
+    }
+
+    /// A batch item's result arrived, also after its batch settled.
+    func completeGenerationBatchItem(_ itemID: String, batchID: String) {
+        guard let job = oneTimeBatchJobs[batchID]?.removeValue(forKey: itemID) else { return }
+        finishOneTimeModelJob(job, succeeded: true)
     }
 
     func abandonDialog() {
@@ -826,6 +835,15 @@ final class AgentService {
     }
 
     private(set) var dialogSubmissionError: String?
+    /// The image question behind a card that shows no images yet.
+    private struct WithheldImages {
+        let dialog: AgentDialog
+        /// What the agent has to do first; nil while the app still checks.
+        let request: String?
+        let token = UUID()
+    }
+    @ObservationIgnored
+    private var withheldImages: WithheldImages?
     private(set) var submittingDialogID: String?
 
     @MainActor
@@ -913,22 +931,101 @@ final class AgentService {
             dialogSubmissionError = "Choose one story source: a file or pasted text."
             return
         }
-        guard let question = dialog.generatedImageQuestion, let editor else {
+        guard let editor, withheldImages != nil || dialog.showsImages else {
             submitVerifiedDialog(dialog, result: result)
+            return
+        }
+        if withheldImages != nil {
+            // A closed card would leave no way back while the agent cannot be reached.
+            if isStreaming { dialogSubmissionError = String(localized: "Wait for the current task to finish.") }
+            else if let error = runtimeReadinessError { dialogSubmissionError = error.localizedDescription }
+            else { cancelDialog() }
             return
         }
         submittingDialogID = dialog.id
         let context = IdentityIntakeContext(editor: editor, service: self)
+        let selected = result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []
         Task { [weak self] in
-            var failure: String?
-            do {
-                try await question.validate(editor: editor, selected: result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? [])
-            } catch { failure = error.localizedDescription }
+            var checked: CheckedImages?, failure: String?
+            do { checked = try await Self.checkImages(of: dialog, selected: selected, editor: editor) }
+            catch { failure = error.localizedDescription }
             guard let self, self.submittingDialogID == dialog.id else { return }
             let isCurrent = context.matches(self)
             self.submittingDialogID = nil
             guard isCurrent else { return }
-            if let failure { self.dialogSubmissionError = failure } else { self.submitVerifiedDialog(dialog, result: result) }
+            guard let images = checked, images.unchecked.isEmpty else {
+                self.withholdImages(of: checked?.dialog ?? dialog, unchecked: checked?.unchecked ?? [], failure: failure)
+                return
+            }
+            if let current = images.dialog.generatedImageQuestion, let shown = dialog.generatedImageQuestion,
+               current.outputs.map(\.mark) != shown.outputs.map(\.mark) {
+                self.showImages(of: images.dialog, from: dialog)
+                self.dialogSubmissionError = String(localized: "The checks of these images changed. Review the marks and confirm again.")
+                return
+            }
+            self.submitVerifiedDialog(images.dialog, result: result)
+        }
+    }
+
+    private typealias CheckedImages = (dialog: AgentDialog, unchecked: [(title: String, id: String)])
+
+    /// The question with what the recorded looks say now, and its images no look covers.
+    private static func checkImages(of dialog: AgentDialog, selected: Set<String>, editor: EditorViewModel) async throws -> CheckedImages {
+        if let question = dialog.generatedImageQuestion {
+            try await question.validate(editor: editor, selected: selected)
+            let current = try question.rejudged()
+            var checked = dialog
+            checked.generatedImageQuestion = current
+            return (checked, current.unchecked)
+        }
+        let assets = dialog.imageChoices.compactMap { id in editor.mediaAssets.first { $0.id == id } }
+        guard assets.count == dialog.imageChoices.count else {
+            throw ToolError(String(localized: "An image of this question is no longer in Media."))
+        }
+        return (dialog, try await GeneratedImageQuestion.unchecked(assets, editor: editor).map { (title: $0.name, id: $0.id) })
+    }
+
+    /// Shows a question whose images were just checked; the user's choice stays where a mark is unchanged.
+    private func showImages(of dialog: AgentDialog, from earlier: AgentDialog) {
+        withheldImages = nil
+        pendingDialog = dialog
+        guard let current = dialog.generatedImageQuestion, let shown = earlier.generatedImageQuestion else { return }
+        editor?.generatedImageQuestion = current
+        let key = GeneratedImageQuestion.selectionKey
+        dialogChoiceSelections[key] = current.carrying(dialogChoiceSelections[key] ?? [], from: shown)
+    }
+
+    /// Takes the images off the card; its one action hands the agent what they need first.
+    private func withholdImages(of dialog: AgentDialog, unchecked: [(title: String, id: String)], failure: String?) {
+        pendingDialog = dialog.withholdingImages(intro: String(localized: "The AI has to check these images before you can decide. It asks again after that."))
+        withheldImages = .init(dialog: dialog, request: GeneratedImageQuestion.lookRequest(unchecked)
+            ?? "The app could not check these images: \(failure ?? "unknown reason") Read get_project_state and resolve that first.")
+        editor?.generatedImageQuestion = nil
+        dialogSubmissionError = failure
+    }
+
+    /// A reopened question shows its images only after they were checked against the open project.
+    private func checkRestoredImages(of dialog: AgentDialog, editor: EditorViewModel) {
+        let home = editor.workingRoot
+        var shown = dialog
+        if let home { shown.generatedImageQuestion = dialog.generatedImageQuestion?.rebased(to: home) }
+        let earlier = shown, withheld = WithheldImages(dialog: earlier, request: nil)
+        withheldImages = withheld
+        submittingDialogID = dialog.id
+        editor.generatedImageQuestion = nil
+        Task { [weak self] in
+            await editor.refreshEngineState()
+            var checked: CheckedImages?, failure: String?
+            do { checked = try await Self.checkImages(of: earlier, selected: [], editor: editor) }
+            catch { failure = error.localizedDescription }
+            guard let self, self.withheldImages?.token == withheld.token else { return }
+            guard editor.workingRoot == home else {
+                self.checkRestoredImages(of: earlier, editor: editor)
+                return
+            }
+            self.submittingDialogID = nil
+            if let checked, checked.unchecked.isEmpty { self.showImages(of: checked.dialog, from: earlier) }
+            else { self.withholdImages(of: checked?.dialog ?? earlier, unchecked: checked?.unchecked ?? [], failure: failure) }
         }
     }
 
@@ -1054,6 +1151,9 @@ final class AgentService {
                 if let question = dialog.generatedImageQuestion,
                    let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
                     try question.recordAnswered(dataRoot: root)
+                }
+                if let question = dialog.generatedImageQuestion, editor.generatedImageQuestion?.batchID == question.batchID {
+                    editor.generatedImageQuestion?.regenerating = result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []
                 }
             } catch {
                 dialogSubmissionError = error.localizedDescription
@@ -2222,18 +2322,14 @@ final class AgentService {
         var activity = dialog.flatMap { dialogActivities.removeValue(forKey: $0.id) }
         if dialog?.purpose == .mediaOrganization { activity?.mediaOrganizationFinished = true }
         if dialog?.purpose == .captionRevision { activity?.captionRevisionFinished = true }
+        let withheld = withheldImages
         dialogSubmissionError = nil
         pendingDialog = nil
         if dialog?.purpose == .captionRevision, origin == .direct { return }
         if let dialog, [.chatClarification, .mediaOrganization, .captionRevision, .modelChoice, .storyDecision].contains(dialog.purpose) {
             sendDialogTurn(
-                text: dialog.purpose == .mediaOrganization
-                    ? "The user dismissed the media organization proposal. Do not propose it again unless the user asks."
-                    : dialog.purpose == .modelChoice
-                    ? "The user dismissed the model choice. Use the model list_models returns first and do not propose a model again unless the user asks."
-                    : dialog.purpose == .captionRevision
-                    ? "The user dismissed the caption revision proposal. This task is complete; do not change the timeline or propose again unless asked."
-                    : "The user dismissed the \u{201C}\(dialog.title)\u{201D} dialog without answering. Ask in prose or move on.",
+                text: withheld.map { images in images.request.map { images.dialog.lookHandover($0) } ?? images.dialog.dismissalMessage }
+                    ?? editor.flatMap { $0.pipelineAgentHarness.treatmentDismissal(dialog, editor: $0) } ?? dialog.dismissalMessage,
                 mentions: [],
                 hidden: true,
                 origin: origin,
@@ -2248,7 +2344,7 @@ final class AgentService {
     var isComposerBlocked: Bool { composerBlocker != nil }
 
     enum ComposerBlocker: Equatable {
-        case dialog, repairPause, spendApproval, generationBatch, gateApproval, hostFollowUp
+        case dialog, repairPause, spendApproval, generationBatch, gateApproval, storyChoice, hostFollowUp
 
         var reason: String {
             switch self {
@@ -2256,6 +2352,7 @@ final class AgentService {
             case .repairPause: "Resolve the paused repair before starting a task."
             case .spendApproval, .generationBatch: "Resolve the generation decision before starting a task."
             case .gateApproval: "Resolve the phase decision before starting a task."
+            case .storyChoice: "Choose the story material in the Brief before starting a task."
             case .hostFollowUp: "Your answer is being handed to the AI."
             }
         }
@@ -2267,7 +2364,8 @@ final class AgentService {
         if pendingSpendApproval != nil { return .spendApproval }
         if editor?.generationBatchCoordinator.pending != nil { return .generationBatch }
         if pendingGateApproval != nil { return .gateApproval }
-        if currentSpendFollowUp != nil || currentGateFollowUp != nil { return .hostFollowUp }
+        if awaitsStoryChoice { return .storyChoice }
+        if hasPendingHostFollowUp { return .hostFollowUp }
         return nil
     }
 
@@ -2418,12 +2516,16 @@ final class AgentService {
             + "Do not prepare or generate these items again, and do not suggest a new chat or a restart."
     }
 
-    /// The batch settled or was declined. Its completed items end the one-time choices their jobs reserved; every
-    /// other item releases them.
-    func completeGenerationBatch(_ batchID: String, message: String, completedItemIDs: Set<String> = []) {
+    /// The batch settled or was declined. Its completed items end the one-time choices their jobs reserved; an item
+    /// whose provider job can still finish keeps its reservation; every other item releases it.
+    func completeGenerationBatch(_ batchID: String, message: String, completedItemIDs: Set<String> = [],
+                                 openItemIDs: Set<String> = []) {
+        var open: [String: UUID] = [:]
         for (itemID, job) in oneTimeBatchJobs.removeValue(forKey: batchID) ?? [:] {
+            if openItemIDs.contains(itemID) { open[itemID] = job; continue }
             finishOneTimeModelJob(job, succeeded: completedItemIDs.contains(itemID))
         }
+        if !open.isEmpty { oneTimeBatchJobs[batchID] = open }
         closeWorkInterval("batch-wait:\(batchID)")
         closeWorkInterval("batch-run:\(batchID)")
         guard let stored = generationBatchOrigins.removeValue(forKey: batchID) else { return }
@@ -2705,7 +2807,7 @@ final class AgentService {
             return
         }
         do {
-            guard try option.isCurrentlyAvailable else {
+            guard try option.isAvailable(activation: .current(), in: editor) else {
                 spendApprovalError = "This provider or model is no longer available. Choose another valid option."
                 return
             }
@@ -3261,7 +3363,7 @@ final class AgentService {
         var approval = GateApproval(phase: phase, dataRoot: root, action: action,
             declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract, artifactFingerprint: fingerprint)
-        approval.versionedArtifactPath = path.flatMap { PhaseArtifactVersion.versionedPath($0, dataRoot: root) }
+        approval.versionedArtifactPath = path.flatMap { try? PhaseArtifactVersion.versionedPath($0, dataRoot: root) }
         return approval
     }
 
@@ -3279,7 +3381,13 @@ final class AgentService {
         if case .rewind(let hash, _) = approval.action {
             return (try? FileDigest.sha256(of: PipelineLayout.url(PipelineLayout.gatesFile, in: root))) == hash
         }
-        return approval.artifactFingerprint?.matches(dataRoot: root) == true
+        guard let fingerprint = approval.artifactFingerprint else {
+            // Without a document to bind, the request stays current until one appears.
+            guard let toolExecutor else { return false }
+            guard let artifact = toolExecutor.currentArtifactURL(phase: approval.phase, dataRoot: root) else { return true }
+            return !FileManager.default.fileExists(atPath: artifact.path)
+        }
+        return fingerprint.matches(dataRoot: root)
     }
 
     var newWorkBlockReason: String? { workOrderStateBlockReason ?? runtimeReadinessError?.localizedDescription }
@@ -3436,7 +3544,10 @@ final class AgentService {
         }
         var scoped = approval.scoped(to: origin.chatSessionID)
         if let root = approval.dataRoot, let path = approval.artifactFingerprint?.path {
-            scoped.versionedArtifactPath = PhaseArtifactVersion.versionedPath(path, dataRoot: root)
+            do { scoped.versionedArtifactPath = try PhaseArtifactVersion.versionedPath(path, dataRoot: root) } catch {
+                throw ToolError("The versions of \(PhaseDisplay.label(approval.phase)) could not be read, so its approval was not requested: "
+                    + error.localizedDescription)
+            }
         }
         scoped.priorApproval = GateApproval.priorApproval(
             phase: approval.phase,
@@ -3732,6 +3843,18 @@ final class AgentService {
     var hasPendingHostFollowUp: Bool {
         currentSpendFollowUp != nil
             || currentGateFollowUp != nil
+    }
+
+    /// The approved handoff holds until the user picks the story material in the Brief.
+    var awaitsStoryChoice: Bool {
+        guard currentGateFollowUp != nil, currentSpendFollowUp == nil, let editor,
+              editor.declaredProductionContract == .current, editor.declaredPluginBinding == nil,
+              editor.projectState?.nextPhaseName == "brief",
+              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return false }
+        // The choice is a file; the revision tells observers to read it again.
+        _ = editor.engineStateRevision
+        return (try? PipelineStorySourceWriter.confirmedSelection(dataRoot: root,
+            workflowID: HostWorkflowKey.core(.current).contractID)) == nil
     }
 
     func retryPendingHostFollowUp() {
@@ -4429,6 +4552,8 @@ final class AgentService {
         }
         if let currentSessionId {
             runtimeAdapter?.cancel(sessionID: currentSessionId)
+            // A provider process calls tools outside this task, so its waits end here.
+            editor?.pipelinePhaseRunCoordinator.releaseWaits(owner: currentSessionId)
         }
         currentTask?.cancel()
         currentTask = nil
@@ -5188,7 +5313,8 @@ final class AgentService {
     }
 
     private func persistDecisionDraft() {
-        guard !isRestoringComposer, let dialog = pendingDialog,
+        // The saved question keeps its images while the card withholds them.
+        guard !isRestoringComposer, withheldImages == nil, let dialog = pendingDialog,
               let origin = dialogOrigins[dialog.id],
               let owner = origin.chatSessionID ?? currentSessionId,
               let index = sessions.firstIndex(where: { $0.id == owner }) else { return }
@@ -5221,14 +5347,14 @@ final class AgentService {
         }
         dialogSubmissionError = nil
         suspendToolCalls(from: saved.origin)
-        var restored = saved.dialog
-        if let question = restored.generatedImageQuestion, let home = editor?.workingRoot {
-            restored.generatedImageQuestion = question.rebased(to: home)
-            editor?.generatedImageQuestion = restored.generatedImageQuestion
-        }
-        pendingDialog = restored
+        let restored = saved.dialog.withHostWording
+        let imageEditor = restored.showsImages ? editor : nil
+        pendingDialog = imageEditor == nil ? restored : restored.withholdingImages(intro: String(localized: "Checking these images…"))
         dialogDraft = saved.draft
         dialogChoiceSelections = saved.selections
+        if let imageEditor { checkRestoredImages(of: restored, editor: imageEditor) }
+        // The workflow contract may still be loading, so the Treatment tab opens directly.
+        if restored.workflowDecision == .treatmentVariant { editor?.revealCockpit(.treatment) }
     }
 
     private func persistComposerDraft() {

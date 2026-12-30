@@ -61,6 +61,8 @@ enum PipelineProductionRuntimeContext {
         }
         if let style = try ProductionStyleContext.prompt(dataRoot: dataRoot, phase: phase) { prompt += "\n\n" + style }
         if let technique = try ProductionTechniqueContext.prompt(dataRoot: dataRoot, phase: phase) { prompt += "\n\n" + technique }
+        do { if let answers = try PhaseDecisionLedger.prompt(phase: phase, dataRoot: dataRoot) { prompt += "\n\n" + answers } }
+        catch { prompt += "\n\nThe user's earlier answers in this phase cannot be read: " + error.localizedDescription }
         if phase == "shotlist" {
             do { prompt += "\n\n" + (try PipelineStoryboardSketchAssignments.agentContext(dataRoot: dataRoot)) }
             catch { prompt += "\n\nThe current Storyboard sketches cannot be read: " + error.localizedDescription }
@@ -89,7 +91,8 @@ enum PipelineProductionRuntimeContext {
                    PipelineLayout.lineageFile, PipelineLayout.productionDesignFile, ResolvedProductionStyleV1.relativePath,
                    StorySourceV1.currentPath, ScriptV1.currentPath, StoryboardTimingV1.currentPath,
                    ShotPlanningDraftV1.currentPath, RenderReviewV1.currentPath, ProductionSequenceReviewV2.relativePath,
-                   PlaybackRangeV1.currentPath, "shotlist", ProductionTechniqueStateV1.filename].map { root.appendingPathComponent($0) }
+                   PlaybackRangeV1.currentPath, "shotlist", ProductionTechniqueStateV1.filename,
+                   PhaseDecisionLedger.filename].map { root.appendingPathComponent($0) }
             paths += try PipelineRecognizedLyricsContext.sourceURLs(dataRoot: root)
             if let bytes = try? Data(contentsOf: root.appendingPathComponent(ProductionSequenceReviewV2.relativePath)),
                let review = try? JSONDecoder().decode(ProductionSequenceReviewV2.self, from: bytes) {

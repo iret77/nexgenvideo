@@ -7,7 +7,7 @@ extension PipelinePhasePresentation {
         switch self {
         case .running: .running
         case .approved: .done
-        case .outdated, .needsRevision, .unreadable: .failed
+        case .outdated, .needsRevision, .unreadable, .checkFailed: .failed
         case .ready, .question, .paused: .needsApproval
         case .checking, .waiting, .incomplete, .notStarted: .current
         case .upcoming: .notStarted
@@ -18,7 +18,7 @@ extension PipelinePhasePresentation {
     func rowWord(phase: String) -> String? {
         switch self {
         case .notStarted: String(localized: "Start")
-        case .unreadable: String(localized: "Failed")
+        case .unreadable, .checkFailed: String(localized: "Failed")
         case .ready: String(localized: "Review")
         case .question: String(localized: "Answer")
         case .paused: String(localized: "Paused")

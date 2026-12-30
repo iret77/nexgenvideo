@@ -12,7 +12,7 @@ struct AIEditMenu: View {
             Menu("AI Edit") {
                 if availableActions.contains(.upscale) {
                     Menu("Upscale") {
-                        ForEach(UpscaleModelConfig.selections(for: asset)) { selection in
+                        ForEach(UpscaleModelConfig.selections(for: asset, in: editor)) { selection in
                             Button(selection.label(durationSeconds: asset.duration)) {
                                 runUpscale(selection)
                             }
@@ -42,7 +42,7 @@ struct AIEditMenu: View {
     }
 
     private var availableActions: [EditAction] {
-        EditAction.available(for: asset)
+        EditAction.available(for: asset, in: editor)
     }
 
     private func runUpscale(_ selection: UpscaleSelection) {
@@ -57,12 +57,12 @@ struct AIEditMenu: View {
     }
 
     private func edit() {
-        guard let stored = EditSubmitter.editSeed(for: asset) else { return }
+        guard let stored = EditSubmitter.editSeed(for: asset, in: editor) else { return }
         editor.seedGenerationPanel(asset: asset, stored: stored)
     }
 
     private func videoAudio(kind: VideoToAudioEditKind) {
-        guard let stored = EditSubmitter.videoAudioSeed(for: asset, kind: kind) else { return }
+        guard let stored = EditSubmitter.videoAudioSeed(for: asset, kind: kind, services: .live.scoped(to: editor)) else { return }
         editor.seedGenerationPanel(asset: asset, stored: stored)
     }
 

@@ -84,13 +84,98 @@ enum PipelineShotPlanningPromotionStore {
         if FileManager.default.fileExists(atPath: access.dataRoot.appendingPathComponent(path).path) {
             _ = try ProjectLocalFile.requireHash(reference.sha256, at: path, dataRoot: access.dataRoot)
         } else { files.append((path, bytes)) }
+        let kept = try await Task.detached(priority: .userInitiated) {
+            try keptAssignments(for: preparation, graph: graph, draft: before.draftValue, bible: before.bibleValue,
+                workflowID: access.workflow.contractID, dataRoot: root)
+        }.value
+        files += kept
         try revalidate()
         try access.publish(files, captureLineage: false) {
             try revalidate()
             guard try assignmentPolicy(workflow: access.workflow, dataRoot: root).allowed else { throw changed() }
             _ = try requirePreparation(dataRoot: root)
+            if !kept.isEmpty { _ = try resolutions(preparation: preparation, workflowID: access.workflow.contractID, dataRoot: root) }
         }
         return preparation
+    }
+
+    /// The assignments whose obligation and file the new preparation leaves unchanged, each with a new receipt for the user's original choice.
+    nonisolated private static func keptAssignments(for preparation: Preparation, graph: AssetGraphV1, draft: ShotPlanningDraftV1,
+        bible: Bible, workflowID: String, dataRoot: URL) throws -> [(path: String, bytes: Data)] {
+        guard let previous = try? PlanningWriterIO.read(Ledger.self, at: ledgerPath, dataRoot: dataRoot),
+              previous.schema == "obligation-resolution-ledger/v1", previous.projectID == preparation.projectID,
+              previous.workflowID == workflowID, previous.preparation != preparation else { return [] }
+        let oldDraft = try? decode(ShotPlanningDraftV1.self, reference: previous.preparation.draft, dataRoot: dataRoot)
+        let oldGraph = try? decode(AssetGraphV1.self, reference: previous.preparation.graph, dataRoot: dataRoot)
+        let timing = try PlanningWriterIO.storyboard(dataRoot: dataRoot).timing
+        var ledger = Ledger(schema: previous.schema, projectID: preparation.projectID, workflowID: workflowID,
+            preparation: preparation, resolutions: [])
+        var files: [(path: String, bytes: Data)] = []
+        for resolution in previous.resolutions {
+            guard let oldDraft, let oldGraph, let shot = draft.shots.first(where: { $0.shotID == resolution.shotID }),
+                  let obligation = shot.obligations.first(where: { $0.id == resolution.obligationID }),
+                  oldDraft.shots.first(where: { $0.shotID == shot.shotID })?.obligations.first(where: { $0.id == obligation.id }) == obligation,
+                  let receipt = try? decode(ResolutionReceipt.self, reference: resolution.confirmationReceipt, dataRoot: dataRoot),
+                  receipt.draft == previous.preparation.draft, receipt.bible == previous.preparation.bible,
+                  receipt.graphSHA256 == previous.preparation.graph.sha256, receipt.shotID == resolution.shotID,
+                  receipt.obligationID == resolution.obligationID, receipt.outcome == resolution.outcome else { continue }
+            let outcome: ShotPlanningPromotionV1.Resolution.Outcome
+            switch resolution.outcome {
+            case .skipped(let reason):
+                guard !obligation.required, obligation.allowedSkipReason == reason else { continue }
+                outcome = resolution.outcome
+            case .asset(let assetID, let evidence):
+                guard let chosen = oldGraph.assets.first(where: { $0.id == assetID }),
+                      let asset = graph.assets.first(where: {
+                          $0.path == evidence.path && $0.sha256 == evidence.sha256 && $0.modality == chosen.modality
+                              && $0.entityID == chosen.entityID && $0.stateID == chosen.stateID && $0.viewID == chosen.viewID
+                      }), (try? validateResolution(asset: asset, obligation: obligation, bible: bible,
+                          source: shot.source, sourceMode: shot.sourceMode)) != nil,
+                      (try? requireSourceRange(receipt.sourceInputRange, asset: asset, obligation: obligation,
+                          shot: shot, timing: timing)) != nil else { continue }
+                outcome = .asset(assetID: asset.id, evidence: .init(id: asset.id, role: "core.production-asset", path: asset.path, sha256: asset.sha256))
+            }
+            let written = try receiptFile(preparation: preparation, workflowID: workflowID, shotID: shot.shotID, obligationID: obligation.id,
+                outcome: outcome, selectedAt: receipt.nativeSelectedAt, sourceInputRange: receipt.sourceInputRange)
+            files.append((written.reference.path, written.bytes))
+            ledger.resolutions.append(.init(shotID: shot.shotID, obligationID: obligation.id, outcome: outcome,
+                confirmationReceipt: written.reference))
+        }
+        // Written even when nothing is kept, so going back to the earlier preparation does not bring dropped assignments back.
+        files.append((ledgerPath, try PlanningWriterIO.json(ledger)))
+        return files
+    }
+
+    nonisolated private static func receiptFile(preparation: Preparation, workflowID: String, shotID: String, obligationID: String,
+        outcome: ShotPlanningPromotionV1.Resolution.Outcome, selectedAt: String,
+        sourceInputRange: SourceFootageRangeV1?) throws -> (reference: CanonicalArtifactReferenceV1, bytes: Data) {
+        let id = UUID().uuidString.lowercased()
+        let receipt = ResolutionReceipt(schema: "native-obligation-resolution/v1", id: id, projectID: preparation.projectID,
+            workflowID: workflowID, draft: preparation.draft, bible: preparation.bible, graphSHA256: preparation.graph.sha256,
+            shotID: shotID, obligationID: obligationID, outcome: outcome, nativeSelectedAt: selectedAt,
+            sourceInputRange: sourceInputRange)
+        let bytes = try PlanningWriterIO.json(receipt)
+        return (PlanningWriterIO.reference("shot-planning/resolution-receipts/" + id + ".v1.json", id: id,
+            role: "host.obligation-resolution", bytes: bytes), bytes)
+    }
+
+    nonisolated private static func requireSourceRange(_ sourceInputRange: SourceFootageRangeV1?, asset: AssetGraphNodeV1,
+        obligation: ShotPlanningDraftV1.Obligation, shot: ShotPlanningDraftV1.ShotIntent, timing: StoryboardTimingV1) throws {
+        guard obligation.kind == .sourceFootage else {
+            if sourceInputRange != nil { throw changed() }
+            return
+        }
+        guard let range = sourceInputRange, range.source.path == asset.path, range.source.sha256 == asset.sha256,
+              let duration = asset.durationSeconds else { throw GateBlocked("Select the exact source range for this footage assignment.") }
+        try range.validate()
+        let end = range.startTicks.addingReportingOverflow(range.durationTicks)
+        guard !end.overflow, range.timebase.seconds(for: end.partialValue) <= duration else { throw changed() }
+        if shot.sourceMode == .imported {
+            guard let planned = timing.shots.first(where: { $0.id == shot.shotID }),
+                  range.timebase.representsSameTime(range.durationTicks, as: planned.durationTicks, timebase: timing.timebase) else {
+                throw GateBlocked("Select an imported source range with exactly the planned shot duration.")
+            }
+        }
     }
 
     nonisolated static func readSnapshot(dataRoot: URL) throws -> Snapshot {
@@ -191,19 +276,7 @@ enum PipelineShotPlanningPromotionStore {
             }.value
             try validateResolution(asset: asset, obligation: obligation, bible: inputs.bibleValue,
                 source: shot.source, sourceMode: shot.sourceMode)
-            if obligation.kind == .sourceFootage {
-                guard let range = sourceInputRange, range.source.path == asset.path, range.source.sha256 == asset.sha256,
-                      let duration = asset.durationSeconds else { throw GateBlocked("Select the exact source range for this footage assignment.") }
-                try range.validate()
-                let end = range.startTicks.addingReportingOverflow(range.durationTicks)
-                guard !end.overflow, range.timebase.seconds(for: end.partialValue) <= duration else { throw changed() }
-                if shot.sourceMode == .imported {
-                    guard let planned = shown.timing.shots.first(where: { $0.id == shotID }),
-                          range.timebase.representsSameTime(range.durationTicks, as: planned.durationTicks, timebase: shown.timing.timebase) else {
-                        throw GateBlocked("Select an imported source range with exactly the planned shot duration.")
-                    }
-                }
-            } else if sourceInputRange != nil { throw changed() }
+            try requireSourceRange(sourceInputRange, asset: asset, obligation: obligation, shot: shot, timing: shown.timing)
             outcome = .asset(assetID: asset.id, evidence: .init(id: asset.id, role: "core.production-asset", path: asset.path, sha256: asset.sha256))
         } else {
             guard sourceInputRange == nil, !obligation.required, let skipReason, skipReason == obligation.allowedSkipReason else {
@@ -218,19 +291,14 @@ enum PipelineShotPlanningPromotionStore {
               current.fingerprint == expectedPreparationFingerprint, current.canAssign else { throw changed() }
         try access.revalidate()
         var ledger = try ledgerIfCurrent(preparation: preparation, workflowID: workflow.contractID, dataRoot: root)
-        let id = UUID().uuidString.lowercased()
-        let receipt = ResolutionReceipt(schema: "native-obligation-resolution/v1", id: id, projectID: preparation.projectID,
-            workflowID: workflow.contractID, draft: preparation.draft, bible: preparation.bible, graphSHA256: preparation.graph.sha256,
-            shotID: shotID, obligationID: obligationID, outcome: outcome, nativeSelectedAt: ISO8601DateFormatter().string(from: Date()),
+        let (reference, bytes) = try receiptFile(preparation: preparation, workflowID: workflow.contractID, shotID: shotID,
+            obligationID: obligationID, outcome: outcome, selectedAt: ISO8601DateFormatter().string(from: Date()),
             sourceInputRange: sourceInputRange)
-        let path = "shot-planning/resolution-receipts/" + id + ".v1.json"
-        let bytes = try PlanningWriterIO.json(receipt)
-        let reference = PlanningWriterIO.reference(path, id: id, role: "host.obligation-resolution", bytes: bytes)
         ledger.resolutions.removeAll { $0.shotID == shotID && $0.obligationID == obligationID }
         ledger.resolutions.append(.init(shotID: shotID, obligationID: obligationID, outcome: outcome, confirmationReceipt: reference))
-        guard !FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path) else { throw changed() }
+        guard !FileManager.default.fileExists(atPath: root.appendingPathComponent(reference.path).path) else { throw changed() }
         try ProjectWorkingCopy.markDirty(key: key)
-        try access.publish([(path, bytes), (ledgerPath, try PlanningWriterIO.json(ledger))], captureLineage: false) {
+        try access.publish([(reference.path, bytes), (ledgerPath, try PlanningWriterIO.json(ledger))], captureLineage: false) {
             guard try assignmentPolicy(workflow: workflow, dataRoot: root).allowed else { throw changed() }
             try requireNativeResolutions(ledger.resolutions, draft: preparation.draft, bible: preparation.bible,
                 graphSHA256: preparation.graph.sha256, workflowID: workflow.contractID, projectID: preparation.projectID, dataRoot: root)

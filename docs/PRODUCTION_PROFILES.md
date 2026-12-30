@@ -60,6 +60,8 @@ video and projects the approved plan. Still-image prompts retain only the caller
 subject plus structured camera, blocking anchors, and continuity locks; a shared engine policy
 rejects camera-motion language during compilation and again at Frames approval. The same policy
 rejects video camera movement outside the current plan during compilation and Render approval.
+A movement a person or an object can make too, such as tilting up, counts only when the camera is its
+subject or nobody is; otherwise the finished prompt is read for it before it is sent.
 `next_render_shot` returns the same plan, including the rescue cut, so rendering cannot silently
 substitute an improvised execution strategy.
 The compile token is bound to the open project, shot id, and exact current shot-plan fingerprint;

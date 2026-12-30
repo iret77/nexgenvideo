@@ -75,6 +75,7 @@ final class PhaseApprovalReadinessModel {
         let operation: String?
         let streaming: Bool
         let timeline: Timeline?
+        let size: [Int]
         let media: [Medium]?
 
         @MainActor init?(phase: String?, editor: EditorViewModel) {
@@ -90,6 +91,7 @@ final class PhaseApprovalReadinessModel {
                 .flatMap { editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: $0) }
             streaming = editor.agentService.isStreaming
             timeline = phase == "render" ? editor.timeline : nil
+            size = [editor.timeline.width, editor.timeline.height]
             media = phase == "render" ? editor.mediaAssets.map { Medium(id: $0.id, url: $0.url) } : nil
         }
     }
@@ -100,7 +102,14 @@ final class PhaseApprovalReadinessModel {
     }
 
     func verdict(phase requested: String, rewind: Bool, editor: EditorViewModel) -> PhaseApprovalVerdict {
-        snapshot.verdict(phase: requested, rewind: rewind, root: editor.workingRoot, revision: editor.engineStateRevision)
+        Self.shownVerdict(snapshot.verdict(phase: requested, rewind: rewind, root: editor.workingRoot,
+            revision: editor.engineStateRevision), phase: requested, rewind: rewind, editor: editor)
+    }
+
+    private static func shownVerdict(_ verdict: PhaseApprovalVerdict, phase: String, rewind: Bool,
+                                     editor: EditorViewModel) -> PhaseApprovalVerdict {
+        guard verdict == .ready, !rewind, let block = editor.shownTreatmentBlock(phase: phase) else { return verdict }
+        return .blocked(block)
     }
 
     func reset() {
@@ -135,7 +144,8 @@ final class PhaseApprovalReadinessModel {
         )
         let snapshot = PhaseApprovalSnapshot(phase: checkedPhase, root: dir, revision: checkedRevision, refreshing: false,
             mutation: PhaseControlReadiness(readiness), approval: readiness.approval, noOpenPhase: checkedNoOpenPhase)
-        return snapshot.verdict(phase: requested, rewind: rewind, root: editor.workingRoot, revision: editor.engineStateRevision)
+        return Self.shownVerdict(snapshot.verdict(phase: requested, rewind: rewind, root: editor.workingRoot,
+            revision: editor.engineStateRevision), phase: requested, rewind: rewind, editor: editor)
     }
 
     /// Asking again for unchanged inputs keeps the pending or settled verdict; only an explicit retry forces a new check.

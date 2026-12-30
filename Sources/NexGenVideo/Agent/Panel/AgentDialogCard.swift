@@ -144,6 +144,8 @@ struct AgentDialogCard: View {
             seedDefaults()
             requestInitialFocus()
         }
+        // The answers of a withheld image question arrive while the card stays open.
+        .onChange(of: dialog) { _, _ in seedDefaults() }
         .onDisappear { sourceOperationID = UUID() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(dialog.title)
@@ -195,6 +197,10 @@ struct AgentDialogCard: View {
                     modelChoiceRow(row, sectionID: section.id)
                 }
             }
+            if let row = Self.concealedSelection(rows, shortlistIDs: shortlistIDs, selected: choiceSelections[section.id] ?? [],
+                isExpanded: allModelsExpanded, search: modelSearch, collapsedFamilies: collapsedModelFamilies) {
+                modelChoiceRow(row, sectionID: section.id)
+            }
             DisclosureSection("Show all models", probe: "agent.model.all", isExpanded: $allModelsExpanded) {
                 ModelSearchField(prompt: "Search models", text: $modelSearch)
                     .reviewAcceptanceProbe("agent.model.search", text: modelSearch)
@@ -216,6 +222,15 @@ struct AgentDialogCard: View {
                     }
                 }
             }
+        }
+    }
+
+    /// The chosen model when the list as shown leaves it out; the confirm button still applies it.
+    static func concealedSelection(_ rows: [ModelChoiceRow], shortlistIDs: [String], selected: Set<String>, isExpanded: Bool,
+                                   search: String, collapsedFamilies: Set<String>) -> ModelChoiceRow? {
+        rows.first { row in
+            guard selected.contains(row.id) else { return false }
+            return isExpanded ? !row.matches(search) || collapsedFamilies.contains(row.family) : !shortlistIDs.contains(row.id)
         }
     }
 
@@ -757,7 +772,7 @@ struct AgentDialogCard: View {
     private var frameTint: Color { Self.offersDismiss(dialog) ? accent : AppTheme.Status.warningColor }
 
     private var canDismiss: Bool {
-        Self.offersDismiss(dialog) && !isSubmitting && !hasRepeatableDraft
+        (Self.offersDismiss(dialog) || Self.offersExit(dialog, submissionError: submissionError)) && !isSubmitting && !hasRepeatableDraft
     }
 
     /// A question from the AI is the next step, not a notification: only a task the user started can be dismissed.
@@ -770,6 +785,11 @@ struct AgentDialogCard: View {
         case .workflowIntake: dialog.fileIntake?.required != true
         case .generationIntent, .mediaOrganization, .captionRevision: true
         }
+    }
+
+    /// A story answer that cannot be saved must not hold the user; the question stays open and comes back.
+    static func offersExit(_ dialog: AgentDialog, submissionError: String?) -> Bool {
+        dialog.purpose == .storyDecision && submissionError != nil
     }
 
     private var hasRepeatableDraft: Bool {

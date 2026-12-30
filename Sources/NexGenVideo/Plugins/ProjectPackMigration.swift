@@ -302,6 +302,85 @@ enum ProjectPackMigration {
         clear(projectURL: projectURL)
     }
 
+    struct WorkInTrash: Equatable {
+        let name: String
+        /// Damaged format settings are kept as they are, so that copy only preserves the files.
+        let opens: Bool
+
+        var explanation: String {
+            (opens
+                ? "It no longer fits the project's format pack. “\(name)” opens as a project of its own once you put it back. "
+                : "Its format settings are damaged, so “\(name)” can't be opened as a project. It keeps the files of the unsaved work. ")
+                + "The saved project is unchanged."
+        }
+    }
+
+    /// Cancels an upgrade that may already have changed the Recovery copy. Without a format conversion the copy returns to
+    /// the previous version with all unsaved work. Otherwise that work goes to the Trash, which is returned.
+    /// The request goes last: until then an interrupted cancel can be repeated.
+    static func cancelUpgrade(
+        projectURL: URL,
+        trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    ) throws -> WorkInTrash? {
+        var setAside: WorkInTrash?
+        if let request = request(for: projectURL), let key = ProjectIdentity.existingKey(for: projectURL),
+           ProjectWorkingCopy.holdsUnsavedWork(key: key) {
+            try ProjectPluginSettings.validateProductionContractForOpen(projectURL: projectURL)
+            let recovery = ProjectWorkingCopy.home(key)
+            if ProjectPluginSettings.bindingResolution(projectURL: projectURL) == .bound(request.source),
+               ProjectPluginSettings.bindingResolution(projectURL: recovery) == .bound(request.target),
+               upgradeKind(source: request.source, target: request.target) == .bindingOnly {
+                try ProjectWorkingCopy.transact(key: key) { staging in
+                    try ProjectPluginSettings.setActivePlugin(request.source, projectURL: staging)
+                }
+            }
+            // Anything the saved project can't continue on without the request would block every later open.
+            if !continuesSavedProject(recovery, projectURL: projectURL, key: key) {
+                let name = projectURL.deletingPathExtension().lastPathComponent + " (Unsaved Upgrade)"
+                setAside = WorkInTrash(name: name, opens: try ProjectWorkingCopy.setAside(key: key, named: name, trash: trash))
+            }
+        }
+        cancel(projectURL: projectURL)
+        return setAside
+    }
+
+    private static func continuesSavedProject(_ recovery: URL, projectURL: URL, key: String) -> Bool {
+        let binding = ProjectPluginSettings.bindingResolution(projectURL: recovery)
+        let contract = ProjectPluginSettings.productionContractResolution(projectURL: recovery)
+        return (binding != .unreadable && contract != .unreadable
+            && binding == ProjectPluginSettings.bindingResolution(projectURL: projectURL)
+            && contract == ProjectPluginSettings.productionContractResolution(projectURL: projectURL))
+            || ProjectWorkingCopy.holdsUnsavedProductionStart(recovery, packageURL: projectURL, key: key)
+    }
+
+    enum PackRepair: Equatable {
+        /// The project keeps its version.
+        case reinstall(PluginCatalog.Entry)
+        case upgrade(PluginCatalog.Entry)
+        case unavailable
+    }
+
+    /// The pinned version first; a newer one only when it can take the project over.
+    nonisolated static func repair(
+        for pinned: ProjectPackBinding, catalog: [PluginCatalog.Entry], appVersion: String?
+    ) -> PackRepair {
+        let installable = catalog.filter {
+            $0.id == pinned.id && PluginManager.installableEntry($0, appVersion: appVersion) != nil
+        }
+        if let same = installable.first(where: { $0.version == pinned.version && $0.projectSchema == pinned.projectSchema }) {
+            return .reinstall(same)
+        }
+        guard let current = SemanticVersion(pinned.version) else { return .unavailable }
+        let upgrades = installable.compactMap { entry -> (SemanticVersion, PluginCatalog.Entry)? in
+            guard let version = SemanticVersion(entry.version), version > current,
+                  let target = ProjectPackBinding(id: entry.id, version: entry.version, projectSchema: entry.projectSchema),
+                  declaresUpgrade(source: pinned, target: target, targetMigratesFrom: entry.migratesFrom) else { return nil }
+            return (version, entry)
+        }
+        guard let newest = upgrades.max(by: { $0.0 < $1.0 }) else { return .unavailable }
+        return .upgrade(newest.1)
+    }
+
     static func complete(projectURL: URL) {
         clear(projectURL: projectURL)
     }
