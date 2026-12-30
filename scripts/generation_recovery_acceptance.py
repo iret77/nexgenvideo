@@ -70,7 +70,7 @@ def generation_recovery_evidence(rows, output, scale):
             package = batches[0]["payload"]["items"][index]["package"]["payload"]
             body = json.loads(base64.b64decode(post["body"], validate=True))
             if (post["url"] != "https://queue.fal.run/fal-ai/elevenlabs/music"
-                or package["operation"] != "audio" or package["modality"] != "audio"
+                or package["operation"] != "generate_audio" or package["modality"] != "audio"
                 or body.get("prompt") != package["prompt"] or body.get("music_length_ms") != 3000
                 or body.get("force_instrumental") is not True):
                 return False, []

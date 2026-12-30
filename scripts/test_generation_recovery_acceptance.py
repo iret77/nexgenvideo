@@ -29,7 +29,7 @@ class GenerationRecoveryEvidenceTests(unittest.TestCase):
             "firstOutputSHA256": hashlib.sha256(first_bytes).hexdigest(), "acceptedRequestID": "recorded-two", "packageIDs": ["p-one", "p-two", "p-three"]}
         write("state.json", state)
         batch = {"id": state["batchID"], "payload": {"projectKey": "fixture-project", "items": [{"id": name, "package": {"id": package, "payload": {
-            "operation": "audio", "modality": "audio", "prompt": "actual compiled " + name}}}
+            "operation": "generate_audio", "modality": "audio", "prompt": "actual compiled " + name}}}
             for name, package in zip(state["itemIDs"], state["packageIDs"])]}}
         self.batch = batch
         executions = [{"itemID": name, "state": status, "providerRequestID": request, "transactionID": transaction,
