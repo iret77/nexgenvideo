@@ -8,13 +8,12 @@ import re
 import shutil
 import stat
 import tempfile
-import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
 
-from reuse_bpy_binary_evidence import (REPOSITORY, SOURCE_LIMIT, NoRedirect, api, download, instant,
-                                      pages, request, require_source_producer)
+from reuse_bpy_binary_evidence import (REPOSITORY, SOURCE_LIMIT, api, download, instant,
+                                      pages, require_source_producer)
 from retained_app_test_products import api as retrying_api
 from verify_bpy_distributable_source import LOCK_PATH, digest, validate
 
@@ -23,6 +22,7 @@ RECEIPT = 'bpy-source-receipt.json'
 SCHEMA = 'nexgenvideo/bpy-source-receipt/1'
 SHA = re.compile(r'[0-9a-f]{64}')
 COMMIT = re.compile(r'[0-9a-f]{40}')
+RELEASE_TAG = re.compile(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?')
 QUALIFIED_HANDOFF = {
     'originalReceiptSHA256': 'e28a77d6f63e7c7a6a5282428c202cd5027ae1684949a60e78d9b90dec840a53',
     'publicSourceAssetSHA256': '8e3f678144da89beccf5fbc6a379c4fec8cef25f40a2c5cbf351f7b5baed37ea',
@@ -43,9 +43,16 @@ def qualified_handoff(receipt, public, source_sha):
     require_receipt(receipt, public, source_sha)
     if (canonical_sha(public) != QUALIFIED_HANDOFF['publicSourceAssetSHA256']
         or canonical_sha(receipt['validation']) != QUALIFIED_HANDOFF['validationSHA256']
-        or receipt['origin'] != {'kind': 'actions', 'producer': public['producer']}):
+        or not (receipt['origin'] == {'kind': 'actions', 'producer': public['producer']}
+                or release_origin(receipt['origin']))):
         raise ValueError('Source receipt lacks the exact qualified original validation and producer')
     return receipt
+
+
+def release_origin(origin):
+    return (set(origin) == {'kind', 'tag', 'releaseID'} and origin['kind'] == 'release'
+            and isinstance(origin['tag'], str) and bool(RELEASE_TAG.fullmatch(origin['tag']))
+            and type(origin['releaseID']) is int and origin['releaseID'] > 0)
 
 
 def physical_directory(directory, *, create=False):
@@ -111,7 +118,9 @@ def verify_reuse(directory, source_sha, evidence=None):
         raise ValueError('Source reuse proof lost its original qualification or current consumer')
     base, _ = physical_directory(directory)
     source_directory_identity(directory, base, tuple(proof.get('directoryAnchor', ())))
-    verify_source_origin(proof.get('originEvidence', {}), public, proof['acquiredAt'])
+    evidence_origin = verify_source_origin(proof.get('originEvidence', {}), public, proof['acquiredAt'])
+    if evidence_origin != receipt['origin']:
+        raise ValueError('Source reuse evidence belongs to another origin than its receipt')
     if evidence is not None:
         if evidence.exists() or evidence.is_symlink():
             raise ValueError('Source reuse evidence destination is occupied')
@@ -128,7 +137,6 @@ def public_asset(lock):
         or not SHA.fullmatch(public.get('sha256', ''))
         or not SHA.fullmatch(public.get('manifestSHA256', ''))
         or type(public.get('size')) is not int or not 0 < public['size'] <= SOURCE_LIMIT
-        or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?', public.get('releaseTag', ''))
         or producer.get('repository') != REPOSITORY
         or producer.get('workflowPath') not in {'.github/workflows/bpy-source-closure.yml', '.github/workflows/ci-batch.yml'}
         or not COMMIT.fullmatch(producer.get('sourceSHA', ''))
@@ -163,48 +171,58 @@ def require_pair(directory, public):
     return archive, manifest
 
 
-def released(public):
-    path = '/releases/tags/' + urllib.parse.quote(public['releaseTag'], safe='')
-    try:
-        with urllib.request.build_opener(NoRedirect()).open(request(path), timeout=30) as response:
-            data = response.read(8 * 1024 * 1024 + 1)
-    except urllib.error.HTTPError as error:
-        if error.code == 404:
-            return None
-        raise ValueError('Cannot establish original source release availability') from None
-    if len(data) > 8 * 1024 * 1024:
-        raise ValueError('Source release metadata exceeds its bound')
-    release = json.loads(data)
-    if release.get('draft') is True:
-        return None
-    if (release.get('tag_name') != public['releaseTag'] or release.get('draft') is not False
+def published_pair(release, public):
+    """The pinned source pair of one public app release, or None when that release does not carry it."""
+    tag = release.get('tag_name') or ''
+    if (release.get('draft') is not False or release.get('prerelease') is not False or not RELEASE_TAG.fullmatch(tag)
         or not release.get('published_at') or type(release.get('id')) is not int):
-        raise ValueError('Original source release identity is invalid')
-    return release
+        return None
+    base = f"https://github.com/{REPOSITORY}/releases/download/{urllib.parse.quote(tag, safe='')}/"
+    pair = []
+    for name, sha in ((public['filename'], public['sha256']), (public['manifestFilename'], public['manifestSHA256'])):
+        asset, *others = [item for item in release.get('assets', []) if item.get('name') == name] or [{}]
+        size = asset.get('size')
+        if (others or asset.get('browser_download_url') != base + urllib.parse.quote(name, safe='')
+            or asset.get('digest') != 'sha256:' + sha or type(size) is not int
+            or not (size == public['size'] if name == public['filename'] else 0 < size <= 16 * 1024 * 1024)):
+            return None
+        pair.append(asset)
+    return pair
+
+
+def released(public):
+    """The newest public app release that carries the source pair; the descriptor's releaseTag is no address."""
+    for page in range(1, 101):
+        batch = api(f'/releases?per_page=30&page={page}')
+        for release in batch:
+            if published_pair(release, public):
+                return release
+        if len(batch) < 30:
+            return None
+    raise ValueError('Source release listing exceeds its bound')
 
 
 def copy_release(release, public, directory):
-    assets = release.get('assets', [])
-    for key, bound in (('filename', public['size']), ('manifestFilename', 16 * 1024 * 1024)):
-        name = public[key]
-        matches = [item for item in assets if item.get('name') == name]
-        url = ('https://github.com/' + REPOSITORY + '/releases/download/'
-               + urllib.parse.quote(public['releaseTag'], safe='') + '/' + urllib.parse.quote(name, safe=''))
-        if (len(matches) != 1 or matches[0].get('browser_download_url') != url
-            or type(matches[0].get('size')) is not int or not 0 < matches[0]['size'] <= bound
-            or (key == 'filename' and matches[0]['size'] != bound)):
-            raise ValueError('Original release source asset is missing or has a different identity')
+    for asset in published_pair(release, public):
         size = 0
         # Public release redirects never receive a repository credential.
-        with urllib.request.urlopen(url, timeout=120) as response, (directory / name).open('xb') as sink:
+        with urllib.request.urlopen(asset['browser_download_url'], timeout=120) as response, \
+                (directory / asset['name']).open('xb') as sink:
             for block in iter(lambda: response.read(1024 * 1024), b''):
                 size += len(block)
-                if size > matches[0]['size']:
+                if size > asset['size']:
                     raise ValueError('Source release asset exceeds its size pin')
                 sink.write(block)
-        if size != matches[0]['size']:
+        if size != asset['size']:
             raise ValueError('Source release asset is truncated')
-    return {'kind': 'release', 'tag': public['releaseTag'], 'releaseID': release['id']}
+    return {'kind': 'release', 'tag': release['tag_name'], 'releaseID': release['id']}
+
+
+def release_evidence(release, public):
+    keys = ('id', 'tag_name', 'draft', 'prerelease', 'published_at')
+    return {'release': dict({key: release[key] for key in keys},
+        assets=[{key: asset[key] for key in ('name', 'size', 'digest', 'browser_download_url')}
+                for asset in published_pair(release, public)])}
 
 
 def require_original_producer(public, run, artifacts, jobs):
@@ -385,7 +403,13 @@ def commit_source_pair(stage, directory, public, root, anchor):
 
 
 def verify_source_origin(evidence, public, acquired_at):
+    if 'release' in evidence:
+        release = evidence['release']
+        require(set(evidence) == {'release'} and published_pair(release, public)
+            and instant(release['published_at']) <= instant(acquired_at), 'Published source release evidence differs')
+        return {'kind': 'release', 'tag': release['tag_name'], 'releaseID': release['id']}
     producer = public['producer']
+    origin = {'kind': 'actions', 'producer': producer}
     origin_run, job, artifact = (evidence.get(name, {}) for name in ('run', 'job', 'artifact'))
     require(origin_run.get('id') == producer['runID'] and origin_run.get('head_sha') == producer['sourceSHA']
         and origin_run.get('repository', {}).get('full_name') == REPOSITORY
@@ -401,7 +425,7 @@ def verify_source_origin(evidence, public, acquired_at):
     if 'sourceCarrier' in evidence:
         require(set(evidence) == {'run', 'job', 'sourceCarrier'}, 'Ambiguous corresponding-source acquisition')
         verify_source_pair_carrier(evidence['sourceCarrier'], public, acquired_at)
-        return
+        return origin
     require(artifact.get('id') == producer['artifactID']
         and artifact.get('name') == producer['artifactName'] and artifact.get('digest') == producer['artifactDigest']
         and artifact.get('size_in_bytes') == producer['artifactSize'] and artifact.get('expired') is False
@@ -410,6 +434,7 @@ def verify_source_origin(evidence, public, acquired_at):
     require(instant(job['started_at']) <= instant(artifact['created_at']) <= instant(artifact['updated_at'])
         <= instant(job['completed_at']) <= instant(acquired_at) < instant(artifact['expires_at']),
         'Original source acquisition chronology differs')
+    return origin
 
 
 def verify_source_pair(directory, public):
@@ -420,7 +445,7 @@ def verify_source_pair(directory, public):
         and digest(manifest) == public['manifestSHA256'], 'Materialized qualified source pair changed')
 
 
-def consume(directory, source_sha, receipt_path=None):
+def consume(directory, source_sha, receipt_path=None, published_tag=None):
     if not COMMIT.fullmatch(source_sha):
         raise ValueError('An exact consumer source commit is required')
     public = public_asset(json.loads(LOCK_PATH.read_text()))
@@ -440,16 +465,22 @@ def consume(directory, source_sha, receipt_path=None):
         directory.mkdir(parents=True, exist_ok=True)
     if any((directory / public[key]).exists() for key in ('filename', 'manifestFilename')):
         raise ValueError('Source output already exists; refusing to replace or trust partial bytes')
+    release = released(public)
+    if published_tag is not None and (release is None or release['tag_name'] != published_tag):
+        raise ValueError('The published release does not carry the corresponding source')
     if handoff is None:
-        release = released(public)
         origin = copy_release(release, public, directory) if release else copy_actions(public, directory)
     else:
         with tempfile.TemporaryDirectory(prefix='qualified-bpy-handoff-') as temporary:
             stage = Path(temporary)
-            origin_evidence = acquire_source_pair(public, stage)
+            if release:
+                origin = copy_release(release, public, stage)
+                origin_evidence = release_evidence(release, public)
+            else:
+                origin = {'kind': 'actions', 'producer': public['producer']}
+                origin_evidence = acquire_source_pair(public, stage)
             commit_source_pair(stage, directory, public, base, anchor)
         source_directory_identity(directory, base, anchor)
-        origin = {'kind': 'actions', 'producer': public['producer']}
     archive, manifest = require_pair(directory, public)
     if handoff is not None and receipt_path.read_bytes() != handoff_raw:
         raise ValueError('Source handoff receipt changed during acquisition')
@@ -490,11 +521,12 @@ def main():
     parser.add_argument('--receipt', type=Path)
     parser.add_argument('--verify-reuse', action='store_true')
     parser.add_argument('--reuse-evidence', type=Path)
+    parser.add_argument('--published-tag')
     args = parser.parse_args()
     if args.verify_reuse:
         verify_reuse(args.output_directory, args.source_sha, args.reuse_evidence)
     else:
-        consume(args.output_directory, args.source_sha, args.receipt)
+        consume(args.output_directory, args.source_sha, args.receipt, args.published_tag)
 
 
 if __name__ == '__main__':

@@ -28,7 +28,10 @@ the cross-runner acceptance ZIP before the runtime can leave its build job.
 The stable release tag targets the exact app build commit, so the repository's GPL-3.0 source and
 build scripts remain available through that tag's source archives. The separately published managed-
 runtime source archive preserves the third-party sources, recipes, patches, correspondence evidence, and notices
-that are not supplied merely by the NexGenVideo repository snapshot.
+that are not supplied merely by the NexGenVideo repository snapshot. Every app release attaches that archive,
+`NexGenVideo-bpy-5.2.2-corresponding-source.tar`, and its manifest beside the disk image at
+<https://github.com/iret77/nexgenvideo/releases>. The `releaseTag` in `runtime-lock.json` is a historical label,
+not a download address.
 
 Primary sources:
 

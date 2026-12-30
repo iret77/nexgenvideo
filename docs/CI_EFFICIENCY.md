@@ -137,8 +137,11 @@ does not authorize distribution or supply missing evidence.
 Initial CI, standalone workspace builds and releases consume the exact qualified
 Corresponding Source pair through `bpy-qualified-source.yml` and
 `prepare-bpy-source`. Before publication it comes from the pinned successful
-Actions producer; after publication it comes from the fixed original
-`publicSourceAsset.releaseTag`. Both paths retain the current public hashes and
+Actions producer; after publication it comes from the newest public
+app release whose two assets match the pinned sizes and hashes. `publicSourceAsset.releaseTag` is
+part of the hashed original descriptor and never an address: the release does not exist, and changing
+the lock would invalidate the evaluated 3D geometry stored in projects. The publish job ends by
+fetching and validating the pair from its own public release. Both paths retain the current public hashes and
 independent distribution validation. The complete producer identity is pinned in
 the lock and in the small same-source `bpy-source-receipt.json` handoff.
 Release publication attaches the exact source pair beside the binaries; Actions

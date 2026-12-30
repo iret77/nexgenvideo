@@ -649,6 +649,22 @@ class SignedBpyCandidateTests(unittest.TestCase):
                         'spctl -a -vvv -t exec "$APP"', 'codesign --verify --strict --verbose=2 "$APP"'):
             self.assertIn(command, relocate)
 
+    def test_signed_bpy_refuses_an_app_that_differs_from_the_verified_image(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/bpy-runtime-acceptance.yml").read_text()
+        step = workflow.split("      - name: Relocate the exact app and prepare denied resources\n", 1)[1].split("\n      - ", 1)[0]
+        self.assertIn("EXPECTED_APP_TREE: ${{ inputs.expected_app_tree_sha256 }}", step)
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        check = "set -euo pipefail\nAPP=app\n" + script.split('APP="$RUNNER_TEMP/relocated/NexGenVideo.app"\n', 1)[1].split("codesign", 1)[0]
+        with tempfile.TemporaryDirectory() as temporary:
+            interpreter = Path(temporary) / "python3"
+            interpreter.write_text("#!/bin/sh\nprintf '%064d\\n' 1\n"); interpreter.chmod(0o755)
+            for expected, accepted in (("0" * 63 + "1", True), ("f" * 64, False), ("", True)):
+                with self.subTest(expected=expected):
+                    result = subprocess.run(["bash", "-c", check], stdin=subprocess.DEVNULL, capture_output=True, timeout=5,
+                                            env={**os.environ, "PATH": temporary + os.pathsep + os.environ["PATH"],
+                                                 "EXPECTED_APP_TREE": expected})
+                    self.assertEqual(result.returncode == 0, accepted, result.stderr.decode())
+
     def test_runtime_selectors_require_complete_retained_identity(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/bpy-runtime-acceptance.yml").read_text()
         step = workflow.split("      - name: Validate original app selectors\n", 1)[1].split("\n      - ", 1)[0]
@@ -743,7 +759,8 @@ class SignedBpyCandidateTests(unittest.TestCase):
                         'uses: ./.github/workflows/bpy-runtime-acceptance.yml',
                         'artifact: diagnostic-release-evidence', 'app_zip: diagnostic-app.zip', 'distribution: true',
                         'runtime_run_id: ${{ inputs.run_id }}', 'expected_source_sha: ${{ inputs.source_sha }}',
-                        'app_artifact_id: ${{ inputs.artifact_id }}', 'app_artifact_sha256: ${{ inputs.artifact_sha256 }}'):
+                        'app_artifact_id: ${{ inputs.artifact_id }}', 'app_artifact_sha256: ${{ inputs.artifact_sha256 }}',
+                        'expected_app_tree_sha256: ${{ needs.source.outputs.diagnostic-app-tree-sha256 }}'):
             self.assertIn(binding, job)
         self.assertNotIn('continue-on-error', job)
         self.assertNotIn('bundle.sh', job)

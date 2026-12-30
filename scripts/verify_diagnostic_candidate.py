@@ -215,7 +215,7 @@ def main():
         "candidateKind": args.candidate_kind, "buildSourceSHA": args.source_sha,
         "harnessSourceSHA": harness_sha, "changedPaths": sorted(path for path in paths if path),
     }
-    if mounted is not None and args.candidate_kind in ('signed-release', 'signed-journey', 'signed-transport'):
+    if mounted is not None:
         record['mountedInternalImage'] = mounted
     (args.metadata / "harness.json").write_text(json.dumps(record, indent=2) + "\n")
     print(f"{args.candidate_kind} candidate provenance verified; only acceptance tooling changed.")

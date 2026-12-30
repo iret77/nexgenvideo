@@ -24,6 +24,10 @@ on:
       app_artifact_sha256:
         type: string
         default: ''
+      expected_app_tree_sha256:
+        description: App tree of the verified internal image; empty when the candidate has none
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -164,6 +168,7 @@ jobs:
           APP_ZIP: ${{ inputs.app_zip }}
           DISTRIBUTION: ${{ inputs.distribution }}
           EXPECTED_SOURCE: ${{ inputs.expected_source_sha || github.sha }}
+          EXPECTED_APP_TREE: ${{ inputs.expected_app_tree_sha256 }}
         run: |
           set -euo pipefail
           [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]
@@ -172,6 +177,10 @@ jobs:
             "$RUNNER_TEMP/fake-bin" "$RUNNER_TEMP/approved-input"
           ditto -x -k "$RUNNER_TEMP/download/$APP_ZIP" "$RUNNER_TEMP/relocated"
           APP="$RUNNER_TEMP/relocated/NexGenVideo.app"
+          if [ -n "$EXPECTED_APP_TREE" ]; then
+            [ "$(python3 scripts/external-gui/acceptance.py tree-sha256 --app "$APP")" = "$EXPECTED_APP_TREE" ] \
+              || { echo "::error::The unpacked app differs from the app of the verified image"; exit 1; }
+          fi
           codesign --verify --strict --verbose=2 "$APP"
           [[ "$EXPECTED_SOURCE" =~ ^[0-9a-f]{40}$ ]] || exit 1
           [ "$(/usr/libexec/PlistBuddy -c 'Print :NGVSourceCommit' "$APP/Contents/Info.plist")" = "$EXPECTED_SOURCE" ]

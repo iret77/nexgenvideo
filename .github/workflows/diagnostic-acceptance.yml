@@ -128,6 +128,7 @@ jobs:
     if: inputs.candidate_kind != 'signed-scene-history' && inputs.candidate_kind != 'signed-scene-editing'
     outputs:
       mounted-pack-sha256: ${{ steps.candidate.outputs.mounted-pack-sha256 }}
+      diagnostic-app-tree-sha256: ${{ steps.candidate.outputs.diagnostic-app-tree-sha256 }}
     runs-on: macrunner
     # Signed acceptance runs the full six-minute suite; the other signed checks keep their bound.
     timeout-minutes: ${{ (inputs.candidate_kind == 'signed-release' || inputs.candidate_kind == 'signed-transport') && 10 || 5 }}
@@ -258,6 +259,8 @@ jobs:
           if jq -e '.mountedInternalImage' "$RUNNER_TEMP/candidate-metadata/harness.json" >/dev/null; then
             pack_sha="$(jq -er '.mountedInternalImage.packArchiveSHA256 | select(test("^[0-9a-f]{64}$"))' "$RUNNER_TEMP/candidate-metadata/harness.json")"
             echo "mounted-pack-sha256=$pack_sha" >> "$GITHUB_OUTPUT"
+            app_tree="$(jq -er '.mountedInternalImage.diagnosticAppTreeSHA256 | select(test("^[0-9a-f]{64}$"))' "$RUNNER_TEMP/candidate-metadata/harness.json")"
+            echo "diagnostic-app-tree-sha256=$app_tree" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -418,6 +421,7 @@ jobs:
       expected_source_sha: ${{ inputs.source_sha }}
       app_artifact_id: ${{ inputs.artifact_id }}
       app_artifact_sha256: ${{ inputs.artifact_sha256 }}
+      expected_app_tree_sha256: ${{ needs.source.outputs.diagnostic-app-tree-sha256 }}
 
   signed-journey:
     needs: source

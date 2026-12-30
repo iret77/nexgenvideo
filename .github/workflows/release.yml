@@ -528,6 +528,8 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             "$STATE_DIR/$COMPLETE_ASSET" \
             --clobber
+          python3 scripts/consume_bpy_distributable_source.py --published-tag "$TAG" \
+            --output-directory "$RUNNER_TEMP/published-bpy-source" --source-sha "$SOURCE_SHA"
           echo "resumed=true" >> "$GITHUB_OUTPUT"
           echo "Publication for $REL_VERSION resumed without allocating a macOS runner"
 
@@ -2183,3 +2185,11 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             "$PUBLICATION_DIR/$COMPLETE_ASSET" \
             --clobber
+
+      - name: Prove the corresponding source in the public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_VERSION: ${{ inputs.version }}
+        run: |
+          python3 scripts/consume_bpy_distributable_source.py --published-tag "v$REL_VERSION" \
+            --output-directory "$RUNNER_TEMP/published-bpy-source" --source-sha "$GITHUB_SHA"
