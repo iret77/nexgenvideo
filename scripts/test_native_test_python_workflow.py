@@ -60,7 +60,7 @@ class NativeTestPythonWorkflowTests(unittest.TestCase):
             ("ci.yml", "build_test"), ("release.yml", "release-tests"),
             ("pr-checks.yml", "flow_data"),
             ("workspace-ui-acceptance.yml", "build"), ("codex-app-server-acceptance.yml", "acceptance"),
-            ("native-acceptance-probes.yml", "viewer-shortcuts"),
+            ("native-acceptance-probes.yml", "viewer-shortcuts"), ("native-acceptance-probes.yml", "test-suite"),
         })
         distribution_callers = {
             "release.yml": {"diagnostic-acceptance"},

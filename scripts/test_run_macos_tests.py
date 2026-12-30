@@ -763,6 +763,15 @@ raise SystemExit(7)
             self.assertEqual([call[0] for call in calls], ["app-swift-testing"])
             self.assertEqual(receipt["testExecutions"], 1)
 
+    def test_the_two_halves_together_run_every_backend_once(self):
+        ran = []
+        for scope in ("without-app", "app-swift-testing"):
+            with tempfile.TemporaryDirectory() as directory:
+                code, receipt, calls, _ = self.invoke(Path(directory), scope=scope, configuration="debug")
+                self.assertEqual(code, 0, receipt)
+                ran += [name for name, _, _ in calls]
+        self.assertEqual(ran, ["xctest", "engine-swift-testing", "app-swift-testing"])
+
     def test_debug_app_runs_stay_serial_in_every_scope(self):
         for scope, filter in (("all", ""), ("app-swift-testing", ""), ("app-swift-testing", "HDRExportTests")):
             with self.subTest(scope=scope, filter=filter), tempfile.TemporaryDirectory() as directory:

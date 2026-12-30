@@ -430,7 +430,8 @@ verification record.
 
 The manual Native Acceptance Probes workflow checks native details on `macrunner`
 without assembling the app: the zoom shortcuts in the image viewer and the editor, the
-generation review across a catalog change and the reopen question (`viewer-shortcuts`). It does not replace the full workspace acceptance.
+generation review across a catalog change and the reopen question (`viewer-shortcuts`). `test-suite` runs the
+complete debug test suite of the branch in two parallel halves. It does not replace the full workspace acceptance.
 
 ## Release metadata
 

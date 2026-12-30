@@ -790,7 +790,9 @@ def run(args):
             raise VerificationError("The built AppKit host or App test bundle is absent")
         result["binPath"] = str(binary_root)
         filters = ["--filter", args.filter] if args.filter else []
-        phases = (["xctest", "engine-swift-testing"] if args.scope == "all" else []) + ["app-swift-testing"]
+        phases = {"all": ["xctest", "engine-swift-testing", "app-swift-testing"],
+                  "without-app": ["xctest", "engine-swift-testing"],
+                  "app-swift-testing": ["app-swift-testing"]}[args.scope]
 
         def receipt(folder, events, pid):
             return host_receipt(folder / "host-receipt.json", events, pid=pid, bundle=bundle, host=host,
@@ -872,7 +874,7 @@ def run(args):
             raise VerificationError("The filter selected no executable test in any backend")
         if not args.filter:
             runs = sum(phase["events"]["runStarted"] for phase in result["phases"] if "events" in phase)
-            result["combinedFrameworks"] = framework_output(combined, runs, 2 if args.scope == "all" else 0)
+            result["combinedFrameworks"] = framework_output(combined, runs, 2 if "xctest" in phases else 0)
         result["testExecutions"] = executions
         result["completed"] = True
         write_json(result_path, result)
@@ -894,7 +896,7 @@ def main():
     parser.add_argument("--scratch-path")
     parser.add_argument("--swiftc-flag", action="append", default=[])
     parser.add_argument("--filter", default="")
-    parser.add_argument("--scope", choices=("all", "app-swift-testing"), default="all")
+    parser.add_argument("--scope", choices=("all", "app-swift-testing", "without-app"), default="all")
     parser.add_argument("--serialize-app-tests", action="store_true")
     args = parser.parse_args()
     if args.filter and not args.filter.strip():
