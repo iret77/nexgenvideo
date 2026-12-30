@@ -26,13 +26,14 @@ struct GenerationView: View {
     @State private var reviewedGeneration: GenerationController.PreparedGeneration?
     @State private var reviewedDraft: [String]?
     @State private var reviewAttemptID: UUID?
+    @State private var reviewModelID: String?
     @State private var isPreparingReview = false
     @State private var isSubmittingReview = false
 
     @State private var selectedType: GenerationType = .video
-    @State private var selectedVideoModelIndex = 0
-    @State private var selectedImageModelIndex = 0
-    @State private var selectedAudioModelIndex = 0
+    @State private var chosenVideoModelID: String?
+    @State private var chosenImageModelID: String?
+    @State private var chosenAudioModelID: String?
     @State private var selectedDuration: VideoDuration = .seconds(5)
     @State private var selectedAspectRatio = "16:9"
     @State private var selectedResolution = "1080p"
@@ -104,18 +105,13 @@ struct GenerationView: View {
     @State private var measuredPromptHeight: CGFloat = 0
 
     private var reviewDraft: [String] {
-        var values = [prompt, selectedType.rawValue, String(selectedVideoModelIndex), String(selectedImageModelIndex),
-            String(selectedAudioModelIndex), String(describing: selectedDuration), selectedAspectRatio, selectedResolution,
+        var values = [prompt, selectedType.rawValue, selectedModelID, String(describing: selectedDuration), selectedAspectRatio, selectedResolution,
             selectedQuality, String(selectedNumImages), selectedVoice, lyrics, styleInstructions, String(instrumental),
             String(selectedAudioDuration), String(generateAudio), framesRefsMode.rawValue, editFolderId ?? "",
             workspace.rawValue, editor.workspaceFocus.rawValue, editor.workingRoot?.path ?? "",
-            editor.mediaPanelCurrentFolderId ?? "", editor.pendingEditReplacementClipId ?? "", String(providerKeyRevision),
+            editor.mediaPanelCurrentFolderId ?? "", editor.pendingEditReplacementClipId ?? "",
             seededImageOptions?.imageMaskAssetId ?? "", seedAttemptID?.uuidString ?? "",
             editor.pendingPanelSeed?.id.uuidString ?? ""]
-        for models in [videoModels.map(\.id), imageModels.map(\.id), audioModels.map(\.id)] {
-            values.append("models:\(models.count)")
-            values += models
-        }
         for group in [[firstFrame].compactMap { $0 }, [lastFrame].compactMap { $0 }, imageReferences,
                       refImages, refVideos, refAudios, [sourceVideo].compactMap { $0 }, [audioVideoSource].compactMap { $0 }] {
             values.append("group:\(group.count)")
@@ -195,6 +191,31 @@ struct GenerationView: View {
     private var imageModels: [ImageModelConfig] { services.catalog.image }
     private var audioModels: [AudioModelConfig] { services.catalog.audio }
 
+    // The catalog can reorder while the panel is open, so the choice is kept by ID.
+    private var selectedVideoModelIndex: Int {
+        get { videoModels.firstIndex { $0.id == chosenVideoModelID } ?? 0 }
+        nonmutating set { if videoModels.indices.contains(newValue) { chosenVideoModelID = videoModels[newValue].id } }
+    }
+    private var selectedImageModelIndex: Int {
+        get { imageModels.firstIndex { $0.id == chosenImageModelID } ?? 0 }
+        nonmutating set { if imageModels.indices.contains(newValue) { chosenImageModelID = imageModels[newValue].id } }
+    }
+    private var selectedAudioModelIndex: Int {
+        get { audioModels.firstIndex { $0.id == chosenAudioModelID } ?? 0 }
+        nonmutating set { if audioModels.indices.contains(newValue) { chosenAudioModelID = audioModels[newValue].id } }
+    }
+
+    private var videoModelID: String { videoModels.isEmpty ? "" : videoModel.id }
+    private var imageModelID: String { imageModels.isEmpty ? "" : imageModel.id }
+    private var audioModelID: String { audioModels.isEmpty ? "" : audioModel.id }
+    private var selectedModelID: String {
+        switch selectedType {
+        case .video: videoModelID
+        case .image: imageModelID
+        case .audio: audioModelID
+        }
+    }
+
     private var videoModel: VideoModelConfig { selectedModel(videoModels, at: selectedVideoModelIndex) }
     private var imageModel: ImageModelConfig { selectedModel(imageModels, at: selectedImageModelIndex) }
     private var audioModel: AudioModelConfig { selectedModel(audioModels, at: selectedAudioModelIndex) }
@@ -209,7 +230,8 @@ struct GenerationView: View {
     /// see GenerationProvider.canRun. NOT `servicing(_).hasKey`: the resolver can pick a keyless
     /// provider (e.g. MCP), which would wrongly hide a model runnable via another binding.
     private func isUsable(_ id: String) -> Bool {
-        services.canRun(id)
+        _ = providerKeyRevision
+        return services.canRun(id)
     }
 
     private var usableVideoModels: [(index: Int, model: VideoModelConfig)] {
@@ -234,6 +256,13 @@ struct GenerationView: View {
             grouped[item.model.category, default: []].append(item)
         }
         return grouped
+    }
+
+    /// The catalog, a key or a preference changed. A request under review keeps its model while it can run.
+    private func refreshModelSelection() {
+        guard !isPopulatingPanel else { return }
+        if reviewAttemptID != nil, isUsable(selectedModelID) { return }
+        normalizeModelSelection()
     }
 
     private func normalizeModelSelection() {
@@ -648,11 +677,7 @@ struct GenerationView: View {
         }
         .onAppear { normalizeSelectedType() }
         .onChange(of: availableTypes) { _, _ in normalizeSelectedType() }
-        .onChange(of: reviewDraft) { _, _ in
-            reviewAttemptID = nil
-            reviewedGeneration = nil
-            reviewedDraft = nil
-        }
+        .onChange(of: reviewDraft) { _, _ in discardOutdatedReview() }
         .onDisappear { reviewAttemptID = nil; reviewedGeneration = nil; reviewedDraft = nil; seedAttemptID = nil; isLoadingSeed = false }
         .onChange(of: editor.workingRoot) { _, _ in
             reviewAttemptID = nil; reviewedGeneration = nil; reviewedDraft = nil; seedAttemptID = nil
@@ -857,10 +882,7 @@ struct GenerationView: View {
             consumePendingPanelSeed()
             if !hadSeed { normalizeModelSelection() }
         }
-        .onChange(of: services.preferences.revision) { _, _ in
-            guard !isPopulatingPanel else { return }
-            normalizeModelSelection()
-        }
+        .onChange(of: services.preferences.revision) { _, _ in refreshModelSelection() }
         .onChange(of: editor.projectModelPreferences) { _, _ in
             guard !isPopulatingPanel else { return }
             releasePickThatBecamePreferred()
@@ -868,13 +890,11 @@ struct GenerationView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .providerKeysChanged)) { _ in
             providerKeyRevision += 1
-            guard !isPopulatingPanel else { return }
-            normalizeModelSelection()
+            refreshModelSelection()
         }
         .onReceive(NotificationCenter.default.publisher(for: .modelCatalogChanged)) { _ in
             providerKeyRevision += 1
-            guard !isPopulatingPanel else { return }
-            normalizeModelSelection()
+            refreshModelSelection()
         }
         .onChange(of: selectedType) { _, newValue in
             guard !isPopulatingPanel, !seededChanges.consume(.type, value: newValue.rawValue, currentValue: selectedType.rawValue) else { return }
@@ -886,10 +906,10 @@ struct GenerationView: View {
             editFolderId = nil
         }
         .onChange(of: requestTasks) { _, _ in followRequestTask() }
-        .onChange(of: selectedVideoModelIndex) { _, value in
+        .onChange(of: videoModelID) { _, value in
             let keepsInputs = keepsInputsOnModelChange
             keepsInputsOnModelChange = false
-            guard !isPopulatingPanel, !seededChanges.consume(.videoModel, value: String(value), currentValue: String(selectedVideoModelIndex)) else { return }
+            guard !isPopulatingPanel, !seededChanges.consume(.videoModel, value: value, currentValue: videoModelID) else { return }
             seededTarget = nil
             if selectedType == .video {
                 // A switch an input caused keeps the user's audio choice; a model the user picked starts fresh.
@@ -909,8 +929,8 @@ struct GenerationView: View {
                 if selectedVideoCapabilities?.supportsLastFrame != true { lastFrame = nil }
             }
         }
-        .onChange(of: selectedImageModelIndex) { _, value in
-            guard !isPopulatingPanel, !seededChanges.consume(.imageModel, value: String(value), currentValue: String(selectedImageModelIndex)) else { return }
+        .onChange(of: imageModelID) { _, value in
+            guard !isPopulatingPanel, !seededChanges.consume(.imageModel, value: value, currentValue: imageModelID) else { return }
             seededTarget = nil
             if selectedType == .image {
                 let hadStoredOptions = seededImageOptions != nil
@@ -938,8 +958,8 @@ struct GenerationView: View {
                   imageModel.customSize != nil, newValue == "auto" else { return }
             selectedAspectRatio = "auto"
         }
-        .onChange(of: audioModel.id) { _, value in
-            guard !isPopulatingPanel, !seededChanges.consume(.audioModel, value: value, currentValue: audioModel.id) else { return }
+        .onChange(of: audioModelID) { _, value in
+            guard !isPopulatingPanel, !seededChanges.consume(.audioModel, value: value, currentValue: audioModelID) else { return }
             seededTarget = nil
             if selectedType == .audio { resetAudioState() }
         }
@@ -2082,29 +2102,58 @@ struct GenerationView: View {
         }
         let attemptID = UUID()
         reviewAttemptID = attemptID
+        reviewModelID = request.modelId
         reviewedGeneration = nil
         reviewedDraft = nil
         isPreparingReview = true
         Task { @MainActor in
             defer { isPreparingReview = false }
-            await services.awaitModelIndex()
-            do {
-                let generation = try await GenerationController.prepare(request, editor: editor, preflight: {
-                    guard reviewAttemptID == attemptID, reviewDraft == draft, isActiveWorkspace, editor.showGenerationPanel else { return "The inputs changed. Review the request again." }
-                    do {
-                        guard let target = request.target, try services.isCurrent(target) else {
-                            return "The reviewed provider or model is unavailable. Prepare the request again."
+            // A catalog that is being rebuilt cannot confirm the route, so the request is prepared again with the new one.
+            for remaining in (0..<3).reversed() {
+                await services.awaitModelIndex()
+                var catalogIsLoading = false
+                do {
+                    let generation = try await GenerationController.prepare(request, editor: editor, preflight: {
+                        guard reviewAttemptID == attemptID, reviewDraft == draft, isActiveWorkspace, editor.showGenerationPanel else { return Self.changedInputs }
+                        do {
+                            guard let target = request.target, try services.isCurrent(target) else {
+                                return "The reviewed provider or model is unavailable. Prepare the request again."
+                            }
+                        } catch {
+                            catalogIsLoading = true
+                            return error.localizedDescription
                         }
-                    } catch { return error.localizedDescription }
-                    return preflightValidation(audioDuration: audioDuration)
-                }).get()
-                _ = try await GenerationController.prepareReviewPackage(generation, editor: editor, quoteLoader: services.quoteLoader)
-                guard reviewAttemptID == attemptID, reviewDraft == draft, isActiveWorkspace, editor.showGenerationPanel else { return }
-                reviewedGeneration = generation
-                reviewedDraft = draft
-            } catch {
-                if reviewAttemptID == attemptID { flashDropError(error.localizedDescription) }
+                        return preflightValidation(audioDuration: audioDuration)
+                    }).get()
+                    _ = try await GenerationController.prepareReviewPackage(generation, editor: editor, quoteLoader: services.quoteLoader)
+                    guard reviewAttemptID == attemptID, reviewDraft == draft, isActiveWorkspace, editor.showGenerationPanel else { return }
+                    reviewedGeneration = generation
+                    reviewedDraft = draft
+                    return
+                } catch {
+                    guard reviewAttemptID == attemptID else { return }
+                    if catalogIsLoading, remaining > 0 { continue }
+                    reviewAttemptID = nil
+                    flashDropError(error.localizedDescription)
+                    return
+                }
             }
+        }
+    }
+
+    private static let changedInputs = "The inputs changed. Review the request again."
+
+    private func discardOutdatedReview() {
+        let wasPreparing = isPreparingReview && reviewAttemptID != nil
+        let hadReview = reviewedGeneration != nil
+        reviewAttemptID = nil
+        reviewedGeneration = nil
+        reviewedDraft = nil
+        guard wasPreparing || hadReview, let reviewModelID else { return }
+        if !isUsable(reviewModelID) {
+            flashDropError("The chosen model is no longer available. Choose a model and review the request again.")
+        } else if wasPreparing {
+            flashDropError(Self.changedInputs)
         }
     }
 
@@ -2115,6 +2164,7 @@ struct GenerationView: View {
         Task { @MainActor in
             defer { isSubmittingReview = false }
             let outcome = await GenerationController.submitPrepared(generation, editor: editor, quoteLoader: services.quoteLoader)
+            reviewAttemptID = nil
             reviewedGeneration = nil
             reviewedDraft = nil
             switch outcome {
@@ -2486,8 +2536,8 @@ struct GenerationView: View {
     }
 
     private var panelSelection: [GenerationPanelSeedChanges.Field: String] {
-        [.type: selectedType.rawValue, .videoModel: String(selectedVideoModelIndex),
-         .imageModel: String(selectedImageModelIndex), .audioModel: audioModels.isEmpty ? "" : audioModel.id,
+        [.type: selectedType.rawValue, .videoModel: videoModelID,
+         .imageModel: imageModelID, .audioModel: audioModelID,
          .aspect: selectedAspectRatio, .resolution: selectedResolution]
     }
 

@@ -247,6 +247,15 @@ tests from the run named by `signedManifestRunID`, checked again for source, bra
 owner, attempt, signing steps and passed tests; the disk image, its notarization and the
 seal must come from the continuation itself.
 
+A failed internal image run can be re-run with "Re-run failed jobs" as long as it has not
+recorded its signed build. GitHub then lists the jobs that already passed again, with a new
+ID and attempt but the same runner, start and end; `scripts/release_attempts.py` maps each
+such copy back to the job that ran, so green tests are kept and the seal binds every part
+to the attempt that produced it. Once the signed build is recorded, or if the run is a
+continuation or a release, the re-run stops before Xcode is set up and names the
+`signed_build_run_id` or `notary_progress_run_id` to start a new run with. A run seals its
+candidate once.
+
 Only the DMG is submitted to Apple; Apple issues tickets for the DMG and every
 nested code object ("only notarize the outermost container"). The workflow staples
 the DMG and requires its Apple log to list the cdhash of the app, the pack and each
@@ -409,9 +418,9 @@ when the optimized replay already passed and the correction does not affect its
 code or inputs. The earlier run and the unchanged replay scope belong in the PR's
 verification record.
 
-The manual Native Acceptance Probes workflow checks one native detail on `macrunner`
-without assembling the app: the zoom shortcuts in the image viewer and the editor
-(`viewer-shortcuts`), or a reviewed test selection against its sealed original run
+The manual Native Acceptance Probes workflow checks native details on `macrunner`
+without assembling the app: the zoom shortcuts in the image viewer and the editor, the
+generation review across a catalog change and the reopen question (`viewer-shortcuts`), or a reviewed test selection against its sealed original run
 (`release-test-plan`). It does not replace the full workspace acceptance.
 
 ## Release metadata

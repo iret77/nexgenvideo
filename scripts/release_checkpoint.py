@@ -16,6 +16,7 @@ import time
 import urllib.error
 import zipfile
 
+from release_attempts import job_history, release_job
 from retained_app_test_products import api, archive_bytes, checksum, download, on_mac_runner, require, verify_artifact, write
 
 
@@ -92,7 +93,7 @@ def require_notary_payload_coverage(inventory, source, producer, job, journals, 
             "runID", "attempt", "role", "sha256", "existingSubmissionID"}
             and intent.get("schema") == "release-notary-intent/v1" and intent.get("repository") == REPOSITORY
             and intent.get("sourceSHA") == source and intent.get("producerSourceSHA") == producer["head_sha"]
-            and intent.get("runID") == str(producer["id"]) and intent.get("attempt") == "1"
+            and intent.get("runID") == str(producer["id"]) and intent.get("attempt") == str(job["run_attempt"])
             and intent.get("role") == role and isinstance(intent.get("sha256"), str)
             and re.fullmatch(r"[a-f0-9]{64}", intent["sha256"]), "Apple intent belongs to another payload or execution")
         journal = journals.get(intent["sha256"], {})
@@ -140,11 +141,11 @@ def tree_digest(root):
 
 def native_test_products(root, scratch, cache, phase):
     require(os.environ.get('GITHUB_REPOSITORY') == REPOSITORY and os.environ.get('GITHUB_ACTIONS') == 'true'
-            and os.environ.get('GITHUB_JOB') == 'release-tests' and os.environ.get('GITHUB_RUN_ATTEMPT') == '1'
-            and sys.platform == 'darwin', 'Native test products require the owned release job')
+            and os.environ.get('GITHUB_JOB') == 'release-tests' and sys.platform == 'darwin', 'Native test products require the owned release job')
     temporary = Path(os.environ['RUNNER_TEMP']).resolve()
     require(root.resolve().is_relative_to(temporary) and scratch.resolve().is_relative_to(temporary),
             'Native checkpoint paths must remain in the owned job')
+    attempt = os.environ['GITHUB_RUN_ATTEMPT']
     root.mkdir(parents=True, exist_ok=True)
     python_proof = json.loads((temporary / 'native-test-python.json').read_text())
     required_python = ('waitid', 'P_PID', 'WEXITED', 'WNOHANG', 'WNOWAIT', 'CLD_EXITED', 'CLD_KILLED', 'CLD_DUMPED')
@@ -160,7 +161,7 @@ def native_test_products(root, scratch, cache, phase):
         plan = json.loads(plan_path.read_bytes())
         require(not plan_path.is_symlink() and plan.get('schema') == 'release-native-products/v1'
                 and plan.get('phase') == 'plan' and plan.get('sourceSHA') == os.environ['GITHUB_SHA']
-                and plan.get('runID') == os.environ['GITHUB_RUN_ID'] and plan.get('attempt') == '1'
+                and plan.get('runID') == os.environ['GITHUB_RUN_ID'] and plan.get('attempt') == attempt
                 and plan.get('scratchPath') == str(scratch) and plan.get('binPathCommand') == argv
                 and plan.get('binaryRoot') == os.environ.get('NGV_RELEASE_TEST_PRODUCTS_ROOT'),
                 'Native product plan differs from this execution')
@@ -182,7 +183,7 @@ def native_test_products(root, scratch, cache, phase):
     if phase == 'runtime':
         require((root / 'compiler-upload.json').is_file(), 'Confirmed compiler checkpoint required before runtime staging')
     manifest = {'schema': 'release-native-products/v1', 'phase': phase, 'sourceSHA': source,
-                'runID': os.environ['GITHUB_RUN_ID'], 'attempt': '1', 'binaryRoot': str(binary),
+                'runID': os.environ['GITHUB_RUN_ID'], 'attempt': attempt, 'binaryRoot': str(binary),
                 'scratchPath': str(scratch), 'configuration': 'release', 'swiftcFlags': ['-enable-testing'],
                 'binPathCommand': argv, 'binPathStderr': query_stderr, 'pythonProof': python_proof,
                 'trackedDirtyPaths': dirty, 'runtimeReady': phase == 'runtime', 'images': {}, 'files': {}}
@@ -218,14 +219,14 @@ def native_test_products(root, scratch, cache, phase):
         require(not archive.exists(), 'Native product archive already exists; never overwrite a checkpoint')
         run('ditto', '-c', '-k', '--keepParent', str(binary), str(archive))
         write(root / (phase + '-archive.json'), {'schema': 'release-native-product-archive/v1',
-              'sourceSHA': source, 'runID': os.environ['GITHUB_RUN_ID'], 'attempt': '1',
+              'sourceSHA': source, 'runID': os.environ['GITHUB_RUN_ID'], 'attempt': attempt,
               'phase': phase, 'bytes': archive.stat().st_size, 'sha256': checksum(archive),
               'manifestSHA256': checksum(root / (phase + '-manifest.json'))})
 
 
 def confirm_native_test_products(root, artifact_id, artifact_digest):
     require(os.environ.get('GITHUB_REPOSITORY') == REPOSITORY and os.environ.get('GITHUB_JOB') == 'release-tests'
-            and os.environ.get('GITHUB_RUN_ATTEMPT') == '1' and sys.platform == 'darwin', 'Owned native release checkpoint required')
+            and sys.platform == 'darwin', 'Owned native release checkpoint required')
     require(artifact_id and artifact_id.isdecimal() and int(artifact_id) > 0
             and re.fullmatch('[a-f0-9]{64}', artifact_digest or ''), 'Exact successful compiler upload required')
     for delay in (1, 2, 4, 8, 15, 30, None):
@@ -238,7 +239,7 @@ def confirm_native_test_products(root, artifact_id, artifact_digest):
             error.close()
             time.sleep(delay)
     require(artifact['id'] == int(artifact_id) and artifact['digest'] == 'sha256:' + artifact_digest
-            and artifact['name'] == 'release-test-compiler-products-' + os.environ['GITHUB_RUN_ID'] + '-a1'
+            and artifact['name'] == 'release-test-compiler-products-' + os.environ['GITHUB_RUN_ID'] + '-a' + os.environ['GITHUB_RUN_ATTEMPT']
             and artifact['workflow_run']['id'] == int(os.environ['GITHUB_RUN_ID'])
             and artifact['workflow_run']['head_sha'] == os.environ['GITHUB_SHA'] and not artifact['expired'],
             'Compiler checkpoint upload belongs to a different artifact or execution')
@@ -314,10 +315,10 @@ def create(root):
     write_signed_manifest(root / "manifest.json", manifest)
 
 
-def verify_manifest(manifest, source, run_id):
+def verify_manifest(manifest, source, run_id, attempt):
     require(manifest.get("schema") == "release-signed-input/v1"
             and manifest.get("repository") == REPOSITORY and manifest.get("sourceSHA") == source
-            and manifest.get("runID") == run_id and manifest.get("attempt") == 1,
+            and manifest.get("runID") == run_id and manifest.get("attempt") == attempt,
             "Signed input belongs to another source or execution")
     info = manifest.get("identity", {})
     require(isinstance(info.get("version"), str) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", info["version"])
@@ -339,7 +340,7 @@ def verify_manifest(manifest, source, run_id):
 def internal_image_evidence(run, jobs, source, *, harness_paths=None):
     run_id = run['id']
     harness = source if harness_paths is None else os.environ['GITHUB_SHA']
-    require(run.get('run_attempt') == 1 and run.get('actor', {}).get('login') == 'iret77'
+    require(type(run.get('run_attempt')) is int and run['run_attempt'] >= 1 and run.get('actor', {}).get('login') == 'iret77'
             and run.get('head_branch') == 'iret77/rc-delivery-base-795' and run.get('head_sha') == source
             and harness == os.environ['GITHUB_SHA'] == subprocess.check_output(
                 ['git', 'rev-parse', 'HEAD'], text=True, timeout=30).strip()
@@ -350,6 +351,8 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
         changed = subprocess.check_output(['git', 'diff', '--no-renames', '--name-only', '-z', source, harness], timeout=30)
         require(not set(filter(None, changed.decode().split('\0'))) - set(harness_paths),
                 'Internal image harness changed product inputs')
+    if run['run_attempt'] > 1:
+        jobs = {'jobs': job_history(api, run)[-1]}
     origins = {}
 
     def inventory(producer_id):
@@ -359,12 +362,15 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
 
     artifacts = inventory(run_id)
 
-    def original(job_name, artifact_name, member, byte_limit, labels=('macrunner',)):
-        producers = [job for job in jobs['jobs'] if job['name'] == job_name]
+    def producer_job(name):
+        producers = [job for job in jobs['jobs'] if job['name'] == name]
         require(len(producers) == 1, 'Ambiguous internal image producer')
-        job = producers[0]
+        return producers[0]
+
+    def original(job_name, artifact_name, member, byte_limit, labels=('macrunner',)):
+        job = producer_job(job_name)
         require((on_mac_runner(job) if labels == ('macrunner',) else job.get('labels') == list(labels)) and job.get('conclusion') == 'success'
-                and job.get('status') == 'completed' and job.get('run_attempt') == 1
+                and job.get('status') == 'completed' and 1 <= job.get('run_attempt', 0) <= run['run_attempt']
                 and job.get('run_id') == run_id and job.get('head_sha') == source,
                 'Internal image producer identity differs')
         return evidence(run, job, artifacts, artifact_name, member, byte_limit)
@@ -388,7 +394,7 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
 
     from candidate_seal import SEAL_LABELS, TEST_STEP, job_named, release_run, verify_record
     seal = verify_record(original(SEAL_JOB, SEAL_ARTIFACT, SEAL_RECORD, SIGNED_MANIFEST_MAX_BYTES,
-                                  labels=SEAL_LABELS), source, run_id)
+                                  labels=SEAL_LABELS), source, run_id, producer_job(SEAL_JOB)['run_attempt'])
     from internal_release_tests import SCHEMA as INTERNAL_TESTS
     signed_run_id, tests = seal['signedManifestRunID'], seal['tests']
     require(type(signed_run_id) is int and signed_run_id > 0, 'Sealed candidate names no signed build run')
@@ -406,7 +412,7 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
             'Sealed build run contradicts what the image run signed or restored')
     proof = 'release-signed-input-' + source + '-proof', 'manifest.json', SIGNED_MANIFEST_MAX_BYTES
     if signed_run_id == run_id:
-        manifest = original('release', *proof)
+        manifest, builder = original('release', *proof), producer_job('release')
     else:
         signed_run, signed_jobs = release_run(signed_run_id, source)
         require(signed_run.get('actor', {}).get('login') == 'iret77' and signed_run.get('status') == 'completed'
@@ -415,8 +421,9 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
         require(tester['id'] == tests['origin']['jobID']
                 and {step.get('name'): step.get('conclusion') for step in tester.get('steps', [])}.get(TEST_STEP) == 'success',
                 'Sealed Release tests differ from the signed build run')
-        manifest = evidence(signed_run, signed_builder(signed_jobs, source, signed_run_id), inventory(signed_run_id), *proof)
-    manifest = verify_manifest(manifest, source, signed_run_id)
+        builder = signed_builder(job_history(api, signed_run), source, signed_run_id)
+        manifest = evidence(signed_run, builder, inventory(signed_run_id), *proof)
+    manifest = verify_manifest(manifest, source, signed_run_id, builder['run_attempt'])
     require(manifest['identity'] == seal['identity']
             and hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
             == seal['signedManifestSHA256'], 'Sealed candidate differs from its signed build record')
@@ -424,7 +431,7 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
     app = mounted.get('app', {})
     require(mounted.get('schema') == 'nexgenvideo/release-workspace-producer/1'
             and mounted.get('sourceSHA') == source == app.get('NGVSourceCommit')
-            and mounted.get('runID') == str(run_id) and mounted.get('runAttempt') == '1'
+            and mounted.get('runID') == str(run_id) and mounted.get('runAttempt') == str(producer_job('release')['run_attempt'])
             and mounted.get('packOrigin') == 'mounted-dmg'
             and app.get('CFBundleVersion') == identity['build']
             and app.get('CFBundleShortVersionString') == identity['version']
@@ -513,21 +520,21 @@ def require_saved_notary(producer, jobs, inventory, root):
                             "Saved continuation lost an original Apple submission")
 
 
-def signed_builder(jobs, source, run_id):
-    signers = [job for job in jobs if job.get("name") == "release" and job.get("conclusion") != "skipped"]
-    require(len(signers) == 1 and signers[0].get("head_sha") == source and on_mac_runner(signers[0])
-            and signers[0].get("status") == "completed" and signers[0].get("run_attempt") == 1
-            and signers[0].get("run_id") == run_id, "Original signed build did not pass")
-    steps = {step.get("name"): step.get("conclusion") for step in signers[0].get("steps", [])}
+def signed_builder(history, source, run_id):
+    signer = release_job(history)
+    require(signer.get("head_sha") == source and on_mac_runner(signer) and signer.get("status") == "completed"
+            and signer.get("run_id") == run_id, "Original signed build did not pass")
+    steps = {step.get("name"): step.get("conclusion") for step in signer.get("steps", [])}
     require(all(steps.get(name) == "success" for name in SIGNING_STEPS), "Original signed build did not pass")
-    return signers[0]
+    return signer
 
 
 def adopt(root):
     require(os.environ.get("GITHUB_REPOSITORY") == REPOSITORY and os.environ.get("GITHUB_JOB") == "release",
             "Only the signing release job may adopt its own signed build")
     source, run_id = os.environ["GITHUB_SHA"], int(os.environ["GITHUB_RUN_ID"])
-    manifest = verify_manifest(json.loads((root / "manifest.json").read_bytes()), source, run_id)
+    manifest = verify_manifest(json.loads((root / "manifest.json").read_bytes()), source, run_id,
+                               int(os.environ["GITHUB_RUN_ATTEMPT"]))
     build = Path(".build")
     require(tree_digest(build / "NexGenVideo.app") == manifest["appTreeSHA256"]
             and identity(build) == manifest["identity"], "Adopted signed App differs from its record")
@@ -554,16 +561,14 @@ def prepare(run_id, root):
     require(producer.get("head_sha") == source
             and producer.get("repository", {}).get("full_name") == REPOSITORY
             and producer.get("path") == ".github/workflows/release.yml"
-            and producer.get("event") == "workflow_dispatch" and producer.get("run_attempt") == 1
+            and producer.get("event") == "workflow_dispatch"
             and producer.get("actor", {}).get("login") == "iret77"
             and producer.get("status") == "completed",
             "Signed input producer differs")
-    jobs = api(f"actions/runs/{run_id}/attempts/1/jobs?per_page=100")
-    require(jobs.get("total_count") == len(jobs.get("jobs", [])), "Incomplete signed build job inventory")
-    builder = signed_builder(jobs["jobs"], source, run_id)
+    builder = signed_builder(job_history(api, producer), source, run_id)
     artifacts = api(f"actions/runs/{run_id}/artifacts?per_page=100")
     require(artifacts.get("total_count") == len(artifacts.get("artifacts", [])), "Incomplete signed artifact inventory")
-    require_saved_notary(producer, jobs["jobs"], artifacts["artifacts"], root)
+    require_saved_notary(producer, [builder], artifacts["artifacts"], root)
     prefix = "release-signed-input-" + source
     selected = {}
     for name in (prefix, prefix + "-proof"):
@@ -581,7 +586,7 @@ def prepare(run_id, root):
     require(checksum(root / "proof.zip") == proof["digest"][7:], "Signed proof archive changed")
     with zipfile.ZipFile(root / "proof.zip") as archive:
         require(archive.namelist() == ["manifest.json"], "Unexpected signed proof entries")
-        manifest = verify_manifest(json.loads(signed_manifest_bytes(archive)), source, run_id)
+        manifest = verify_manifest(json.loads(signed_manifest_bytes(archive)), source, run_id, builder["run_attempt"])
     binding = {"schema": "release-signed-binding/v1", "sourceSHA": source,
                "producer": producer, "builder": builder, "artifact": selected[prefix], "manifest": manifest}
     write(root / "binding.json", binding)
@@ -596,7 +601,7 @@ def restore(root):
     require(artifact["size_in_bytes"] < 8 * 1024**3, "Signed input archive exceeds its bound")
     download(artifact, root / "payload.zip")
     require(checksum(root / "payload.zip") == artifact["digest"][7:], "Signed input archive changed")
-    manifest = verify_manifest(binding["manifest"], source, binding["producer"]["id"])
+    manifest = verify_manifest(binding["manifest"], source, binding["producer"]["id"], binding["builder"]["run_attempt"])
     payload = root / "payload"
     payload.mkdir()
     with zipfile.ZipFile(root / "payload.zip") as archive:
@@ -663,17 +668,12 @@ def prepare_notary(run_id, root):
     require(producer.get("repository", {}).get("full_name") == REPOSITORY
             and producer.get("head_sha") == source and producer.get("actor", {}).get("login") == "iret77"
             and producer.get("path") == ".github/workflows/release.yml"
-            and producer.get("event") == "workflow_dispatch" and producer.get("run_attempt") == 1
+            and producer.get("event") == "workflow_dispatch"
             and producer.get("status") == "completed" and producer.get("conclusion") in ("failure", "cancelled"),
             "Notary continuation requires a completed failed same-source release")
-    jobs = api(f"actions/runs/{run_id}/attempts/1/jobs?per_page=100")
-    require(jobs.get("total_count") == len(jobs.get("jobs", [])), "Incomplete notarization job inventory")
-    matches = [job for job in jobs["jobs"] if job.get("name") == "release"]
-    require(len(matches) == 1 and on_mac_runner(matches[0])
-            and matches[0].get("head_sha") == source and matches[0].get("run_id") == run_id
-            and matches[0].get("run_attempt") == 1
-            and matches[0].get("status") == "completed", "Original notarization job differs")
-    job = matches[0]
+    job = release_job(job_history(api, producer))
+    require(on_mac_runner(job) and job.get("head_sha") == source and job.get("run_id") == run_id
+            and job.get("status") == "completed", "Original notarization job differs")
     inventory = api(f"actions/runs/{run_id}/artifacts?per_page=100")
     require(inventory.get("total_count") == len(inventory.get("artifacts", [])), "Incomplete notary artifacts")
     require_notary_checkpoint(inventory["artifacts"], source, job)

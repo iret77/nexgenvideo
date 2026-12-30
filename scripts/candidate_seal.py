@@ -8,6 +8,7 @@ import re
 import tempfile
 import zipfile
 
+from release_attempts import job_history
 from retained_app_test_products import api, archive_bytes, checksum, download, on_mac_runner, require, verify_artifact
 
 
@@ -33,20 +34,18 @@ def job_named(jobs, name, run_id, source, labels, *, conclusion='success'):
     job = matches[0]
     require((on_mac_runner(job) if labels == ('macrunner',) else job.get('labels') == list(labels)) and job.get('status') == 'completed'
             and job.get('conclusion') == conclusion and job.get('run_id') == run_id
-            and job.get('head_sha') == source and job.get('run_attempt') == 1,
+            and job.get('head_sha') == source and type(job.get('run_attempt')) is int,
             'Candidate job identity differs: ' + name)
     return job
 
 
 def release_run(run_id, source):
     run = api(f'actions/runs/{run_id}')
-    require(run.get('id') == run_id and run.get('head_sha') == source and run.get('run_attempt') == 1
+    require(run.get('id') == run_id and run.get('head_sha') == source
             and run.get('path') == '.github/workflows/release.yml' and run.get('event') == 'workflow_dispatch'
             and run.get('repository', {}).get('full_name') == REPOSITORY,
             'Candidate run identity differs')
-    jobs = api(f'actions/runs/{run_id}/attempts/1/jobs?per_page=100')
-    require(jobs.get('total_count') == len(jobs.get('jobs', [])), 'Incomplete candidate job inventory')
-    return run, jobs['jobs']
+    return run, job_history(api, run)[-1]
 
 
 def acquire(run, job, name, members):
@@ -97,10 +96,13 @@ def product_evidence(files, manifest, producer):
 
 def seal(output):
     environment = os.environ
-    require(environment.get('GITHUB_REPOSITORY') == REPOSITORY and environment.get('GITHUB_JOB') == 'candidate-seal'
-            and environment.get('GITHUB_RUN_ATTEMPT') == '1', 'Only the first candidate-seal attempt may seal')
-    run_id, harness = int(environment['GITHUB_RUN_ID']), environment['GITHUB_SHA']
+    require(environment.get('GITHUB_REPOSITORY') == REPOSITORY and environment.get('GITHUB_JOB') == 'candidate-seal',
+            'Only the candidate-seal job may seal')
+    run_id, harness, attempt = int(environment['GITHUB_RUN_ID']), environment['GITHUB_SHA'], int(environment['GITHUB_RUN_ATTEMPT'])
     run, jobs = release_run(run_id, harness)
+    require(run['run_attempt'] == attempt, 'Candidate seal belongs to another attempt')
+    require(all(job['conclusion'] != 'success' for listed in job_history(api, run)[:-1] for job in listed
+                if job.get('name') == 'candidate-seal'), 'This run already sealed its candidate')
     release = job_named(jobs, 'release', run_id, harness, ('macrunner',))
     files, binding = acquire(run, release, BINDING, PRODUCT_MEMBERS)
     manifest, producer = files['manifest.json'], files['release-workspace-producer.json']
@@ -108,13 +110,13 @@ def seal(output):
     app = producer.get('app', {})
     require(isinstance(product, str) and re.fullmatch('[a-f0-9]{40}', product)
             and producer.get('sourceSHA') == product == app.get('NGVSourceCommit')
-            and producer.get('runID') == str(run_id) and producer.get('runAttempt') == '1'
+            and producer.get('runID') == str(run_id) and producer.get('runAttempt') == str(release['run_attempt'])
             and SHA.fullmatch(producer.get('dmgSHA256', ''))
             and app.get('CFBundleVersion') == manifest.get('identity', {}).get('build')
             and app.get('CFBundleShortVersionString') == manifest['identity'].get('version'),
             'Signed manifest and final DMG product differ')
     evidence = manifest.get('nativeEvidence', {})
-    record = {'schema': SCHEMA, 'harnessSourceSHA': harness, 'sourceSHA': product, 'runID': run_id, 'attempt': 1,
+    record = {'schema': SCHEMA, 'harnessSourceSHA': harness, 'sourceSHA': product, 'runID': run_id, 'attempt': attempt,
               'signedManifestSHA256': canonical(manifest), 'signedManifestRunID': manifest.get('runID'),
               'identity': manifest['identity'], 'appTreeSHA256': manifest.get('appTreeSHA256'),
               'dmgSHA256': producer['dmgSHA256'], 'notaryMode': manifest.get('notaryMode'),
@@ -135,17 +137,17 @@ def seal(output):
         record['tests'] = {'schema': 'fresh-release-tests/v1', 'suite': fresh_suite(result['suite.json'], product),
                            'origin': dict(origin, runID=tests_run['id'])}
     record['product'] = product_evidence(files, manifest, producer)
-    verify_record(record, harness, run_id)
+    verify_record(record, harness, run_id, attempt)
     output.mkdir(parents=True, exist_ok=False)
     (output / 'release-candidate-seal.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
     print('Sealed candidate ' + product + ' DMG ' + producer['dmgSHA256'] + ' with ' + record['tests']['schema'])
     return record
 
 
-def verify_record(record, harness, run_id):
+def verify_record(record, harness, run_id, attempt):
     tests = record.get('tests', {}) if isinstance(record, dict) else {}
     require(isinstance(record, dict) and record.get('schema') == SCHEMA and record.get('harnessSourceSHA') == harness
-            and record.get('runID') == run_id and record.get('attempt') == 1
+            and record.get('runID') == run_id and record.get('attempt') == attempt
             and SHA.fullmatch(str(record.get('dmgSHA256', ''))) and SHA.fullmatch(str(record.get('signedManifestSHA256', '')))
             and record.get('notaryMode') in ('dmg-only', 'app-and-dmg')
             and isinstance(record.get('identity'), dict) and isinstance(tests.get('schema'), str),

@@ -3710,6 +3710,87 @@ struct ProductionImageShortcutTests {
     }
 }
 
+@MainActor
+struct GenerationReviewCatalogTests {
+    private static let model = "fal-ai/flux/dev"
+    private static let intent = "A single red circle on a pale wall, static wide composition."
+
+    @Test func aCatalogThatListsItsModelsInAnotherOrderKeepsTheReview() async throws {
+        let shown = try await review { catalog in
+            catalog.load(entries: ModelCatalog.launchEntries.reversed())
+        }
+        #expect(shown.approve)
+        #expect(shown.model == Self.model)
+        #expect(shown.error == nil)
+    }
+
+    @Test func aCatalogWithoutTheChosenModelSaysWhyThereIsNoReview() async throws {
+        let shown = try await review { catalog in
+            catalog.load(entries: ModelCatalog.launchEntries.filter { $0.id != Self.model })
+        }
+        #expect(!shown.approve)
+        #expect(shown.error?.contains("available") == true, "\(shown.error ?? "no message")")
+    }
+
+    /// Presses Review Request and changes the catalog while the price is looked up.
+    private func review(changing change: @escaping @MainActor (ModelCatalog) -> Void) async throws
+        -> (approve: Bool, model: String?, error: String?) {
+        let events = try #require(ProcessInfo.processInfo.environment["NGV_APPKIT_TEST_EVENTS"])
+        let folder = URL(fileURLWithPath: events).deletingLastPathComponent()
+            .appendingPathComponent("generation-review-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let defaultsName = "GenerationReviewCatalogTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let catalog = ModelCatalog()
+        catalog.load(entries: ModelCatalog.launchEntries)
+        var changed = false
+        let services = GenerationPanelServices(catalog: catalog, preferences: ModelPreferences(defaults: defaults),
+            activation: { .init(active: [.init(provider: .fal, transport: .api)]) },
+            quoteLoader: { _, _ in
+                if !changed {
+                    changed = true
+                    change(catalog)
+                    try await Task.sleep(for: .milliseconds(500))
+                }
+                return GenerationPackageFixture.money()
+            })
+
+        let editor = EditorViewModel(agentService: AgentService(refreshBackendStatusOnInit: false))
+        let source = MediaAsset(url: folder.appendingPathComponent("source.png"), type: .image, name: "Source")
+        editor.mediaAssets = [source]
+        editor.setWorkspaceFocus(.media)
+        editor.seedGenerationPanel(asset: source,
+            stored: GenerationInput(prompt: Self.intent, model: Self.model, duration: 0, aspectRatio: "16:9"))
+
+        let application = try await NativePointerApplicationLease.acquire()
+        defer { application.close() }
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 520, height: 640),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        window.contentView = NSHostingView(rootView: GenerationView(maxPanelHeight: 600, workspace: .media, services: services)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .environment(editor).environment(\.pipelineAcceptanceProbes, true))
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        let driver = ProductionVisualSourcesDriver(window: window, output: folder, name: "generation-review")
+        try await driver.wait("restored request ready for review") {
+            NSApp.isActive && window.isKeyWindow && editor.pendingPanelSeed == nil
+                && driver.text("generation.media.model", in: window) == Self.model
+                && driver.state("generation.media.review", in: window) == true
+        }
+        try await driver.click("generation.media.review", in: window)
+        try await driver.wait("review or its reason") {
+            changed && (driver.state("generation.media.approve", in: window) == true
+                || driver.text("generation.media.error", in: window) != nil)
+        }
+        return (driver.state("generation.media.approve", in: window) == true,
+                driver.text("generation.media.model", in: window), driver.text("generation.media.error", in: window))
+    }
+}
+
 extension NativeButtonInteractionTests {
     @Test func onlyAReadableOwnTooltipMayAccompanyTheTargetWindow() {
         let tooltip = Query.Frame(CGRect(x: 200, y: 40, width: 200, height: 21))

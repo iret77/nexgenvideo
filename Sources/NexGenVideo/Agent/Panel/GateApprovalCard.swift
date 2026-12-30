@@ -117,6 +117,7 @@ struct GateApprovalCard: View {
             Text(compactLine.text)
                 .foregroundStyle(compactLine.color)
                 .fixedSize(horizontal: false, vertical: true)
+                .reviewAcceptanceProbe("agent.gate.line", text: compactLine.text)
         } details: {
             DecisionInfoButton { showsReviewDetails = true }
                 .accessibilityIdentifier("agent.gate.review.open")

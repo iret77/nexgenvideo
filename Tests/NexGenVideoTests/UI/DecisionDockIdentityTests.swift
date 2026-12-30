@@ -287,6 +287,39 @@ struct DecisionDockIdentityTests {
         }
     }
 
+    /// The owner acceptance reads the question from the dock, so the dock must hand out what it shows.
+    @Test func theDockHandsOutTheReopenQuestionItShows() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("decision-dock-\(UUID().uuidString)", isDirectory: true)
+        let harness = ToolHarness()
+        defer {
+            harness.editor.releaseWorkingCopy()
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try openProduction(harness, at: directory.appendingPathComponent("proj", isDirectory: true))
+        let editor = harness.editor
+        let root = try #require(editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
+        let gates = try FileDigest.sha256(of: PipelineLayout.url(PipelineLayout.gatesFile, in: root))
+        let approval = GateApproval(phase: "treatment",
+            reopen: try PhaseReopenRequest(change: "Follow the singer.", reason: "Her return needs a clearer setup."),
+            dataRoot: root, action: .rewind(gatesSHA256: gates, phases: ["treatment"]),
+            declaredPack: editor.declaredPluginName, declaredBinding: editor.declaredPluginBinding,
+            declaredProductionContract: editor.declaredProductionContract)
+
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 320), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = NSHostingView(rootView: GateApprovalCard(approval: approval, error: nil, isWorking: false,
+                                                            onApprove: { _ in }, onDecline: { _ in })
+            .environment(editor).environment(\.productionDecisionCompact, true).environment(\.pipelineAcceptanceProbes, true))
+        window.contentView = host
+        window.orderFront(nil)
+        host.layoutSubtreeIfNeeded()
+        let line = try #require(AgentActivityColumnAcceptance.shown(in: host, id: "agent.gate.line").first)
+        #expect(line.acceptanceText == approval.reopenSummary)
+        #expect(line.acceptanceText?.contains("Nothing generated is lost.") == true)
+    }
+
     private func openProduction(_ harness: ToolHarness, at home: URL) throws {
         _ = try harness.openProject(dataRoot: CurrentProductionProjectFixture.create(at: home, name: "demo"))
     }
