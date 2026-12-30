@@ -28,6 +28,7 @@ enum MCPGenerationExecutor {
     private struct TerminalProviderState: LocalizedError {
         let message: String
         var resultUnread = false
+        var contentRefusal: ProviderContentRefusal? = nil
         var errorDescription: String? { message }
     }
 
@@ -39,6 +40,7 @@ enum MCPGenerationExecutor {
         var resultUnread = false
         /// Every job the request started, when the provider accepted more than one.
         var requestJobIDs: [String] = []
+        var contentRefusal: ProviderContentRefusal? = nil
 
         var jobIDs: [String] { requestJobIDs.isEmpty ? [jobID] : requestJobIDs }
         var errorDescription: String? { "Provider job '\(jobID)' failed: \(message)" }
@@ -148,10 +150,11 @@ enum MCPGenerationExecutor {
                 message: "\(provider.displayName)'s MCP reported success without output media or a job identifier."
             )
         case .failed(let message):
+            let refusal = MCPGenerationLifecycle.contentRefusal(from: payloads, provider: provider, endpoint: generationTool.name)
             if let jobID = submission.jobID {
-                throw JobFailure(jobID: jobID, message: message, providerRunEnded: true)
+                throw JobFailure(jobID: jobID, message: message, providerRunEnded: true, contentRefusal: refusal)
             }
-            throw ProviderRunEndedError(message: message)
+            throw ProviderRunEndedError(message: message, contentRefusal: refusal)
         case .pending:
             break
         case .unknown:
@@ -191,7 +194,7 @@ enum MCPGenerationExecutor {
             return Result(jobIDs: [jobID], output: output)
         } catch let terminal as TerminalProviderState {
             throw JobFailure(jobID: jobID, message: terminal.message, providerRunEnded: true,
-                resultUnread: terminal.resultUnread)
+                resultUnread: terminal.resultUnread, contentRefusal: terminal.contentRefusal)
         } catch {
             let cancellation = await cancelAcceptedJobIndependently(
                 jobID: jobID,
@@ -256,7 +259,8 @@ enum MCPGenerationExecutor {
                     message: message,
                     providerRunEnded: unfinished.isEmpty,
                     resultUnread: terminal.resultUnread,
-                    requestJobIDs: jobIDs
+                    requestJobIDs: jobIDs,
+                    contentRefusal: terminal.contentRefusal
                 )
             } catch {
                 let reason = error is CancellationError || Task.isCancelled
@@ -386,6 +390,7 @@ enum MCPGenerationExecutor {
     /// One status call for an accepted job; nil when the provider exposes no status tool.
     static func status(
         jobID: String,
+        provider: GenerationProvider,
         tools: [MCPProviderClient.DiscoveredTool],
         client: any MCPToolCalling
     ) async throws -> ProviderRunStatus? {
@@ -397,6 +402,9 @@ enum MCPGenerationExecutor {
         case .succeeded:
             return .completed(nil)
         case .failed(let message):
+            if let refusal = MCPGenerationLifecycle.contentRefusal(from: payloads, provider: provider) {
+                return .refused(refusal, message, nil)
+            }
             return .failed(message, nil)
         case .unknown(let value):
             throw GenerationBackendError.transport("The provider MCP returned an unsupported job status: \(value ?? "<missing>").")
@@ -426,7 +434,8 @@ enum MCPGenerationExecutor {
             }
             return output
         case .failed(let message):
-            throw ProviderRunEndedError(message: message)
+            throw ProviderRunEndedError(message: message,
+                contentRefusal: MCPGenerationLifecycle.contentRefusal(from: payloads, provider: provider))
         case .pending:
             throw GenerationRequestError.gate("The \(provider.displayName) job is still running. Resume this batch later.")
         case .unknown(let value):
@@ -505,7 +514,8 @@ enum MCPGenerationExecutor {
                     try await Task.sleep(nanoseconds: intervalNanoseconds)
                 }
             case .failed(let message):
-                throw TerminalProviderState(message: message)
+                throw TerminalProviderState(message: message,
+                    contentRefusal: MCPGenerationLifecycle.contentRefusal(from: payloads, provider: provider))
             case .succeeded(let output) where !output.isEmpty:
                 return output
             case .succeeded:

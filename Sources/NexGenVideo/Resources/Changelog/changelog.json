@@ -37,7 +37,12 @@
             "A model preferred in one project stays in that project, and the chosen model stays visible while you search the list. You can write a reply while a decision is open.",
             "After going back, documents of later steps stay readable. A blocked step says why, and starting a step says what in it costs money.",
             "The scene preview stays visible while you write a note or decide on an approval, and Stop ends the wait for a Render Review at once.",
-            "The shot editor keeps the extra footage set in the Brief, and prompts may describe people who tilt or push without being refused as camera moves."
+            "The shot editor keeps the extra footage set in the Brief, and prompts may describe people who tilt or push without being refused as camera moves.",
+            "New projects plan each scene before motion: the Shot List shows the ground plan, light, background figures and what every cut hands over. A jump cut is recorded as your decision for that cut, and only you can skip a scene's plan.",
+            "Take review asks first whether each required action of the shot is visible. A take without it cannot be selected, and a trim cannot cut it off.",
+            "Film review checks every picture cut for nearly identical pictures and light jumps, and records your decision per cut before export.",
+            "Generated and corrected stills get a check of the complete picture before they are offered for approval.",
+            "A take repair keeps the prompt passages you mark as working; a prompt that lost one is not sent."
           ]
         },
         {
@@ -57,6 +62,14 @@
             "A project from a newer NexGenVideo is no longer saved with media details missing.",
             "Choosing another song can be undone, also after Save As, and a crash or failure while choosing one no longer leaves the project half changed.",
             "Opening large projects no longer freezes the app during the version check."
+          ]
+        },
+        {
+          "heading": "Models",
+          "items": [
+            "Seedance 2.6 is available on fal.ai and Higgsfield at 720p, 1080p and 4K, together with 2.6 Flash, and on Runway for extending a clip.",
+            "Seedance models on Higgsfield offer their full reference limits, up to 30 images, 10 videos and 10 audio files.",
+            "When a provider's content check refuses a request, NexGenVideo says so, records it in the project, holds only the requests that depend on it and sends nothing again by itself."
           ]
         }
       ]

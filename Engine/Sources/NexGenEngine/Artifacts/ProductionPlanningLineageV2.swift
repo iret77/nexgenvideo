@@ -151,6 +151,7 @@ public enum ProductionPlanningLineageV2 {
                 ShotPlanningPromotionV1.versionPath(promotion.header.revision)] + projection.header.inputs.map(\.path)
                 + projection.sourceBindings.map(\.path) + [projection.executionPlan.creativeContext.path]
                 + projection.executionPlan.extensionReferences.map(\.path) + promotion.artifactReferences.map(\.path)
+            paths += try SceneContinuityPlanStoreV1.artifactPaths(projection: projection, dataRoot: dataRoot)
         case "sanity": paths = [PipelineLayout.sanityReportFile] + (try ProductionPlanAuditV1.artifactReferences(projection: projection(dataRoot: dataRoot), dataRoot: dataRoot)).map(\.path)
         case "frames":
             let frames = try loadFramesManifest(dataRoot: dataRoot)

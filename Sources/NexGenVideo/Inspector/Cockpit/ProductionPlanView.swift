@@ -104,6 +104,14 @@ struct ProductionPlanView: View {
                 if editor.declaredPluginName == "musicvideo", let home = loadedHome, let root = DataRootResolver.dataRoot(of: home) {
                     MusicvideoProductionReviewView(snapshot: snapshot, pictures: pictures, home: home, dataRoot: root)
                 }
+                ForEach(snapshot.continuity.exceptions(snapshot.projection.shots.map(\.id))) { exception in
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                        Text(exception.title).fontWeight(AppTheme.FontWeight.medium)
+                        Text(exception.detail).foregroundStyle(AppTheme.Status.warningColor)
+                    }
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .reviewAcceptanceProbe("production.plan.exception." + exception.id, text: exception.detail)
+                }
                 ForEach(ProductionPlanPresentation.groups(tiles, song: song)) { group in
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
                         if let section = group.section { FilmTileHeading(title: section.label ?? "Section \(section.index + 1)") }
@@ -331,11 +339,33 @@ struct ProductionPlanInspector: View {
 
     @ViewBuilder
     private func continuity(_ shot: ExecutionShotV1) -> some View {
-        if shot.continuityLocks.isEmpty, shot.transitionIntent == nil { note("No continuity requirements are planned.") }
+        let plan = snapshot.continuity
+        let scene = plan.scene(of: shot.id), cut = plan.cuts[shot.id], line = plan.lines[shot.id]
+        if shot.continuityLocks.isEmpty, shot.transitionIntent == nil, scene == nil, cut == nil, line == nil { note("No continuity requirements are planned.") }
         ForEach(Array(shot.continuityLocks.enumerated()), id: \.offset) { _, lock in
             Text(lock).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
         if let transition = shot.transitionIntent { field("Transition", transition) }
+        if let cut {
+            field("Before this shot", [cut.title, cut.change, cut.handover].compactMap { $0 }.joined(separator: "\n"))
+                .reviewAcceptanceProbe("production.plan.cut." + shot.id, text: cut.directed ?? cut.change)
+            if let directed = cut.directed {
+                Text(directed).foregroundStyle(AppTheme.Status.warningColor).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        if let line {
+            field("Camera on the ground plan", line.view)
+            field("Background", line.background)
+            if !line.extras.isEmpty { field("Extras", line.extras.joined(separator: "\n")) }
+            if !line.fixedSides.isEmpty { field("Fixed sides", line.fixedSides.joined(separator: "\n")) }
+        }
+        if let scene {
+            field("Scene", scene.title)
+                .reviewAcceptanceProbe("production.plan.scene." + scene.id, text: scene.groundPlan ?? scene.waiver)
+            if let groundPlan = scene.groundPlan { field("Ground plan", groundPlan) }
+            if let timeAndLight = scene.timeAndLight { field("Time and light", timeAndLight) }
+            if let waiver = scene.waiver { field("Scene plan skipped by the director", waiver) }
+        }
     }
 
     @ViewBuilder

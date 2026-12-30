@@ -139,7 +139,8 @@ enum ProductionSanityOwnerAcceptance {
                 selectedModelID: nil, selectedOffering: nil)
         }
         return .init(expectedDraftFingerprint: preparation.draft.sha256,
-            expectedAssetGraphFingerprint: preparation.graph.sha256, shots: shots)
+            expectedAssetGraphFingerprint: preparation.graph.sha256, shots: shots,
+            sceneContinuity: try ProductionPlanningAcceptanceFixture.sceneContinuity(in: context))
     }
 
     private static func rewind(context: ProductionPlanningAcceptanceFixture.Context,

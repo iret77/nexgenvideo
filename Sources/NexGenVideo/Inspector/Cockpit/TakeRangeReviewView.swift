@@ -24,12 +24,18 @@ struct TakeRangeReviewView: View {
     private struct Saved {
         var ranges: [ReviewedTakeRange.Stored] = []
         var selectedRangeID: String?
+        var takeReview: TakeReview?
     }
 
     private var range: ReviewedTakeRange.Range {
         .init(startFrame: firstFrame, endFrame: endFrame, fps: editor.timeline.fps)
     }
     private var validRange: Bool { (try? range.validate(sourceDuration: snapshot.durationSeconds)) != nil }
+
+    /// The required result this range would lose, while the range is still being chosen.
+    private var requirementProblem: String? {
+        snapshot.requirements != nil && validRange ? range.requirementProblem(review: saved.takeReview) : nil
+    }
 
     var body: some View {
         DisclosureSection("Review a source range", probe: "take.range.open") {
@@ -43,6 +49,10 @@ struct TakeRangeReviewView: View {
                     TextField("End frame", value: $endFrame, format: .number)
                         .reviewAcceptanceProbe("take.range.end", text: String(endFrame))
                 }.disabled(busy)
+                if let requirementProblem {
+                    Text(requirementProblem).foregroundStyle(AppTheme.Text.secondaryColor)
+                        .reviewAcceptanceProbe("take.range.requirement", text: requirementProblem)
+                }
                 Button("Play source range") { playRange() }
                     .buttonStyle(InlineActionButtonStyle()).reviewAcceptanceProbe("take.range.play")
                     .disabled(busy || !validRange)
@@ -72,7 +82,7 @@ struct TakeRangeReviewView: View {
                         .disabled(busy)
                     TextField("Describe what you observed throughout this range", text: $observation).reviewAcceptanceProbe("take.range.observation", text: observation)
                         .disabled(busy)
-                    let canRecord = !busy && validRange && player != nil
+                    let canRecord = !busy && validRange && requirementProblem == nil && player != nil
                         && !observation.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     Button("Accept range pass") {
                         findings.append(.init(pass: pass, verdict: verdict, observation: observation,
@@ -95,7 +105,7 @@ struct TakeRangeReviewView: View {
                             busy = false
                         }
                     }.buttonStyle(InlineActionButtonStyle(variant: .approval)).reviewAcceptanceProbe("take.range.save")
-                        .disabled(busy || !validRange || !canWrite)
+                        .disabled(busy || !validRange || requirementProblem != nil || !canWrite)
                 }
                 if reviewID != nil || !saved.ranges.isEmpty {
                     Toggle("Include take audio", isOn: $includeAudio).disabled(busy)
@@ -155,7 +165,7 @@ struct TakeRangeReviewView: View {
         .onChange(of: endFrame) { _, _ in reset() }
         .onChange(of: editor.timeline.fps) { _, _ in reset() }
         .onDisappear { player?.pause() }
-        .task(id: snapshot.take.id) { await loadSaved() }
+        .task(id: editor.engineStateRevision) { await loadSaved() }
     }
 
     private func reset() {
@@ -166,12 +176,14 @@ struct TakeRangeReviewView: View {
         do {
             saved.ranges = try await ReviewedTakeRange.saved(takeID: snapshot.take.id, home: snapshot.home)
             guard editor.workingRoot == snapshot.home, let root = DataRootResolver.dataRoot(of: snapshot.home) else { return }
-            let shotID = snapshot.take.shotID
-            let selectedRangeID = await Task.detached(priority: .utility) {
-                (try? PipelineProductionRenderWriter.requireSelected(shotID: shotID, dataRoot: root))?.selection.nativeRange?.id
+            let take = snapshot.take, shotID = snapshot.take.shotID, evidence = snapshot.requirements != nil
+            let (selectedRangeID, takeReview) = try await Task.detached(priority: .utility) { () -> (String?, TakeReview?) in
+                let selected = try? PipelineProductionRenderWriter.requireSelected(shotID: shotID, dataRoot: root)
+                return (selected?.selection.nativeRange?.id, evidence ? try TakeReview.load(take: take, dataRoot: root) : nil)
             }.value
             guard editor.workingRoot == snapshot.home else { return }
             saved.selectedRangeID = selectedRangeID
+            saved.takeReview = takeReview
         } catch { message = error.localizedDescription }
     }
 

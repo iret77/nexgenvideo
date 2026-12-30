@@ -1155,6 +1155,7 @@ final class AgentService {
                 if let question = dialog.generatedImageQuestion, editor.generatedImageQuestion?.batchID == question.batchID {
                     editor.generatedImageQuestion?.regenerating = result.selectedOptionIDs[GeneratedImageQuestion.selectionKey] ?? []
                 }
+                try editor.pipelineAgentHarness.recordScenePlanWaiver(dialog, result: answered, editor: editor)
             } catch {
                 dialogSubmissionError = error.localizedDescription
                 return
@@ -2713,10 +2714,12 @@ final class AgentService {
                 selected = prepared
             }
             if let package = selected.generationPackage, await GenerationRetake.needUserDecision([(package, nil)], editor: editor) { return }
-            // The grant may have ended while this task waited, or not cover an unknown price; then the card decides.
+            // The grant may have ended, not cover an unknown price, or be older than a refusal; then the card decides.
             guard self.pendingSpendApproval?.id == approvalID,
                   PhaseSpendApprovalController.covers(grant, priceKnown: selected.generationPackage?.payload.estimate != nil),
-                  editor.phaseSpendApproval.isActive(grant, editor: editor) else { return }
+                  editor.phaseSpendApproval.isActive(grant, editor: editor),
+                  ProviderRefusalLog.permitsAutomaticStart(of: [selected.generationPackage].compactMap { $0?.refusalScope() },
+                      approvedAt: grant.grantedAt, home: editor.workingRoot) else { return }
             await self.approveSpendRecordingPhaseRun(selected, approvalID: approvalID, editor: editor,
                 recordSelection: false)
         }
@@ -4652,8 +4655,9 @@ final class AgentService {
             return .hostOwned(interfaceLanguage: language, tools: toolExecutor == nil ? [] : ToolDefinitions.all)
         }
         let resolved: PipelineAgentHarness.RuntimeContext
+        var knowledgeRevision: ProductionKnowledgeRevisionV1?
         if let dataRoot = DataRootResolver.dataRoot(of: workingRoot) {
-            do { _ = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) }
+            do { knowledgeRevision = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) }
             catch { throw ToolError("The project's production knowledge pin is unreadable. Reopen the project before continuing.") }
             let timeline = editor.timeline
             let resolver = editor.mediaResolver.snapshot()
@@ -4713,6 +4717,7 @@ final class AgentService {
         }
         return .hostOwned(
             interfaceLanguage: language,
+            knowledgeRevision: knowledgeRevision,
             pack: pack,
             phaseInstructions: resolved.instructions
         )

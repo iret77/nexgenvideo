@@ -10,7 +10,8 @@ struct RunwayVideoExtensionTests {
         let source = "runway://actual-source-upload"
         let params = VideoGenerationParams(prompt: "The approved movement continues.", duration: .seconds(8),
             aspectRatio: "16:9", resolution: nil, sourceVideoURL: source, generateAudio: false)
-        let body = try RunwayClient.videoExtensionBody(params)
+        #expect(try RunwayClient.videoExtensionBody(params, model: "seedance2_6")["model"] as? String == "seedance2_6")
+        let body = try RunwayClient.videoExtensionBody(params, model: "seedance2_5")
         #expect(body["model"] as? String == "seedance2_5")
         #expect(body["mode"] as? String == "extend")
         #expect(body["promptVideo"] as? String == source)
@@ -34,7 +35,7 @@ struct RunwayVideoExtensionTests {
             VideoGenerationParams(prompt: String(repeating: "e\u{301}", count: 7_501), duration: .seconds(8),
                 aspectRatio: "16:9", resolution: nil, sourceVideoURL: "runway://source"),
         ] {
-            #expect(throws: (any Error).self) { try RunwayClient.videoExtensionBody(params) }
+            #expect(throws: (any Error).self) { try RunwayClient.videoExtensionBody(params, model: "seedance2_5") }
         }
     }
 
@@ -78,7 +79,7 @@ struct RunwayVideoExtensionTests {
             let uploaded = try await client.uploadReference(fileURL: source, filename: source.lastPathComponent)
             #expect(uploaded == ProductionRunwaySourceHTTP.sourceURI)
             #expect(ProductionRunwaySourceHTTP.uploadedBytes == bytes)
-            let task = try await client.createVideoExtension(params: .init(prompt: "Continue the compiled movement.",
+            let task = try await client.createVideoExtension(model: "seedance2_5", params: .init(prompt: "Continue the compiled movement.",
                 duration: .seconds(8), aspectRatio: "16:9", resolution: nil, sourceVideoURL: uploaded, generateAudio: audio))
             #expect(task == ProductionRunwaySourceHTTP.requestID)
             let result = try await client.result(taskId: task)
@@ -96,6 +97,10 @@ struct RunwayVideoExtensionTests {
         #expect(policy.requiresSourceVideo)
         #expect(policy.sourceOperation == .extendForward)
         #expect(!policy.preservesSourceComposition)
+        let newer = RunwayModelRegistry.discoveredEntries(availableModelIds: ["seedance2_6"])
+        #expect(newer.map(\.id) == ["runway/seedance2_6"])
+        #expect(newer.first?.offers?.first?.productionInputPolicy == policy)
+        #expect(RunwayModelRegistry.model(for: "runway/seedance2_6")?.apiModel == "seedance2_6")
         let transform = try #require(RunwayModelRegistry.discoveredEntries(availableModelIds: ["aleph2"]).first?.offers?.first?.productionInputPolicy)
         #expect(transform.sourceOperation != .extendForward)
         #expect(transform.preservesSourceComposition)

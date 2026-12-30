@@ -32,13 +32,13 @@ struct ProductionKnowledgeToolTests {
     func completeProcedure() throws {
         let executor = ToolExecutor(editorProvider: { nil })
         let result = try text(executor.getProductionKnowledge([
-            "operation": "read", "entryID": "film-production-workflows/workflows-f0c855322923",
+            "operation": "read", "entryID": "film-production-workflows/workflows-f0c855322923", "sourceVersion": "3.6.0",
         ]))
         #expect(result.contains("W10 — Storyboard-first production model"))
         #expect(result.contains("a document beside the bible is ignored by the next session"))
         #expect(result.contains("46a02f2038df1944ff58ff435fb406010f76b3e8"))
         #expect(result.contains("not_observed"))
-        let record = try text(executor.getProductionKnowledge(["operation": "read", "entryID": "W10"]))
+        let record = try text(executor.getProductionKnowledge(["operation": "read", "entryID": "W10", "sourceVersion": "3.6.0"]))
         #expect(record.contains("ngv-phase-order"))
     }
 
@@ -79,6 +79,7 @@ struct ProductionKnowledgeToolTests {
         let extensionDoctrine = try text(executor.getProductionKnowledge([
             "operation": "read",
             "entryID": "film-production-video-prompting/video-prompting-0102beeec7ea",
+            "sourceVersion": "3.6.0",
         ]))
         #expect(extensionDoctrine.contains("never extend the draft"))
         #expect(extensionDoctrine.contains("video_extension"))
@@ -97,10 +98,10 @@ struct ProductionKnowledgeToolTests {
         #expect(ozu.contains("the 360° assembly happens in the NLE, not inside a take"))
     }
 
-    private func dataRoot(pinned: Bool) throws -> URL {
+    private func dataRoot(pinned: Bool, revision: ProductionKnowledgeRevisionV1 = .v3_6_0) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        if pinned { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: url) }
+        if pinned { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: url, revision: revision) }
         return url
     }
 
@@ -123,6 +124,10 @@ struct ProductionKnowledgeToolTests {
         let entries = try #require(object["entries"] as? [[String: String]])
         #expect(object["sourceVersion"] as? String == "3.6.0")
         #expect(entries.contains { $0["entryID"] == "W1" && $0["kind"] == "runbook" })
+
+        let newest = try text(executor.getProductionKnowledge(["operation": "read", "entryID": evidence],
+                                                              dataRoot: dataRoot(pinned: true, revision: .v3_8_2)))
+        #expect(newest.contains("Knowledge entry: \(evidence) @ 3.8.2"))
     }
 
     @Test("an unknown source version and a damaged pin are refused; without a project the current revision applies")
@@ -134,6 +139,9 @@ struct ProductionKnowledgeToolTests {
             try executor.getProductionKnowledge(query.merging(["sourceVersion": "9.9.9"]) { $1 }, dataRoot: current)
         }
         #expect(throws: ToolError.self) {
+            try executor.getProductionKnowledge(query.merging(["sourceVersion": "3.8.2"]) { $1 }, dataRoot: current)
+        }
+        #expect(throws: ToolError.self) {
             try executor.getProductionKnowledge(query.merging(["sourceVersion": "9.9.9"]) { $1 }, dataRoot: nil)
         }
         let matching = try text(executor.getProductionKnowledge(query.merging(["sourceVersion": "3.6.0"]) { $1 }, dataRoot: current))
@@ -141,7 +149,7 @@ struct ProductionKnowledgeToolTests {
         let withoutProject = try text(executor.getProductionKnowledge(query.merging(["sourceVersion": "3.6.0"]) { $1 }, dataRoot: nil))
         #expect(withoutProject.contains("\"sourceVersion\":\"3.6.0\""))
         let defaultWithoutProject = try text(executor.getProductionKnowledge(query, dataRoot: nil))
-        #expect(defaultWithoutProject.contains("\"sourceVersion\":\"3.6.0\""))
+        #expect(defaultWithoutProject.contains("\"sourceVersion\":\"\(ProductionKnowledgeRevisionV1.current.rawValue)\""))
 
         let damaged = try dataRoot(pinned: false)
         try Data(#"{"revision":"9.9.9","schema":"production-knowledge-pin/v1","sourceCommit":"0"}"#.utf8)

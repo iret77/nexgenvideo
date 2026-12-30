@@ -240,17 +240,50 @@ enum MCPModelDiscovery {
             let roles: [String]?
             let min: Int?
             let max: Int?
+            let description: String?
 
-            init(name: String?, type: String?, roles: [String]?, min: Int?, max: Int?) {
+            init(
+                name: String?, type: String?, roles: [String]?, min: Int?, max: Int?,
+                description: String? = nil
+            ) {
                 self.name = name
                 self.type = type
                 self.roles = roles
                 self.min = min
                 self.max = max
+                self.description = description
+            }
+
+            /// Higgsfield states limits only in prose: "image_references — … (array, max 30) | …".
+            /// Nil unless the text states every declared role.
+            var statedRoleLimits: [String: Int]? {
+                guard max == nil, let roles, !roles.isEmpty, let description else { return nil }
+                let stated = description.components(separatedBy: "Media roles:").last ?? description
+                var limits: [String: Int] = [:]
+                for part in stated.components(separatedBy: " | ") {
+                    let text = part.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let role = String(text.prefix { $0.isLetter || $0.isNumber || $0 == "_" })
+                    guard roles.contains(role), limits[role] == nil else { return nil }
+                    if let limit = text.range(of: #"\(array, max \d+\)"#, options: .regularExpression) {
+                        limits[role] = Int(text[limit].filter(\.isNumber))
+                    } else if !text.contains("(array") {
+                        limits[role] = 1
+                    }
+                }
+                return Set(limits.keys) == Set(roles) ? limits : nil
+            }
+
+            /// One entry per role with its own type and limit where the text states them, else itself.
+            var splitByStatedRole: [Media] {
+                guard let limits = statedRoleLimits, let roles else { return [self] }
+                return roles.map { role in
+                    let type = ["video", "audio", "image"].first { role.lowercased().contains($0) }
+                    return Media(name: role, type: type ?? self.type, roles: [role], min: nil, max: limits[role])
+                }
             }
 
             private enum CodingKeys: String, CodingKey {
-                case name, type, roles, min, max
+                case name, type, roles, min, max, description
                 case minimum, maximum
                 case minItems = "min_items"
                 case maxItems = "max_items"
@@ -271,6 +304,7 @@ enum MCPModelDiscovery {
                     ?? c.decodeIfPresent(Int.self, forKey: .maximum)
                     ?? c.decodeIfPresent(Int.self, forKey: .maxItems)
                     ?? c.decodeIfPresent(Int.self, forKey: .maxItemsCamel)
+                description = try c.decodeIfPresent(String.self, forKey: .description)
             }
         }
         /// A param option value that may arrive as string / number / bool — normalized to its text.
@@ -416,12 +450,14 @@ enum MCPModelDiscovery {
             )
         }
 
+        var roleMedias: [Media] { (medias ?? []).flatMap(\.splitByStatedRole) }
+
         func hasResolvedMediaType(_ type: String) -> Bool {
             resolvedMediaTypes.contains(type.lowercased())
         }
 
         private var declaredReferenceMediaTypes: Set<String> {
-            var types = Set((medias ?? []).compactMap { $0.type?.lowercased() })
+            var types = Set(roleMedias.compactMap { $0.type?.lowercased() })
             for parameter in parameters ?? [] {
                 let name = (parameter.name ?? "").lowercased()
                     .replacingOccurrences(of: "_", with: "")
@@ -485,7 +521,8 @@ enum MCPModelDiscovery {
                     type: value.type ?? existing.type,
                     roles: mergedStrings(existing.roles, value.roles),
                     min: stricterMinimum(existing.min, value.min),
-                    max: stricterMaximum(existing.max, value.max)
+                    max: stricterMaximum(existing.max, value.max),
+                    description: value.description ?? existing.description
                 )
             }
             return merged.isEmpty ? nil : merged
@@ -1720,7 +1757,7 @@ enum MCPModelDiscovery {
     }
 
     private static func hasMedia(_ model: ModelItem, type: String) -> Bool {
-        (model.medias ?? []).contains { ($0.type ?? "").lowercased() == type }
+        model.roleMedias.contains { ($0.type ?? "").lowercased() == type }
     }
 
     private struct MediaBounds {
@@ -1807,7 +1844,7 @@ enum MCPModelDiscovery {
         case "audio": genericRoles = ["audio", "audio_references"]
         default: return []
         }
-        return (model.medias ?? []).filter { media in
+        return model.roleMedias.filter { media in
             guard (media.type ?? "").lowercased() == type else { return false }
             let roles = Set((media.roles ?? []).map { $0.lowercased() })
             let name = (media.name ?? "").lowercased()
@@ -1892,13 +1929,18 @@ enum MCPModelDiscovery {
     private static func framesCountTowardImageReferenceLimit(
         _ model: ModelItem
     ) -> Bool? {
-        frameAccountingEvidence(model, aggregate: false)
+        frameAccountingEvidence(model, aggregate: false) ?? strictFrameAccounting(model)
     }
 
     private static func framesCountTowardTotalReferenceLimit(
         _ model: ModelItem
     ) -> Bool? {
-        frameAccountingEvidence(model, aggregate: true)
+        frameAccountingEvidence(model, aggregate: true) ?? strictFrameAccounting(model)
+    }
+
+    /// Limits stated per role without a rule for frames are held to the stricter reading: frames count.
+    private static func strictFrameAccounting(_ model: ModelItem) -> Bool? {
+        (model.medias ?? []).contains { $0.statedRoleLimits != nil } ? true : nil
     }
 
     private static func frameAccountingEvidence(
@@ -1951,7 +1993,7 @@ enum MCPModelDiscovery {
                 .replacingOccurrences(of: "-", with: "_")
             return sourceNames.contains(name) || !roles.isDisjoint(with: sourceNames)
         }
-        let videoMedia = (model.medias ?? []).filter {
+        let videoMedia = model.roleMedias.filter {
             ($0.type ?? "").lowercased() == "video"
         }
         let sourceMedia = videoMedia.filter(isSource)

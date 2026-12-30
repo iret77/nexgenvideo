@@ -211,7 +211,8 @@ struct AgentPanelView: View {
             }
             if !notices.isEmpty || batches.activityError != nil {
                 return AgentLiveStatus(state: notices.contains { $0.needsAttention } ? .waiting : .failed,
-                    title: "Generation needs attention",
+                    title: notices.contains { $0.refused }
+                        ? String(localized: "Refused by the provider's content check") : "Generation needs attention",
                     detail: "Review Generation batches below. Dismissing an activity alert keeps the job and its results unchanged.")
             }
         }

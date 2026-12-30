@@ -219,6 +219,15 @@ extension OwnerFlowData {
         }
     }
 
+    /// Every required result seen over the whole take; nil where the project's knowledge requires none.
+    static func takeRequirements(_ snapshot: TakeReview.Snapshot) -> [TakeReview.RequirementResult]? {
+        snapshot.requirements?.map { requirement in
+            .init(requirement: requirement, verdict: .seen,
+                observation: "Native acceptance: the synthetic composition holds in every played frame.",
+                startSeconds: 0, endSeconds: snapshot.durationSeconds, holdsThroughout: requirement.kind == .acceptance)
+        }
+    }
+
     /// The six conforming passes of a reviewed source range.
     static func rangeFindings(firstFrame: Int, endFrame: Int, fps: Int) -> [TakeReview.Finding] {
         TakeReview.Pass.allCases.map { pass in
@@ -254,7 +263,8 @@ extension OwnerFlowData {
         let editor = context.editor
         guard let home = editor.workingRoot else { throw GateBlocked("The take project closed.") }
         let snapshot = try await TakeReview.capture(takeID: takeID, home: home)
-        try await TakeReview.save(snapshot: snapshot, findings: takeFindings(seconds: snapshot.durationSeconds), editor: editor)
+        try await TakeReview.save(snapshot: snapshot, requirements: takeRequirements(snapshot),
+            findings: takeFindings(seconds: snapshot.durationSeconds), editor: editor)
         await editor.refreshEngineState()
         try await TakeReview.select(take: snapshot.take, home: snapshot.home, editor: editor)
         let range = try await plannedRange(takeID: takeID, context: context)

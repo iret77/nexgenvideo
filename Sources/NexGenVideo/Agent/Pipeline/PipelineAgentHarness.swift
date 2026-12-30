@@ -645,6 +645,9 @@ final class PipelineAgentHarness {
             declaredBinding: editor.declaredPluginBinding,
             declaredProductionContract: editor.declaredProductionContract
         )
+        if dialog.workflowDecision == .scenePlanWaiver, prepared.contract == nil {
+            throw ToolError("The scene continuity plan belongs to a production workflow.")
+        }
         guard let contract = prepared.contract, let manifest = prepared.manifest else { return }
         if let running = editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: dataRoot),
            !callerHoldsMutation || editor.pipelinePhaseRunCoordinator.activeMutation(projectRoot: dataRoot) == nil {
@@ -668,6 +671,10 @@ final class PipelineAgentHarness {
             throw ToolError(
                 "Complete the host-owned \(step.title) card before presenting another decision."
             )
+        }
+        if dialog.workflowDecision == .scenePlanWaiver {
+            try PipelineScenePlanWaiver.guardPresentation(dialog, phase: phase, dataRoot: dataRoot)
+            return
         }
         guard prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2" else { return }
         if phase == "brief", dialog.purpose == .chatClarification, dialog.workflowDecision == nil,

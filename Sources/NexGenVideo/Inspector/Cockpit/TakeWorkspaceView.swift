@@ -42,16 +42,27 @@ struct TakeWorkspaceView: View {
         let range: ReviewedTakeRange.Range?
         let rangeProblem: String?
         let still: VideoStill.Request
+        var inEdit = false
         var id: String { take.id }
         var mark: FilmTileView.Mark? {
             if selected { return .chosen }
-            return review.map { $0.accepted ? .reviewed : .rejected }
+            return switch review?.state {
+            case .accepted?: .reviewed
+            case .rejected?: .rejected
+            case .open?, .planChanged?, nil: nil
+            }
         }
         var status: String {
+            if inEdit { return String(localized: "In edit") }
             if selected { return String(localized: "Selected") }
             if outdated { return String(localized: "Selection no longer current") }
             guard let review else { return String(localized: "Needs review") }
-            return review.accepted ? String(localized: "Reviewed") : String(localized: "Rejected")
+            switch review.state {
+            case .accepted: return String(localized: "Reviewed")
+            case .rejected: return String(localized: "Rejected")
+            case .open: return String(localized: "Review not finished")
+            case .planChanged: return String(localized: "Plan changed, review again")
+            }
         }
     }
 
@@ -194,8 +205,9 @@ struct TakeWorkspaceView: View {
                             do { range = try TakeTilePresentation.selectedRange(of: take, dataRoot: root) }
                             catch { rangeProblem = String(localized: "The range selected for the film cannot be read. Review the take again and select its range.") }
                         }
+                        let expected = try projection.flatMap { try TakeReview.requiredResults(shotID: take.shotID, projection: $0, dataRoot: root) }
                         return Item(take: take, selected: selected, outdated: indexed && !selected,
-                            review: try TakeReview.load(take: take, dataRoot: root),
+                            review: try TakeReview.recorded(take: take, dataRoot: root)?.checked(against: expected),
                             title: titles[take.id] ?? take.id, shotNumber: number.map { $0 + 1 },
                             shotLabel: number.map { "Shot \($0 + 1)" } ?? (productionV2 ? "Previous plan shot" : take.shotID),
                             shotName: number.flatMap { projection?.shots[$0].primaryAction },
@@ -211,6 +223,10 @@ struct TakeWorkspaceView: View {
             if !takes.contains(where: { $0.id == selectedID }) { selectedID = "" }
             failure = nil
             guard productionV2 else { return }
+            let inEdit = await Self.takesInEdit(dataRoot: root)
+            guard !Task.isCancelled, token == loadGeneration, editor.workingRoot == home,
+                  editor.openWorkingCopyGeneration == generation, editor.engineStateRevision == revision else { return }
+            for index in takes.indices { takes[index].inEdit = inEdit.contains(takes[index].id) }
             let loadedQueue = try await TakeReviewQueue.load(takes: values.map(\.take), dataRoot: root)
             guard !Task.isCancelled, token == loadGeneration, editor.workingRoot == home,
                   editor.openWorkingCopyGeneration == generation, editor.engineStateRevision == revision else { return }
@@ -221,6 +237,15 @@ struct TakeWorkspaceView: View {
             takes = []; selectedID = ""; player?.pause(); player = nil; snapshot = nil
             failure = error.localizedDescription
         }
+    }
+
+    /// The takes the current assembly uses; none while the assembly is missing or out of date.
+    private static func takesInEdit(dataRoot: URL) async -> Set<String> {
+        await Task.detached(priority: .utility) { () -> Set<String> in
+            guard (try? ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine) == true,
+                  let proof = try? PipelineProductionAssemblyWriter.requireCurrent(dataRoot: dataRoot) else { return [] }
+            return Set(proof.placements.compactMap(\.takeID))
+        }.value
     }
 
     private func select() async {

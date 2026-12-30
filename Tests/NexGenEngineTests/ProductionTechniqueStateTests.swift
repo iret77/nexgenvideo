@@ -8,7 +8,7 @@ struct ProductionTechniqueStateTests {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        if pinned { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: url) }
+        if pinned { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: url, revision: .v3_6_0) }
         return url
     }
 

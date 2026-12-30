@@ -28,6 +28,11 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
                 throw ToolError("Choose a nonempty source range inside the take at the timeline frame rate.")
             }
         }
+
+        func requirementProblem(review: TakeReview?) -> String? {
+            TakeReview.rangeProblem(review: review, startSeconds: Double(startFrame) / Double(fps),
+                endSeconds: Double(endFrame) / Double(fps), tolerance: 1 / Double(fps))
+        }
     }
     let schema: String
     let takeID: String
@@ -53,7 +58,7 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
                 .filter { $0.lastPathComponent.hasSuffix(".v1.json") }
                 .compactMap { url -> Stored? in
                     let id = String(url.lastPathComponent.dropLast(".v1.json".count))
-                    let record = try load(id: id, dataRoot: root)
+                    let record = try stored(id: id, dataRoot: root).record
                     return record.takeID == takeID ? Stored(id: id, review: record) : nil
                 }.sorted { $0.review.reviewedAt > $1.review.reviewedAt }
         }.value
@@ -70,7 +75,20 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
         }
     }
 
+    /// A reviewed range that can stand for its shot: every result the plan requires lies inside it.
     static func load(id: String, dataRoot: URL) throws -> Self {
+        let (record, take) = try stored(id: id, dataRoot: dataRoot)
+        try record.requireResultsInside(take: take, dataRoot: dataRoot)
+        return record
+    }
+
+    private func requireResultsInside(take: PipelineRenderTakeV1, dataRoot: URL) throws {
+        guard let expected = try TakeReview.requiredResults(shotID: take.shotID, dataRoot: dataRoot) else { return }
+        let review = try TakeReview.recorded(take: take, dataRoot: dataRoot)?.checked(against: expected)
+        if let problem = range.requirementProblem(review: review) { throw ToolError(problem) }
+    }
+
+    private static func stored(id: String, dataRoot: URL) throws -> (record: Self, take: PipelineRenderTakeV1) {
         guard id.count == 64, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
             throw ToolError("Invalid source-range review identity.")
         }
@@ -79,7 +97,7 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
         try record.validate()
         let take = try PipelineRenderTakeStore.take(id: record.takeID, dataRoot: dataRoot)
         guard record.source == take.output else { throw ToolError("The reviewed range does not belong to its take.") }
-        return record
+        return (record, take)
     }
 
     @MainActor
@@ -102,6 +120,7 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
             range: range, sourceDurationValue: snapshot.durationValue, sourceDurationTimescale: snapshot.durationTimescale,
             reviewer: "native-user", findings: findings, reviewedAt: currentTimestamp())
         try record.validate()
+        try record.requireResultsInside(take: snapshot.take, dataRoot: root)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let bytes = try encoder.encode(record)

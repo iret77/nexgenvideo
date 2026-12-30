@@ -18,7 +18,8 @@ struct ProductionFrameSpendTests {
         ModelCatalog.shared.applyDiscovered(live, for: .fal)
         var ready = false
         defer { if !ready { ModelCatalog.shared.setDiscovered([:]) } }
-        let original = try await Fixture.makePromotion(withLookObligation: true, presentation: .editorSession)
+        let original = try await Fixture.makePromotion(withLookObligation: true, presentation: .editorSession,
+            knowledge: .v3_6_0)
         defer { if !ready { original.document.close() } }
         let simulator = OwnerFlowData.Simulator(route: route)
         simulator.configure(editor: original.editor)

@@ -66,6 +66,10 @@ struct ProductionSequenceReviewView: View {
         /// The form for a new finding is open.
         var addingFinding = false
         var musicObservations: [String: CoverageDraft] = [:]
+        var cuts: [ProductionCutChecksV1.Cut] = []
+        var mirrors: [ProductionCutChecksV1.Mirror] = []
+        /// Counts recorded reviews, so views that depend on the current review notice a new one.
+        var recordings = 0
         var home: URL?
         var workingCopyKey: String?
         var generation: UUID?
@@ -97,6 +101,8 @@ struct ProductionSequenceReviewView: View {
             findings = []
             addingFinding = false
             musicObservations = [:]
+            cuts = []
+            mirrors = []
         }
     }
 
@@ -136,9 +142,19 @@ struct ProductionSequenceReviewView: View {
                         Text("The timeline changed. Build the current film to review or open findings.")
                             .foregroundStyle(AppTheme.Status.warningColor)
                     }
-                    Toggle("I reviewed every picture boundary and adjacent cut", isOn: Binding(get: { adjacent }, set: { adjacent = $0 }))
-                        .disabled(busy || stale || snapshot.cutFrames.isEmpty)
-                        .reviewAcceptanceProbe("sequence.adjacent", state: adjacent)
+                    if let cutScope = snapshot.input.cutScope {
+                        ProductionCutChecksView(shotIDs: snapshot.shotIDs, scope: cutScope,
+                            cuts: Binding(get: { draft.cuts }, set: { draft.cuts = $0 }),
+                            mirrors: Binding(get: { draft.mirrors }, set: { draft.mirrors = $0 }),
+                            canOpenTimeline: available && !stale,
+                            inspect: { cut = $0.cutFrame; inspectCut(snapshot) },
+                            openTimeline: { openCut($0, snapshot: snapshot) })
+                            .disabled(busy || stale)
+                    } else {
+                        Toggle("I reviewed every picture boundary and adjacent cut", isOn: Binding(get: { adjacent }, set: { adjacent = $0 }))
+                            .disabled(busy || stale || snapshot.cutFrames.isEmpty)
+                            .reviewAcceptanceProbe("sequence.adjacent", state: adjacent)
+                    }
                     Toggle("I watched the complete film and checked its sound", isOn: Binding(get: { whole }, set: { whole = $0 }))
                         .disabled(busy || stale)
                         .reviewAcceptanceProbe("sequence.whole", state: whole)
@@ -153,8 +169,8 @@ struct ProductionSequenceReviewView: View {
                         }
                         Button("Record film review") { save(snapshot) }
                             .buttonStyle(.capsule(.prominent, size: .regular))
-                            .disabled(!available || stale || !whole || (!snapshot.cutFrames.isEmpty && !adjacent) || !coverageComplete(snapshot))
-                            .reviewAcceptanceProbe("sequence.record", state: available && !stale && whole && (snapshot.cutFrames.isEmpty || adjacent) && coverageComplete(snapshot))
+                            .disabled(!available || stale || !whole || !cutsComplete(snapshot) || !coverageComplete(snapshot))
+                            .reviewAcceptanceProbe("sequence.record", state: available && !stale && whole && cutsComplete(snapshot) && coverageComplete(snapshot))
                     }
                 }
                 Button(snapshot == nil ? "Build review film" : "Rebuild review film") { build() }
@@ -286,13 +302,14 @@ struct ProductionSequenceReviewView: View {
             }
             snapshot = saved.0; player = AVPlayer(url: url); stale = false; draft.revision = editor.timelineRenderRevision
             adjacent = saved.1.adjacentPairCompleted; whole = saved.1.wholePlaybackCompleted; findings = saved.1.findings
+            draft.cuts = saved.0.cuts; draft.mirrors = saved.0.mirrors
             persistedBlocking = Set(saved.1.findings.filter { $0.severity == .blocking }.map(\.id))
             resolutions = Dictionary(uniqueKeysWithValues: saved.1.findingResolutions.map { ($0.findingID, $0.reason) })
             cut = saved.0.cutFrames.first ?? 0; end = saved.0.durationFrames
             musicObservations = Dictionary(uniqueKeysWithValues: saved.1.musicCoverage.map {
                 ($0.id, CoverageDraft(visible: $0.visible, startFrame: $0.startFrame, endFrame: $0.endFrame, evidence: $0.evidence))
             })
-            message = hasBlockingFindings || saved.1.musicCoverage.contains { !$0.visible }
+            message = hasBlockingFindings || hasBlockedCuts || saved.1.musicCoverage.contains { !$0.visible }
                 ? "Current film review loaded. Blocking findings still prevent delivery."
                 : "Current film review loaded. The unchanged cut remains reviewed."
         } catch { if operationID == operation { message = error.localizedDescription; stale = true } }
@@ -341,6 +358,11 @@ struct ProductionSequenceReviewView: View {
                   !value.evidence.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
             return !value.visible || Double(value.endFrame - value.startFrame) / snapshot.input.edl.timebase.framesPerSecond >= requirement.minimumContinuousSeconds
         }
+    }
+
+    private func cutsComplete(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> Bool {
+        guard let scope = snapshot.input.cutScope else { return snapshot.cutFrames.isEmpty || adjacent }
+        return draft.cuts.allSatisfy { $0.isDecided(plan: scope.plan) } && draft.mirrors.allSatisfy(\.isAnswered)
     }
 
     private func findingEditor(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> some View {
@@ -433,12 +455,13 @@ struct ProductionSequenceReviewView: View {
         let previousInput = snapshot?.input
         let previousFindings = findings
         let previousCoverage = musicObservations
+        let previousCuts = draft.cuts
         player?.pause(); busyLabel = String(localized: "Preparing film review…"); busy = true; stale = true; message = nil
         Task {
             defer { if operationID == operation { busy = false } }
             do {
                 let value = try await PipelineProductionSequenceReviewStore.capture(editor: editor)
-                let recorded = try await PipelineProductionSequenceReviewStore.loadCurrent(editor: editor, matchingInputFingerprint: value.input.fingerprint)
+                let recorded = try await PipelineProductionSequenceReviewStore.loadCurrent(editor: editor, matchingInputFingerprint: value.input.fingerprint, includingCutChecks: false)
                 guard operationID == operation, editor.workingRoot == value.home,
                       let root = DataRootResolver.dataRoot(of: value.home) else { return }
                 let url = try await Task.detached { try ProjectLocalFile.requireHash(value.reel.sha256, at: value.reel.path, dataRoot: root) }.value
@@ -449,6 +472,13 @@ struct ProductionSequenceReviewView: View {
                 }
                 snapshot = value; player = AVPlayer(url: url); stale = false; draft.revision = editor.timelineRenderRevision
                 adjacent = value.cutFrames.isEmpty; whole = false
+                // A new film starts undecided; for an identical input the reviewer's notes and earlier rejections remain.
+                draft.cuts = value.cuts.map { row in
+                    var row = row
+                    if previousInput == value.input, row.verdict == .open { row.observation = previousCuts.first { $0.cut == row.cut }?.observation ?? "" }
+                    return row
+                }
+                draft.mirrors = value.mirrors
                 var retained = Dictionary(uniqueKeysWithValues: (recorded?.1.findings ?? []).map { ($0.id, $0) })
                 if previousInput == value.input { for finding in previousFindings where retained[finding.id] == nil { retained[finding.id] = finding } }
                 findings = retained.values.sorted { $0.id < $1.id }
@@ -478,6 +508,14 @@ struct ProductionSequenceReviewView: View {
         }
     }
 
+    private func openCut(_ cut: ProductionPictureCut, snapshot: PipelineProductionSequenceReviewStore.Snapshot) {
+        let second = Int(snapshot.input.edl.timebase.framesPerSecond.rounded(.up))
+        openFinding(.init(id: "cut-" + String(cut.cutFrame), scope: .adjacentPair, category: .actionAndTransition, severity: .info,
+            shotIDs: [], startFrame: max(0, cut.cutFrame - second), endFrame: min(snapshot.durationFrames, cut.cutFrame + second),
+            evidence: "", recommendedAction: .accept, provenance: .init(kind: .nativeUser, reviewerID: "native-sequence-review")),
+            snapshot: snapshot)
+    }
+
     private func save(_ value: PipelineProductionSequenceReviewStore.Snapshot) {
         guard available, !stale else { return }
         let operation = UUID(); operationID = operation
@@ -492,15 +530,17 @@ struct ProductionSequenceReviewView: View {
             return .init(id: requirement.id, visible: draft.visible, startFrame: draft.startFrame,
                 endFrame: draft.endFrame, evidence: draft.evidence.trimmingCharacters(in: .whitespacesAndNewlines))
         }
+        let cuts = draft.cuts, mirrors = draft.mirrors
         Task {
             defer { if operationID == operation { busy = false } }
             do {
                 try await PipelineProductionSequenceReviewStore.save(snapshot: value, adjacentPairCompleted: adjacent,
                     wholePlaybackCompleted: whole, findings: recordedFindings, musicCoverage: coverage,
-                    findingResolutions: recordedResolutions, editor: editor)
+                    findingResolutions: recordedResolutions, cuts: cuts, mirrors: mirrors, editor: editor)
                 guard operationID == operation, editor.workingRoot == value.home else { return }
                 persistedBlocking.formUnion(recordedFindings.filter { $0.severity == .blocking }.map(\.id))
-                message = hasBlockingFindings || coverage.contains { !$0.visible }
+                draft.recordings += 1
+                message = hasBlockingFindings || hasBlockedCuts || coverage.contains { !$0.visible }
                     ? "Review recorded. Resolve the blocking findings before delivery."
                     : "Film review recorded for the current cut."
             } catch { if operationID == operation { message = error.localizedDescription } }
@@ -509,6 +549,10 @@ struct ProductionSequenceReviewView: View {
 
     private var hasBlockingFindings: Bool {
         findings.contains { SequenceFindingPresentation.weight($0, resolution: resolutions[$0.id]) == .blocking }
+    }
+
+    private var hasBlockedCuts: Bool {
+        draft.cuts.contains { $0.verdict == .reject } || snapshot?.input.cutScope?.lostResults.isEmpty == false
     }
 
     private func prepareDraft() async {

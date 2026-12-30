@@ -597,4 +597,34 @@ struct FalRegistryTests {
         #expect(imageCaps.supportsLastFrame)
         #expect(image.videoFirstLastFrames)
     }
+
+    /// fal's 2.6 schemas: no 480p, no `draft` field, 30/10/10 references with 30.2 s per modality.
+    @Test func seedance26FamilyMatchesItsOwnSchema() throws {
+        for id in ["text-to-video", "image-to-video", "reference-to-video"].map({ "bytedance/seedance-2.6/" + $0 }) {
+            let model = try #require(FalModelRegistry.model(for: id))
+            guard case .video(let caps) = model.entry.uiCapabilities else {
+                Issue.record("expected video caps for \(id)")
+                continue
+            }
+            #expect(caps.duration.range == .init(min: 4, max: 30))
+            #expect(caps.resolutions == ["720p", "1080p", "4k"])
+            #expect(model.entry.offers?.first?.resolvedVideoCapabilities?.offersDraftToFinal == false)
+        }
+        let reference = try #require(FalModelRegistry.model(for: "bytedance/seedance-2.6/reference-to-video"))
+        guard case .video(let caps) = reference.entry.uiCapabilities else {
+            Issue.record("expected reference video caps")
+            return
+        }
+        #expect([caps.maxReferenceImages, caps.maxReferenceVideos, caps.maxReferenceAudios] == [30, 10, 10])
+        #expect(caps.maxTotalReferences == 50)
+        #expect(caps.maxCombinedVideoRefSeconds == 30.2)
+        #expect(caps.maxCombinedAudioRefSeconds == 30.2)
+        let input = FalInputBuilder.videoInput(VideoGenerationParams(
+            prompt: "@Image1 turns.", duration: .seconds(12), aspectRatio: "16:9", resolution: "4k",
+            referenceImageURLs: ["https://x/a.png"]
+        ), model: reference)
+        #expect(input["duration"] as? String == "12")
+        #expect(input["resolution"] as? String == "4k")
+        #expect(input["image_urls"] as? [String] == ["https://x/a.png"])
+    }
 }

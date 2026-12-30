@@ -52,7 +52,7 @@ Paths are relative to the pipeline data root; `N` identifies the immutable revis
 | Storyboard | `PipelineStoryboardBundleWriter` / `write_storyboard_bundle` | `storyboard/vN.v2.yaml` and `current.v2.yaml`; versioned/current causality, timing and identity JSON alongside it |
 | Shot Planning | `PipelineShotPlanningWriter` / `write_shot_planning_draft` | `shot-planning/vN.v1.json`, `shot-planning/current.v1.json` |
 | Bible | `write_bible` | `bible/bible.yaml`, generated-asset proof, and referenced files |
-| Shot List | `PipelineProductionPlanWriter` / `write_shotlist` | `shotlist/vN.v5.yaml`, `shot-planning/promotion-vN.v1.json`, `shot-planning/promotion-current.v1.json` |
+| Shot List | `PipelineProductionPlanWriter` / `write_shotlist` | `shotlist/vN.v5.yaml`, `shot-planning/promotion-vN.v1.json`, `shot-planning/promotion-current.v1.json`; from production knowledge 3.8.2 `shotlist/scene-continuity-vN.v1.json`, with the director's waivers in `shotlist/scene-plan-waivers.v1.json` |
 | Sanity | `run_sanity` | `sanity/report.json` |
 | Frames | `run_phase`, `crop_to_aspect`, `record_render`, `save_frame_audit` | role-aware Frames manifest, exact images, exact audits |
 | Render Review | `PipelineRenderReviewWriter` / host page review started by `get_render_review_inputs` | `render-review/vN.v1.json`, `render-review/current.v1.json`, exact bound receipts under `render-review/receipts/` |

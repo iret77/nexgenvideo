@@ -89,14 +89,22 @@ private struct FrameFindingsCard: View {
                     ProductionImageThumbnail(image: image, images: images, backLabel: "Frame findings",
                         tileHeight: AppTheme.ComponentSize.productionStyleReviewMaxHeight)
                 }
-                ForEach(FrameAuditAcceptanceStoreV1.unresolvedChecks(audit), id: \.self) { key in
+                ForEach(FrameAuditExpectations.reviewOrder(FrameAuditAcceptanceStoreV1.unresolvedChecks(audit)), id: \.self) { key in
                     if let check = audit.checks[key] {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                            Text(check.expected).fontWeight(AppTheme.FontWeight.semibold)
+                            if let title = FrameAuditExpectations.title(of: key) {
+                                Text(title).fontWeight(AppTheme.FontWeight.semibold)
+                                Text(check.expected)
+                            } else {
+                                Text(check.expected).fontWeight(AppTheme.FontWeight.semibold)
+                            }
                             Text("Observed: " + check.observed)
                             if !check.note.isEmpty { Text(check.note).foregroundStyle(AppTheme.Text.secondaryColor) }
                         }
                     }
+                }
+                if let coverage = audit.checks[FrameInspectionCoverageV1.auditKey] {
+                    Text("Checked: " + coverage.observed).foregroundStyle(AppTheme.Text.secondaryColor)
                 }
                 TextField("Reason for accepting these deviations", text: $reason)
                     .reviewAcceptanceProbe("frames.audit.reason.\(audit.shotId).\(audit.role)", text: reason)

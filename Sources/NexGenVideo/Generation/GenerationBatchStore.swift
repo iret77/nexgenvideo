@@ -204,7 +204,8 @@ enum GenerationBatchStore {
             .journal.executions.first { $0.itemID == item.itemID }?.state
     }
 
-    static func recordFailure(_ item: GenerationBatchAuthorization, detail: String, editor: EditorViewModel) throws {
+    static func recordFailure(_ item: GenerationBatchAuthorization, detail: String,
+                              refusal: GenerationBatchJournal.Refusal? = nil, editor: EditorViewModel) throws {
         guard let state = try recordedState(of: item, editor: editor), [.submitting, .running].contains(state) else { return }
         guard let home = editor.workingRoot, let projectKey = editor.projectId else {
             throw GenerationRequestError.storage("The batch project is closed.")
@@ -212,7 +213,8 @@ enum GenerationBatchStore {
         let scope = try GenerationProjectMutationScope(projectHome: home, editor: editor)
         let workingCopyGeneration = editor.openWorkingCopyGeneration
         try markDirty(editor: editor)
-        let record = try GenerationExecutionAuthorityStore.live().recordFailure(item, projectKey: projectKey, detail: detail)
+        let record = try GenerationExecutionAuthorityStore.live().recordFailure(item, projectKey: projectKey, detail: detail,
+            refusal: refusal)
         publish(record, snapshot: Snapshot(record: record), home: home, scope: scope,
             workingCopyGeneration: workingCopyGeneration, editor: editor)
     }

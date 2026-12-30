@@ -45,6 +45,8 @@ enum PipelineProductionFrameCandidates {
         let candidate: Candidate
         let unavailable: String?
         let problems: [SanityFindingCodeV1]
+        /// The still has no audit yet, so it cannot be chosen (knowledge 3.8.2 on).
+        let awaitsAudit: Bool
     }
 
     struct Snapshot: Sendable {
@@ -298,6 +300,7 @@ enum PipelineProductionFrameCandidates {
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
             let hash = FileDigest.sha256(of: try PlanningWriterIO.json(projection))
             let images = try ProductionFrameImageAuditV1(projection: projection, dataRoot: root)
+            let needsAudit = try ProductionKnowledgePinStoreV1.revision(dataRoot: root).appliesEvidenceDoctrine
             return try boundaries(of: projection).map { boundary in
                 let index = try load(shotID: boundary.shotID, role: boundary.role, project: projection.header.projectID, dataRoot: root)
                 let items = try index.candidates.enumerated().map { position, ref in
@@ -309,10 +312,11 @@ enum PipelineProductionFrameCandidates {
                             projection: projection, dataRoot: root)
                         problems = try images.findings(shotID: boundary.shotID, frame: value.receipt.frame, dataRoot: root)
                     } catch { failure = error.localizedDescription }
+                    let awaitsAudit = needsAudit && !PipelineFrameCandidateAudit.isRecorded(value, dataRoot: root)
                     return Item(id: ref.id, number: position + 1,
                                 image: boundary.image(value, id: ref.id, number: position + 1, home: home, root: root),
                                 candidate: value, unavailable: failure,
-                                problems: problems.compactMap { SanityFindingCodeV1(rawValue: $0.code) })
+                                problems: problems.compactMap { SanityFindingCodeV1(rawValue: $0.code) }, awaitsAudit: awaitsAudit)
                 }
                 return Snapshot(home: home, root: root, shotNumber: boundary.shotNumber, index: index, projectionSHA256: hash, items: items)
             }
@@ -331,6 +335,9 @@ enum PipelineProductionFrameCandidates {
             updated.active = candidateID
             updated.decisions.append(Decision(candidateID: candidateID, recordedAt: currentTimestamp()))
             let files = try archive(value, index: &updated, dataRoot: access.dataRoot)
+            if try ProductionKnowledgePinStoreV1.revision(dataRoot: access.dataRoot).appliesEvidenceDoctrine {
+                try PipelineFrameCandidateAudit.requireComplete(value, dataRoot: access.dataRoot)
+            }
             try PipelineProductionFramesWriter.publish(candidate: value, files: files, access: access)
         }
     }

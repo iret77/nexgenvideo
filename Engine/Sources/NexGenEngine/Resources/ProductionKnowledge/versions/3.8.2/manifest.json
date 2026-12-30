@@ -1,0 +1,159 @@
+{
+  "schemaVersion": "production-knowledge-manifest.v1",
+  "resources": [
+    {
+      "kind": "library",
+      "id": "film-production-agent-models",
+      "version": "3.8.2",
+      "path": "libraries/film-production-agent-models.json",
+      "sha256": "176c7b21069594ff84a5a75cbb148bd632f500ddeeb6035fadf8b8a1dc928a35"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-blueprints",
+      "version": "3.8.2",
+      "path": "libraries/film-production-blueprints.json",
+      "sha256": "5fd206e31ac41325f42f4cded0aa1606bdc3d4e0f97d8696c177d28a83acce16"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-direction-examples",
+      "version": "3.8.2",
+      "path": "libraries/film-production-direction-examples.json",
+      "sha256": "c3d62bad3c57836f24c72df93cfc3b91f40704b0cbbbecb72c5c9b015e178801"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-director-recipes",
+      "version": "3.8.2",
+      "path": "libraries/film-production-director-recipes.json",
+      "sha256": "1f72bfaaa928a8b2e0109539ca6eff5e052a7f141c470d783e021b691bfaff7e"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-film-craft",
+      "version": "3.8.2",
+      "path": "libraries/film-production-film-craft.json",
+      "sha256": "a2e7010ce1ee61eac8d2e7c0a004e5fe65e1be9363ce70ff01bbf85218912b52"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-genre-baselines",
+      "version": "3.8.2",
+      "path": "libraries/film-production-genre-baselines.json",
+      "sha256": "4b38c8f8ab5e7979ffd831a215b73aaf1987bbd5ee62ebb38cab5f263ce0cd05"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-glossary",
+      "version": "3.8.2",
+      "path": "libraries/film-production-glossary.json",
+      "sha256": "f03ccce22cd659f310fa77d05888ab005b05de81a51169a8fb4a4052916e10cf"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-image-model-logic",
+      "version": "3.8.2",
+      "path": "libraries/film-production-image-model-logic.json",
+      "sha256": "b0553dd89c6b610579fd29f64328e8911b1d3d9504f00d9ca31559dc5e46d1a8"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-pixar-look",
+      "version": "3.8.2",
+      "path": "libraries/film-production-pixar-look.json",
+      "sha256": "689a9c120d5c22e585bee813ba7d2ff685017269fc978e6e9047b45b30ca4f98"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-platform-ui-workflows",
+      "version": "3.8.2",
+      "path": "libraries/film-production-platform-ui-workflows.json",
+      "sha256": "e4e75ec856bcd003d7efbbd2abe04564a2def54397faa6a510611418a80f3d1a"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-platforms-models",
+      "version": "3.8.2",
+      "path": "libraries/film-production-platforms-models.json",
+      "sha256": "89de197787d4d5afdf9c1ef15e40fa4834f6886486478bb4256937bef0321187"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-post-audio-legal",
+      "version": "3.8.2",
+      "path": "libraries/film-production-post-audio-legal.json",
+      "sha256": "35fff71035844a2d364c8c1c31f9c6ba8df1ae62e6d4f681690148e061c1b456"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-production-bible",
+      "version": "3.8.2",
+      "path": "libraries/film-production-production-bible.json",
+      "sha256": "65c778ba85062a035a0023e30a7c487ce573a7d67374647cfcc5cbd36b7494b6"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-production-pipeline",
+      "version": "3.8.2",
+      "path": "libraries/film-production-production-pipeline.json",
+      "sha256": "9ec594a5ab730fd3447be43e47c704c0ab86676d39ee3fa63aac8a5a2942f0c2"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-renderability",
+      "version": "3.8.2",
+      "path": "libraries/film-production-renderability.json",
+      "sha256": "b9e5d5fd9cd328c9efef58b6b545b79320a78d36a0c6cbaf9d0c4d495b6757e8"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-skill",
+      "version": "3.8.2",
+      "path": "libraries/film-production-skill.json",
+      "sha256": "1514cbe033d9dd8027f9b58fc61f1a6146b72317949084b6dd5216ee4044a9a1"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-sources",
+      "version": "3.8.2",
+      "path": "libraries/film-production-sources.json",
+      "sha256": "4fb584ffb27a5a8cd0c494750210a87e3b7c5e1cabe7fc45ae5e734b69077b38"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-story-structures",
+      "version": "3.8.2",
+      "path": "libraries/film-production-story-structures.json",
+      "sha256": "7f9c74456172ab8cb05399b93f5028989aeed10320bc0a7086fdf54fc2e26d3b"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-style-control",
+      "version": "3.8.2",
+      "path": "libraries/film-production-style-control.json",
+      "sha256": "6ca7358191e58df264ac2bf29313f1d6038aa85cc76abf94d5bc6b2e6ea5a418"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-video-prompting",
+      "version": "3.8.2",
+      "path": "libraries/film-production-video-prompting.json",
+      "sha256": "f9c318c89de0e8335545e758274e4b573002db935f6d903444523fb04343b730"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-worked-example",
+      "version": "3.8.2",
+      "path": "libraries/film-production-worked-example.json",
+      "sha256": "801dfce5f1208365ebc8e537123549a64955769a22908e70e3016e08d7e1b121"
+    },
+    {
+      "kind": "library",
+      "id": "film-production-workflows",
+      "version": "3.8.2",
+      "path": "libraries/film-production-workflows.json",
+      "sha256": "bc56388c7cf0fc594c0a371d8ffd77c910fb4f6aea6924b34d8c1014cff2ebfc"
+    }
+  ]
+}

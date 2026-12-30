@@ -500,12 +500,13 @@ extension GenerationRetake {
             let take = try TakeRepairPlan.recordedTakes(shotID: shotID, dataRoot: dataRoot).first {
                 $0.generationEventID == retake.previousAssetID && $0.output.sha256 == retake.previousSHA256
             }
-            guard let review = try take.flatMap({ try TakeReview.load(take: $0, dataRoot: dataRoot) }) else {
+            guard let review = try take.flatMap({ try TakeReview.load(take: $0, dataRoot: dataRoot) }), review.state != .open else {
                 guard retake.observationReceiptID != nil else { throw refused(unseen) }
                 return
             }
-            let rejected = review.findings.filter { $0.verdict == .rejected }.map {
-                String($0.observation.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maximumFindingLength))
+            let missing = (review.requirements ?? []).filter { $0.verdict == .missing }.map(\.observation)
+            let rejected = (review.findings.filter { $0.verdict == .rejected }.map(\.observation) + missing).map {
+                String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maximumFindingLength))
                     .trimmingCharacters(in: .whitespacesAndNewlines)
             }
             guard rejected.isEmpty || rejected.contains(where: { retake.finding.localizedCaseInsensitiveContains($0) }) else {

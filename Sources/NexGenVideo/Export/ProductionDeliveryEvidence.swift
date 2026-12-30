@@ -11,8 +11,10 @@ struct ProductionDeliveryRangeExpectation: Codable, Sendable, Equatable {
     let startTimescale: Int32
     let durationValue: Int64
     let durationTimescale: Int32
+    /// The film review this export was made under; absent for projects without cut checks.
+    var review: CanonicalArtifactReferenceV1? = nil
 
-    init(snapshot: ProductionExportBinding.Snapshot, attempt: DeliveryAttemptV1) throws {
+    init(snapshot: ProductionExportBinding.Snapshot, attempt: DeliveryAttemptV1, review: CanonicalArtifactReferenceV1? = nil) throws {
         guard snapshot.range.start.isNumeric, snapshot.range.duration.isNumeric,
               snapshot.range.start.timescale > 0, snapshot.range.duration.timescale > 0,
               CMTimeCompare(snapshot.range.start, .zero) >= 0, CMTimeCompare(snapshot.range.duration, .zero) > 0 else { throw Self.invalid() }
@@ -24,6 +26,7 @@ struct ProductionDeliveryRangeExpectation: Codable, Sendable, Equatable {
         startTimescale = snapshot.range.start.timescale
         durationValue = snapshot.range.duration.value
         durationTimescale = snapshot.range.duration.timescale
+        self.review = review
         try validate(attempt: attempt)
     }
 
@@ -40,6 +43,22 @@ struct ProductionDeliveryRangeExpectation: Codable, Sendable, Equatable {
               startTimescale > 0, durationTimescale > 0, startValue >= 0, durationValue > 0, range.end.isNumeric else { throw Self.invalid() }
     }
     private static func invalid() -> GateBlocked { GateBlocked("The delivery has no valid bound production output interval.") }
+}
+
+extension PipelineDeliveryStore {
+    /// Whether this export is the selected delivery and was made under exactly the film review that is current and
+    /// complete now. A review recorded later, even of the same cut, needs its own export.
+    static func isFinal(_ attempt: DeliveryAttemptV1, timeline: Timeline, resolver: MediaResolver, dataRoot: URL) -> Bool {
+        guard attempt.status == .succeeded,
+              (try? ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine) == true,
+              let selection = try? PlanningWriterIO.read(DeliverySelectionV1.self, at: selectionPath, dataRoot: dataRoot),
+              selection.masterAttemptID == attempt.id || selection.derivativeAttemptIDs.values.contains(attempt.id),
+              let bound = (try? productionExpectation(attempt: attempt, dataRoot: dataRoot))?.review,
+              let review = try? PipelineProductionSequenceReviewStore.requireCurrent(dataRoot: dataRoot, timeline: timeline,
+                  resolver: resolver) else { return false }
+        return review.timeline.sha256 == attempt.finishedTimelineSHA256
+            && (try? PipelineProductionSequenceReviewStore.artifactReference(dataRoot: dataRoot)) == bound
+    }
 }
 
 struct ProductionFinishedEvidence: Codable, Sendable, Equatable {

@@ -151,7 +151,7 @@ struct ProviderManifestTests {
                 )
                 let supportsNativeAudio = (offer.provider == .fal
                     && FalModelRegistry.model(for: entry.id)?.videoGeneratesAudio == true)
-                    || (offer.provider == .runway && entry.id == "runway/seedance2_5")
+                    || (offer.provider == .runway && ["runway/seedance2_5", "runway/seedance2_6"].contains(entry.id))
                 #expect(offer.resolvedVideoCapabilities == offer.productionInputPolicy.map {
                     ResolvedVideoOfferingCapabilitiesV1(
                         videoCapabilities: videoCapabilities,

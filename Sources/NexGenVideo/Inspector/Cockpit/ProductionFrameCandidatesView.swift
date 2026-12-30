@@ -94,6 +94,10 @@ struct ProductionFrameCandidatesView: View {
                                 .reviewAcceptanceProbe("frames.current.\(snapshot.shotID).\(snapshot.role)", text: item.id)
                         }
                         if let unavailable = item.unavailable { Text(unavailable).foregroundStyle(AppTheme.Text.secondaryColor) }
+                        else if item.awaitsAudit {
+                            Text(String(localized: "Not checked yet. You can use this frame once the agent has checked it."))
+                                .foregroundStyle(AppTheme.Text.secondaryColor)
+                        }
                         ForEach(item.problems, id: \.self) { problem in
                             HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
                                 Image(systemName: problem.level == .error ? "exclamationmark.octagon.fill" : "info.circle.fill")
@@ -105,8 +109,8 @@ struct ProductionFrameCandidatesView: View {
                         HStack(spacing: AppTheme.Spacing.sm) {
                             Button("Use") { select(item.id, snapshot: snapshot) }
                                 .buttonStyle(InlineActionButtonStyle(variant: .approval))
-                                .disabled(!writable || item.unavailable != nil)
-                                .reviewAcceptanceProbe("frames.use.\(item.id)", state: writable && item.unavailable == nil)
+                                .disabled(!writable || item.unavailable != nil || item.awaitsAudit)
+                                .reviewAcceptanceProbe("frames.use.\(item.id)", state: writable && item.unavailable == nil && !item.awaitsAudit)
                             Button("Redo…") { iteration = .init(snapshot: snapshot, kind: .redo, ids: [item.id]) }
                                 .buttonStyle(InlineActionButtonStyle())
                                 .disabled(!writable || item.unavailable != nil)

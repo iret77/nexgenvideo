@@ -175,6 +175,8 @@ final class GenerationBatchCoordinator {
         let pause: Pause?
         let needsAttention: Bool
         let failed: Bool
+        /// The provider's content check refused one of them.
+        let refused: Bool
         /// The blocked and failed requests.
         var problems: Set<String>
 
@@ -200,7 +202,8 @@ final class GenerationBatchCoordinator {
             guard pause != nil || !problems.isEmpty else { return nil }
             let notice = ActivityNotice(batchID: snapshot.batch.id, revision: snapshot.journal.revision,
                 pause: pause, needsAttention: pause != nil || problems.contains { $0.state == .blocked },
-                failed: problems.contains { $0.state == .failed }, problems: Set(problems.map(\.itemID)))
+                failed: problems.contains { $0.state == .failed }, refused: problems.contains { $0.refusal == .refused },
+                problems: Set(problems.map(\.itemID)))
             return notice.isNew(after: acknowledgedActivity[notice.batchID]) ? notice : nil
         }
     }
@@ -395,7 +398,11 @@ final class GenerationBatchCoordinator {
         let confirm: @MainActor () throws -> Void = {
             try Task.checkCancellation()
             try GenerationBatchExecutionLifetime.requireActive()
-            if let grant, !editor.phaseSpendApproval.isActive(grant, editor: editor) { throw PhaseSpendApprovalEnded() }
+            guard let grant else { return }
+            // A phase approval older than a refusal is no decision about it, so the card asks.
+            guard editor.phaseSpendApproval.isActive(grant, editor: editor),
+                  ProviderRefusalLog.permitsAutomaticStart(of: manifest.payload.items.map(\.refusalScope),
+                      approvedAt: grant.grantedAt, home: editor.workingRoot) else { throw PhaseSpendApprovalEnded() }
         }
         do {
             _ = try await GenerationBatchStore.approve(manifest, editor: editor, approval: approval, confirm: confirm)
@@ -626,6 +633,22 @@ final class GenerationBatchCoordinator {
             throw GenerationRequestError.storage("The generation batch is not recorded for this project.")
         }
         return snapshot.journal
+    }
+
+    private func hold(itemID: String, reason: String, snapshot: GenerationBatchStore.Snapshot, editor: EditorViewModel) throws {
+        _ = try GenerationBatchStore.update(snapshot, editor: editor) {
+            try $0.stop(itemID: itemID, state: .blocked, detail: reason, refusal: .held)
+        }
+    }
+
+    /// What the agent learns about refusals when the batch settles; empty without one.
+    static func refusalSummary(_ journal: GenerationBatchJournal) -> String {
+        let refused = journal.executions.filter { $0.refusal == .refused }.count
+        let held = journal.executions.filter { $0.refusal == .held }.count
+        guard refused + held > 0 else { return "" }
+        return (refused > 0 ? " Refused by the provider's content check: \(refused)." : "")
+            + (held > 0 ? " Held and not sent because a refused request belongs to the same shot or asset: \(held)." : "")
+            + " The cause is not known. Do not prepare the same requests again; propose a change of staging or reference, or a separately approved route, to the user."
     }
 
     func cancelRemaining(batchID: String, editor: EditorViewModel) {
@@ -965,6 +988,10 @@ final class GenerationBatchCoordinator {
                 if state.state == .queued, !sendsUnsent { continue }
                 let authorization = GenerationBatchAuthorization(batchID: batchID, itemID: item.id)
                 do {
+                    if state.state == .queued, let reason = try snapshot.refusalHold(itemID: item.id, home: home) {
+                        try hold(itemID: item.id, reason: reason, snapshot: snapshot, editor: editor)
+                        continue
+                    }
                     var lease: (root: URL, id: UUID)?
                     if [.queued, .submitting, .running].contains(state.state) || (state.state == .blocked && resumeBlocked),
                        let root = DataRootResolver.dataRoot(of: home) {
@@ -1012,6 +1039,11 @@ final class GenerationBatchCoordinator {
                     guard isCurrent() else { return }
                     let current = try GenerationBatchStore.load(id: batchID, home: home)
                     if let execution = current.journal.executions.first(where: { $0.itemID == item.id }), execution.state == .queued {
+                        // Another request can be refused while this one is being prepared.
+                        if let reason = try? current.refusalHold(itemID: item.id, home: home) {
+                            try hold(itemID: item.id, reason: reason, snapshot: current, editor: editor)
+                            continue
+                        }
                         let needsNewRequests = await outdatedCheck(error, item.package, editor)
                         guard isCurrent() else { return }
                         // The user may have canceled the request during the check.
@@ -1046,7 +1078,8 @@ final class GenerationBatchCoordinator {
                 clearPauseRecord(batchID: batchID, projectID: projectID)
             }
             editor.agentService.completeGenerationBatch(batchID,
-                message: "Generation batch \(batchID) has settled. Read get_generation_batches for completed outputs and any failed or blocked items before continuing the phase.",
+                message: "Generation batch \(batchID) has settled. Read get_generation_batches for completed outputs and any failed or blocked items before continuing the phase."
+                    + Self.refusalSummary(journal),
                 completedItemIDs: Self.completedItemIDs(journal), openItemIDs: Self.openItemIDs(journal))
             settled = true
         } catch { if isCurrent() { self.error = error.localizedDescription } }

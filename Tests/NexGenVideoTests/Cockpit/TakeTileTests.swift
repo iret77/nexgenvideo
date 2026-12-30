@@ -55,6 +55,8 @@ struct TakeTilePresentationTests {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             try bytes.write(to: url)
         }
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        try ProductionPlanningAcceptanceFixture.pin(.v3_6_0, dataRoot: home)
         var input = GenerationInput(prompt: "A quiet courtyard.", model: "fixture-model", duration: 4, aspectRatio: "16:9")
         input.promptShotId = "a"
         input.promptShotFingerprint = String(repeating: "a", count: 64)

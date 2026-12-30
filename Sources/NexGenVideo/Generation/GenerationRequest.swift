@@ -361,7 +361,7 @@ enum GenerationController {
                 capabilitySnapshot: input.productionRouting?.route.capabilitySnapshot), estimate: estimate,
             pricingFailure: pricingFailure)
         // No package is made for a project whose knowledge pin is missing or unknown.
-        _ = try PromptComposer.knowledgeRevision(projectDir: generation.home)
+        let knowledgeRevision = try PromptComposer.knowledgeRevision(projectDir: generation.home)
         // Skill 3.6.0 rule 11: every executed prompt carries its Render Slate, whose Lint row the
         // package recounts from the prompt bytes.
         payload.renderSlate = try GenerationPackageV1.renderSlate(
@@ -369,7 +369,8 @@ enum GenerationController {
             modelName: ModelRegistry.displayName(for: generation.target.modelId),
             facts: generation.renderSlateFacts,
             canonDraft: try GenerationPackageV1.canonIsDraft(home: generation.home, shotID: payload.binding.shotId),
-            authorship: generation.request.origin == .agentTool ? .agent : .director)
+            authorship: generation.request.origin == .agentTool ? .agent : .director,
+            revision: knowledgeRevision)
         payload.imageRequestSHA256 = try generation.storyRequest.map { FileDigest.sha256(of: try PlanningWriterIO.json($0)) }
         return try GenerationPackageV1(payload: payload)
     }

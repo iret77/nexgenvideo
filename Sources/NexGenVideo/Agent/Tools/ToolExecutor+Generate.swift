@@ -1001,7 +1001,8 @@ extension ToolExecutor {
             let underLimit = !requiresConfirmation && !CostGuard.needsApproval(
                 estimate: selected.generationPackage?.payload.estimate,
                 limitCents: autoApproveLimit
-            )
+            ) && ProviderRefusalLog.permitsAutomaticStart(of: [selected.generationPackage].compactMap { $0?.refusalScope() },
+                approvedAt: nil, home: editor.workingRoot)
             if underLimit, let package = selected.generationPackage,
                await !GenerationRetake.needUserDecision([(package, nil)], editor: editor) {
                 do {
@@ -2801,6 +2802,9 @@ extension ToolExecutor {
             body["modelNote"] = note
         }
         if !review.readingTasks.isEmpty { body["readingTasks"] = review.readingTasks }
+        if let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
+            body.merge(try ProviderRefusalLog.report(shotID: compiled.binding.shotId, dataRoot: root)) { current, _ in current }
+        }
         guard let json = Self.jsonString(body) else { return .error("Failed to encode compiled prompt") }
         return .ok(json)
     }

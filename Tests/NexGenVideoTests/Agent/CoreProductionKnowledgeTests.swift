@@ -3,11 +3,11 @@ import NexGenEngine
 import Testing
 @testable import NexGenVideo
 
-@Suite("Generic production receives the 3.6.0 phase knowledge its pin names")
+@Suite("Generic production receives the phase knowledge its pin names")
 struct CoreProductionKnowledgeTests {
-    private let loadingMap = "# New-project loading map (production knowledge 3.6.0"
+    private let loadingMap = "# New-project loading map (production knowledge 3.8.2"
     private let selected = "Follow this selected core production knowledge"
-    private let rules = "# Production knowledge 3.6.0 rules for this phase"
+    private let rules = "# Production knowledge 3.8.2 rules for this phase"
 
     private func project(brief: Brief? = nil) throws -> (home: URL, root: URL) {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("core-knowledge-\(UUID().uuidString)")
@@ -83,5 +83,10 @@ struct CoreProductionKnowledgeTests {
         #expect(render.contains(rules))
         #expect(render.contains("belong to the Render Slate, never inside the prompt"))
         #expect(!render.contains(loadingMap))
+        let neighbour = "Never attach the full frame of a neighbouring shot"
+        #expect(try context(pinned.root, "frames").contains(neighbour))
+
+        try ProductionPlanningAcceptanceFixture.pin(.v3_6_0, dataRoot: pinned.root)
+        #expect(try !context(pinned.root, "frames").contains(neighbour))
     }
 }

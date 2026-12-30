@@ -1,0 +1,958 @@
+{
+  "schema": "lint-prompt-conformance/v1",
+  "script": "docs/production-knowledge/ai-film-production-3.8/scripts/lint_prompt.py.source.txt",
+  "scriptSHA256": "24fb8983acfb9beb27e87b8d3ad70459e8858961347d2215495a139f430c9cc6",
+  "cases": [
+    {
+      "name": "worked-example-3b-caption-spine",
+      "covers": "technique A, fences, title-sentence duration, @tag numerals, closing negation, 6-gram double mention",
+      "prompt": "```\nCreate a 10-second stylized 3D animated short inside the dark lamp room of a lighthouse on a rainy night.\nSTYLE: matte rendered materials, soft global illumination, cold window light, wet reflective floorboards, shallow depth of field, hushed mood, slow deliberate motion, room-tone sound.\n@cat is a small grey tabby cat with wet clumped fur, a white chest patch, green eyes and a notch in its left ear. Keep the cat visually consistent throughout.\n@anchor_1A is the exact background and the opening composition: the brass lever on the right wall, the half-open hatch on the left wall, rain-streaked windows and the unlit lamp above. @anchor_1B is the exact framing of the lever insert.\nCamera: low, at the height of the cat's shoulders, looking across the floorboards toward the lever; the camera holds still.\n0–4 s, medium-wide: the cat drops from the hatch onto the floorboards, shakes the rain off and looks up at the lamp; the lever stays down; rain drums on the glass.\n4–7 s, close-up on the lever: the cat rears into frame and pushes the lever with its forepaws and its whole body until the lever tips up with a heavy clunk, and a warm glow blooms from above.\n7–10 s, medium-wide: the cat settles onto its haunches and looks up at the lamp; its ears rise and it goes still; a low hum joins the rain.\nEnd with the cat seated and still beneath the lamp, the room warm amber.\nNo dialogue, no subtitles, no text, no music. Maintain the same look throughout.\n```\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 256,
+        "negations": 1,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 1,
+        "timeline": "consecutive, 3 beats, 10 s",
+        "duration": 10,
+        "fails": [],
+        "findings": [
+          [
+            "negation",
+            "No dialogue, no subtitles, no text, no music."
+          ],
+          [
+            "CHECK double mention ('and looks up at the lamp' also in: 0–4 s, medium-wide: the cat drops from the hatch onto the floorboards, shakes the rain off and looks up at the lamp; the lever stays down; rain drums on the glass.; the End with / ENDING STATE sentence restates the last frame by contract)",
+            "7–10 s, medium-wide: the cat settles onto its haunches and looks up at the lamp; its ears rise and it goes still; a low hum joins the rain."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 256 · negations 1/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions <CHECK 1> · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 3 beats, 10 s>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "worked-example-4-extension",
+      "covers": "technique A extension: '@Video 1' and '10 seconds' are not numbers",
+      "prompt": "Extend @Video 1 forward for 10 seconds, directly continued from its last frame: the seated cat beneath the lit lamp, the lever up, the room warm amber, rain on the glass.\nSTYLE: matte rendered materials, soft global illumination, warm lamp light, wet reflective floorboards, shallow depth of field, hushed mood, slow deliberate motion, room-tone sound.\n@cat is the same small grey tabby cat with wet clumped fur, a white chest patch and green eyes. Keep the cat visually consistent throughout.\n@loc_lamproom_rev is the exact background of the second shot, the room seen from the lamp side.\n0–4 s, medium: the cat blinks slowly in the warm light and breathes out; its tail settles; the low hum and the rain continue.\n4–10 s, wide from the lamp side, low: the beam begins a slow rotation overhead and its sweep passes across the cat's face; the cat's ears lift and it follows the beam with its eyes; a slow mechanical turning joins the hum.\nEnd with the cat watching the turning beam and a slow fade to black.\nNo dialogue, no subtitles, no text, no music. Maintain the same look throughout.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 189,
+        "negations": 1,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 2 beats, 10 s",
+        "duration": 10,
+        "fails": [],
+        "findings": [
+          [
+            "negation",
+            "No dialogue, no subtitles, no text, no music."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 189 · negations 1/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 2 beats, 10 s>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "worked-example-3-block-structure",
+      "covers": "technique B: one ban per governing block, ACTIVE REFERENCES, FORMAT MODE duration, SHOT labels, TC points, look-control numerals, restated shot ranges",
+      "prompt": "SCENE CONTEXT: Night, rain, lamp room of a lighthouse. @cat has just slipped in through the hatch and will push the brass lever to relight the dark lamp above.\nACTIVE REFERENCES: @anchor_1A is the opening composition of SHOT 1 (0.0–4.0 s) and of SHOT 3 (7.0–10.0 s); the take opens already in motion. @anchor_1B is the opening composition of SHOT 2, from the HARD CUT at 4.0 s onward. @cat controls only the cat — small grey tabby, wet clumped fur, white chest patch, green eyes, one notch in the left ear. 100% matches the reference. @loc_lamproom controls only the set. 100% matches the reference. @prop_lever controls only the lever — shape, state: down. 100% matches the reference.\nLOCATION MAP: foreground wet floorboards; midground the brass lever on the right wall, the hatch on the left wall; background rain-streaked windows, the dark lamp above centre. Camera in the rear-left corner of the room.\nFIRST FRAME/BLOCKING: the cat mid-squeeze through the half-open hatch, body toward frame centre, gaze up at the lamp.\nFORMAT MODE: sequential cuts, three shots, 10 s total — Shot 1 0.0–4.0 s, Shot 2 4.0–7.0 s, Shot 3 7.0–10.0 s.\nOPTICS: Shots 1 and 3 medium-wide at 63°; Shot 2 close-up at 47°; soft rounded rendering.\nCAMERA: Shots 1 and 3 static, lens at the height of the cat's shoulders; Shot 2 static, lens level with the lever and close enough that the lever fills the frame's height.\nACTION: SHOT 1 (0.0–4.0 s): the cat lands on the floorboards, shakes rain off in two shakes — droplets catch the window light — then looks up at the lamp. HARD CUT; the cat's pose at the end of Shot 1 exactly matches its start in Shot 2. SHOT 2 (4.0–7.0 s): the cat rears up and pushes the brass lever with both forepaws and its whole body weight; the lever tips up with one heavy clunk; only then a warm glow blooms from above. HARD CUT. SHOT 3 (7.0–10.0 s): the cat settles onto its haunches in the amber light, eyes widening, ears rising, and goes still.\nLIGHTING: Shot 1 one cold key from the windows screen-right, 8500K, low exposure, the cat's far side in shadow; from the ignition in Shot 2 a warm 3200K top light, brighter than the window key, contact shadows under the cat.\nAUDIO: <rain on glass, continuous> <two wet shakes> <one heavy metallic clunk at 6.0 s> <low warm hum from the lamp from 6.0 s> No music, no BGM — room tone and effects only.\nENDING STATE: cat seated on its haunches facing the lit lamp, lever up, room in warm amber, rain continuing on the glass.\nSTYLE: stylized 3D animated-feature look, matte rendered materials, soft global illumination; clean, grain-free image.\nPOSITIVE LOCKS: exactly one cat in every frame.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "B",
+        "words": 461,
+        "negations": 1,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 4,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 3 beats, 10 s",
+        "duration": 10,
+        "fails": [],
+        "findings": [
+          [
+            "negation",
+            "<rain on glass, continuous> <two wet shakes> <one heavy metallic clunk at 6.0 s> <low warm hum from the lamp from 6.0 s> No music, no BGM — room tone and effects only."
+          ],
+          [
+            "CHECK numeral 63 — a look control named in Crew choices, or a fault",
+            "OPTICS:   medium-wide at 63°;   close-up at 47°; soft rounded rendering."
+          ],
+          [
+            "CHECK numeral 47 — a look control named in Crew choices, or a fault",
+            "OPTICS:   medium-wide at 63°;   close-up at 47°; soft rounded rendering."
+          ],
+          [
+            "CHECK numeral 8500 — a look control named in Crew choices, or a fault",
+            "LIGHTING:   one cold key from the windows screen-right, 8500K, low exposure, the cat's far side in shadow; from the ignition in   a warm 3200K top light, brighter than the window key, contact shadows under the cat."
+          ],
+          [
+            "CHECK numeral 3200 — a look control named in Crew choices, or a fault",
+            "LIGHTING:   one cold key from the windows screen-right, 8500K, low exposure, the cat's far side in shadow; from the ignition in   a warm 3200K top light, brighter than the window key, contact shadows under the cat."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 461 · negations 1/1 · numerals outside TC 4/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 3 beats, 10 s>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "technique-c-list-and-prior-ban",
+      "covers": "technique C: the MUST NOT APPEAR list counts once, a ban before it counts on its own",
+      "prompt": "MASTER STYLE: hand-painted gouache storybook look, visible brush texture, warm paper grain.\nA small fox trots across a snowy clearing toward a lit cabin. Never show the fox's teeth.\n0–3 s: the fox steps out of the pines and pauses, ears up.\n3–6 s: the fox trots to the cabin door and sits.\nEnd with the fox seated at the door in the warm window light.\nMUST NOT APPEAR: photoreal fur, text, logos, extra animals.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "C",
+        "words": 75,
+        "negations": 2,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 2 beats, 6 s",
+        "duration": null,
+        "fails": [
+          "negations 2/1"
+        ],
+        "findings": [
+          [
+            "negation",
+            "Never show the fox's teeth."
+          ],
+          [
+            "negation",
+            "MUST NOT APPEAR: photoreal fur, text, logos, extra animals."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 75 · negations 2/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 2 beats, 6 s>"
+      },
+      "result": "FAIL: negations 2/1"
+    },
+    {
+      "name": "music-bleed-escalation",
+      "covers": "--music-bleed: every music statement counts as one negation together",
+      "prompt": "Create an 8-second stylized 3D short in a quiet workshop at dusk.\n0–4 s, medium: the clockmaker sets the last gear into the clock; the clock stays silent; a soft tick begins.\n4–8 s, close-up: the hands begin to turn and the pendulum swings; the tick steadies, no music.\nEnd with the clock running in the amber lamp light.\nNo dialogue, no subtitles, no music. No score, room tone only.\n",
+      "music_bleed": true,
+      "expected": {
+        "technique": "A",
+        "words": 70,
+        "negations": 2,
+        "music_bleed": true,
+        "music_statements": 3,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 2 beats, 8 s",
+        "duration": 8,
+        "fails": [
+          "negations 2/1"
+        ],
+        "findings": [
+          [
+            "negation",
+            "No dialogue, no subtitles, no music."
+          ],
+          [
+            "negation",
+            "No score, room tone only."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "4–8 s, close-up: the hands begin to turn and the pendulum swings; the tick steadies, no music."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "No dialogue, no subtitles, no music."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "No score, room tone only."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 70 · negations 2/1 (music-bleed escalation: the music exclusion stated 3×, counted once) · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 2 beats, 8 s>"
+      },
+      "result": "FAIL: negations 2/1"
+    },
+    {
+      "name": "music-restated-without-flag",
+      "covers": "without --music-bleed a restated music exclusion fails",
+      "prompt": "Create an 8-second stylized 3D short in a quiet workshop at dusk.\n0–4 s, medium: the clockmaker sets the last gear into the clock; the clock stays silent; a soft tick begins.\n4–8 s, close-up: the hands begin to turn and the pendulum swings; the tick steadies, no music.\nEnd with the clock running in the amber lamp light.\nNo dialogue, no subtitles, no music. No score, room tone only.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 70,
+        "negations": 3,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 2 beats, 8 s",
+        "duration": 8,
+        "fails": [
+          "negations 3/1"
+        ],
+        "findings": [
+          [
+            "negation",
+            "4–8 s, close-up: the hands begin to turn and the pendulum swings; the tick steadies, no music."
+          ],
+          [
+            "negation",
+            "No dialogue, no subtitles, no music."
+          ],
+          [
+            "negation",
+            "No score, room tone only."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 70 · negations 3/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 2 beats, 8 s>"
+      },
+      "result": "FAIL: negations 3/1"
+    },
+    {
+      "name": "absolute-measures-and-false-friends",
+      "covers": "digit and number-word measures fail; 'steps back' and '3 min' are false friends; numerals are CHECK",
+      "prompt": "Create a 6-second shot on a pier at dawn.\n0–6 s, wide: the fisherman walks 20 m along the pier, takes two steps back from the edge and stops five metres from the lamp post; the gull lifts off after 3 min.\nEnd with the fisherman standing still beside the lamp post.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 52,
+        "negations": 0,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 2,
+        "absolute_measures": 2,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": 6,
+        "fails": [
+          "absolute measures 2/0"
+        ],
+        "findings": [
+          [
+            "CHECK numeral 20 — a look control named in Crew choices, or a fault",
+            ", wide: the fisherman walks 20 m along the pier, takes two steps back from the edge and stops five metres from the lamp post; the gull lifts off after 3 min."
+          ],
+          [
+            "CHECK numeral 3 — a look control named in Crew choices, or a fault",
+            ", wide: the fisherman walks 20 m along the pier, takes two steps back from the edge and stops five metres from the lamp post; the gull lifts off after 3 min."
+          ],
+          [
+            "absolute measure '20 m' — write a visible relation between two things in the frame (SKILL rule 7)",
+            "0–6 s, wide: the fisherman walks 20 m along the pier, takes two steps back from the edge and stops five metres from the lamp post; the gull lifts off after 3 min."
+          ],
+          [
+            "absolute measure 'five metres' — write a visible relation between two things in the frame (SKILL rule 7)",
+            "0–6 s, wide: the fisherman walks 20 m along the pier, takes two steps back from the edge and stops five metres from the lamp post; the gull lifts off after 3 min."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 52 · negations 0/1 · numerals outside TC 2/0 · absolute measures 2/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 6 s>"
+      },
+      "result": "FAIL: absolute measures 2/0"
+    },
+    {
+      "name": "timeline-gap",
+      "covers": "a gap breaks the chain before the take's duration",
+      "prompt": "Create a 10-second shot in a greenhouse at noon.\n0–3 s, medium: the gardener lifts the watering can.\n4–7 s, close-up: water beads on the leaves.\n7–10 s, wide: the gardener steps away from the bench.\nEnd with the gardener at the door.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 43,
+        "negations": 0,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "the beats run consecutively to 3 s, the take is 10 s — a gap, or a beat missing",
+        "duration": 10,
+        "fails": [
+          "beats: the beats run consecutively to 3 s, the take is 10 s — a gap, or a beat missing"
+        ],
+        "findings": [],
+        "review_required": true,
+        "lint_row": "words 43 · negations 0/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: the beats run consecutively to 3 s, the take is 10 s — a gap, or a beat missing>"
+      },
+      "result": "FAIL: beats: the beats run consecutively to 3 s, the take is 10 s — a gap, or a beat missing"
+    },
+    {
+      "name": "timeline-reversed-without-zero",
+      "covers": "a beat ending before it starts and no beat at 0 s; FORMAT MODE duration",
+      "prompt": "FORMAT MODE: single shot, 6 s total.\nACTION: 2–4 s the lantern swings; 5–3 s the flame gutters.\nENDING STATE: the lantern hangs still.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "B",
+        "words": 24,
+        "negations": 0,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "beat 5–3 ends before it starts; no beat starts at 0 s (first range found: 2–4)",
+        "duration": 6,
+        "fails": [
+          "beats: beat 5–3 ends before it starts; no beat starts at 0 s (first range found: 2–4)"
+        ],
+        "findings": [],
+        "review_required": true,
+        "lint_row": "words 24 · negations 0/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: beat 5–3 ends before it starts; no beat starts at 0 s (first range found: 2–4)>"
+      },
+      "result": "FAIL: beats: beat 5–3 ends before it starts; no beat starts at 0 s (first range found: 2–4)"
+    },
+    {
+      "name": "block-structure-music-bleed-shared-block",
+      "covers": "technique B with --music-bleed: a block already counted for another ban carries the music exclusion without a second count",
+      "prompt": "SCENE CONTEXT: A rooftop garden at night, light rain.\nFIRST FRAME/BLOCKING: the cellist sits under the awning, bow raised.\nACTION: 0–5 s the cellist draws one long note; the rain thickens.\nAUDIO: <rain on the awning> <one long cello note> No music bed, no score. Never any voices.\nENDING STATE: the bow rests on the strings.\n",
+      "music_bleed": true,
+      "expected": {
+        "technique": "B",
+        "words": 56,
+        "negations": 1,
+        "music_bleed": true,
+        "music_statements": 1,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 5 s",
+        "duration": null,
+        "fails": [],
+        "findings": [
+          [
+            "negation",
+            "Never any voices."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "<rain on the awning> <one long cello note> No music bed, no score."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 56 · negations 1/1 (music-bleed escalation: the music exclusion stated 1×, counted once) · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 5 s>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "block-structure-bans-per-block",
+      "covers": "technique B counts governing blocks, not sentences",
+      "prompt": "SCENE CONTEXT: A ferry deck at dawn, no other passengers.\nACTION: 0–4 s the woman walks to the rail. She does not look back. She never stops walking.\nAUDIO: gulls and engine hum. No music.\nENDING STATE: the woman at the rail, the coast behind her.\nPOSITIVE LOCKS: exactly one woman on deck, never a second figure.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "B",
+        "words": 57,
+        "negations": 4,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 4 s",
+        "duration": null,
+        "fails": [
+          "negations 4/1"
+        ],
+        "findings": [
+          [
+            "negation",
+            "A ferry deck at dawn, no other passengers."
+          ],
+          [
+            "negation",
+            "She does not look back."
+          ],
+          [
+            "negation",
+            "She never stops walking."
+          ],
+          [
+            "negation",
+            "No music."
+          ],
+          [
+            "negation",
+            "exactly one woman on deck, never a second figure."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 57 · negations 4/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 4 s>"
+      },
+      "result": "FAIL: negations 4/1"
+    },
+    {
+      "name": "crlf-quotes-reference-line-exceptions",
+      "covers": "CRLF lines and a language-tagged fence; quoted dialogue is never a ban; a reference-line clause is CHECK; 2D, @tags, @Image n, the vendor lock string and 'at 4 s' are not numbers; a repeated sentence",
+      "prompt": "```text\r\nCreate a 5-second 2D animated shot of @hero_2 in the library.\r\n@hero_2 is the girl from the reference sheet; keep her face only, do not reuse its background.\r\n@Image 3 is the library set. 100% matches the reference.\r\n0–5 s, medium: the girl whispers \"No, not yet\" and closes the book, then looks up at 4 s; the lamp burns at 3200K.\r\nThe girl closes the old book and looks up at the lamp.\r\nThe girl closes the old book and looks up at the lamp.\r\nEnd with the girl looking up at the lamp.\r\n```\r\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 95,
+        "negations": 0,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 1,
+        "absolute_measures": 0,
+        "double_mention_candidates": 1,
+        "timeline": "consecutive, 1 beats, 5 s",
+        "duration": 5,
+        "fails": [],
+        "findings": [
+          [
+            "CHECK reference-line clause (scoping = not counted; exclusion after a non-transfer = counts once)",
+            "@hero_2 is the girl from the reference sheet; keep her face only, do not reuse its background."
+          ],
+          [
+            "CHECK numeral 3200 — a look control named in Crew choices, or a fault",
+            ", medium: the girl whispers   and closes the book, then looks up  ; the lamp burns at 3200K."
+          ],
+          [
+            "CHECK double mention (sentence repeated; the End with / ENDING STATE sentence restates the last frame by contract)",
+            "The girl closes the old book and looks up at the lamp."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 95 · negations 0/1 · numerals outside TC 1/0 · absolute measures 0/0 · double mentions <CHECK 1> · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 5 s>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "no-timecodes",
+      "covers": "a prompt without timecodes passes with the beats left to reading",
+      "prompt": "A lone kite drifts over the dunes in the late afternoon wind.\nThe string goes slack and the kite settles on the sand.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 23,
+        "negations": 0,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "no timecode beats found",
+        "duration": null,
+        "fails": [],
+        "findings": [],
+        "review_required": true,
+        "lint_row": "words 23 · negations 0/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: no timecode beats found>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "mixed-ban-keeps-ordinary-negation",
+      "covers": "--music-bleed: a clause that bans something else in a sentence that also bans music stays an ordinary negation",
+      "prompt": "Create a 6-second shot on a harbour roof at dusk.\n0–6 s, medium: the pilot folds the map and looks up at the crane.\nEnd with the pilot facing the crane.\nNo music, no extra objects on the quay. No music and no logos. Never add music.\n",
+      "music_bleed": true,
+      "expected": {
+        "technique": "A",
+        "words": 47,
+        "negations": 2,
+        "music_bleed": true,
+        "music_statements": 3,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": 6,
+        "fails": [
+          "negations 2/1"
+        ],
+        "findings": [
+          [
+            "negation",
+            "No music, no extra objects on the quay."
+          ],
+          [
+            "negation",
+            "No music and no logos."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "No music, no extra objects on the quay."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "No music and no logos."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "Never add music."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 47 · negations 2/1 (music-bleed escalation: the music exclusion stated 3×, counted once) · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 6 s>"
+      },
+      "result": "FAIL: negations 2/1"
+    },
+    {
+      "name": "coordinated-list-carries-the-ban",
+      "covers": "the ban carries over a coordinated list: 'No subtitles or music' bans both and counts once",
+      "prompt": "Create a 6-second shot on a harbour roof at dusk.\n0–6 s, medium: the pilot folds the map and looks up at the crane.\nEnd with the pilot facing the crane.\nNo subtitles or music.\n",
+      "music_bleed": true,
+      "expected": {
+        "technique": "A",
+        "words": 35,
+        "negations": 1,
+        "music_bleed": true,
+        "music_statements": 1,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": 6,
+        "fails": [],
+        "findings": [
+          [
+            "negation",
+            "No subtitles or music."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "No subtitles or music."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 35 · negations 1/1 (music-bleed escalation: the music exclusion stated 1×, counted once) · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 6 s>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "coordinated-list-music-only",
+      "covers": "--music-bleed: a coordinated list that names only music merges, 'nor' and 'and' included",
+      "prompt": "Create a 6-second shot on a harbour roof at dusk.\n0–6 s, medium: the pilot folds the map and looks up at the crane.\nEnd with the pilot facing the crane.\nNo music and no score. Never soundtrack nor melody.\n",
+      "music_bleed": true,
+      "expected": {
+        "technique": "A",
+        "words": 40,
+        "negations": 1,
+        "music_bleed": true,
+        "music_statements": 2,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": 6,
+        "fails": [],
+        "findings": [
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "No music and no score."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "Never soundtrack nor melody."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 40 · negations 1/1 (music-bleed escalation: the music exclusion stated 2×, counted once) · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 6 s>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "semicolon-and-colon-end-the-ban",
+      "covers": "a semicolon or colon ends the list: music after it is described, not banned",
+      "prompt": "Create a 6-second shot on a harbour roof at dusk.\n0–6 s, medium: the pilot folds the map and looks up at the crane.\nEnd with the pilot facing the crane.\nNo subtitles; soft music drifts from the radio. Avoid cuts: the score of the match is on the board.\n",
+      "music_bleed": true,
+      "expected": {
+        "technique": "A",
+        "words": 50,
+        "negations": 2,
+        "music_bleed": true,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": 6,
+        "fails": [
+          "negations 2/1"
+        ],
+        "findings": [
+          [
+            "negation",
+            "No subtitles; soft music drifts from the radio."
+          ],
+          [
+            "negation",
+            "Avoid cuts: the score of the match is on the board."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 50 · negations 2/1 (music-bleed escalation: the music exclusion stated 0×, counted once) · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 6 s>"
+      },
+      "result": "FAIL: negations 2/1"
+    },
+    {
+      "name": "pad-is-no-music-alone",
+      "covers": "'pad' alone names no music, so a landing pad stays an ordinary negation next to the music exclusion",
+      "prompt": "Create a 6-second shot on a harbour roof at dusk.\n0–6 s, medium: the pilot folds the map and looks up at the crane.\nEnd with the pilot facing the crane.\nNo marks on the landing pad. No music.\n",
+      "music_bleed": true,
+      "expected": {
+        "technique": "A",
+        "words": 39,
+        "negations": 2,
+        "music_bleed": true,
+        "music_statements": 1,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": 6,
+        "fails": [
+          "negations 2/1"
+        ],
+        "findings": [
+          [
+            "negation",
+            "No marks on the landing pad."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "No music."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 39 · negations 2/1 (music-bleed escalation: the music exclusion stated 1×, counted once) · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 6 s>"
+      },
+      "result": "FAIL: negations 2/1"
+    },
+    {
+      "name": "synth-ambient-string-drone-pads",
+      "covers": "ambient, string, drone, synth and musical pads name music",
+      "prompt": "Create a 6-second shot on a harbour roof at dusk.\n0–6 s, medium: the pilot folds the map and looks up at the crane.\nEnd with the pilot facing the crane.\nNo ambient pads. No string pad, no drone pad. Never a musical pad or synth pads.\n",
+      "music_bleed": true,
+      "expected": {
+        "technique": "A",
+        "words": 47,
+        "negations": 1,
+        "music_bleed": true,
+        "music_statements": 3,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": 6,
+        "fails": [],
+        "findings": [
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "No ambient pads."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "No string pad, no drone pad."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "Never a musical pad or synth pads."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 47 · negations 1/1 (music-bleed escalation: the music exclusion stated 3×, counted once) · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 6 s>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "technique-c-list-carries-music",
+      "covers": "technique C: the terminal list names music, counted once as music statement without the flag",
+      "prompt": "MASTER STYLE BLOCK: gouache on toned paper, visible brush grain, flat light.\n0–6 s, medium: the pilot folds the map and looks up at the crane.\nEnd with the pilot facing the crane.\nMUST NOT APPEAR: rendered 3D volume, motion blur, on-screen text, music.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "C",
+        "words": 44,
+        "negations": 1,
+        "music_bleed": false,
+        "music_statements": 1,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": null,
+        "fails": [],
+        "findings": [
+          [
+            "negation",
+            "MUST NOT APPEAR: rendered 3D volume, motion blur, on-screen text, music."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 44 · negations 1/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 6 s>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "technique-c-list-music-restated",
+      "covers": "technique C with --music-bleed: a restated exclusion adds nothing to the list that already carries it",
+      "prompt": "MASTER STYLE BLOCK: gouache on toned paper, visible brush grain, flat light.\n0–6 s, medium: the pilot folds the map and looks up at the crane.\nEnd with the pilot facing the crane.\nNo music plays.\nMUST NOT APPEAR: motion blur; on-screen text; music.\n",
+      "music_bleed": true,
+      "expected": {
+        "technique": "C",
+        "words": 44,
+        "negations": 1,
+        "music_bleed": true,
+        "music_statements": 2,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": null,
+        "fails": [],
+        "findings": [
+          [
+            "negation",
+            "MUST NOT APPEAR: motion blur; on-screen text; music."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "No music plays."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 44 · negations 1/1 (music-bleed escalation: the music exclusion stated 2×, counted once) · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 6 s>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "technique-c-inline-list-music",
+      "covers": "technique C: the terminal list inside a sentence line carries the music exclusion",
+      "prompt": "gouache on toned paper, visible brush grain, flat light.\n0–6 s, medium: the pilot folds the map and looks up at the crane.\nEnd with the pilot facing the crane.\nOne continuous shot. MUST NOT APPEAR: cuts; subtitles; background music.\nNever any music.\n",
+      "music_bleed": true,
+      "expected": {
+        "technique": "C",
+        "words": 43,
+        "negations": 1,
+        "music_bleed": true,
+        "music_statements": 2,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": null,
+        "fails": [],
+        "findings": [
+          [
+            "negation",
+            "MUST NOT APPEAR: cuts; subtitles; background music."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "Never any music."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 43 · negations 1/1 (music-bleed escalation: the music exclusion stated 2×, counted once) · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 6 s>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "technique-c-list-without-music",
+      "covers": "technique C with --music-bleed: a list that names no music leaves the exclusion as its own negation",
+      "prompt": "MASTER STYLE BLOCK: gouache on toned paper, visible brush grain, flat light.\n0–6 s, medium: the pilot folds the map and looks up at the crane.\nEnd with the pilot facing the crane.\nNo music plays.\nMUST NOT APPEAR: motion blur; on-screen text.\n",
+      "music_bleed": true,
+      "expected": {
+        "technique": "C",
+        "words": 43,
+        "negations": 2,
+        "music_bleed": true,
+        "music_statements": 1,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": null,
+        "fails": [
+          "negations 2/1"
+        ],
+        "findings": [
+          [
+            "negation",
+            "MUST NOT APPEAR: motion blur; on-screen text."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "No music plays."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 43 · negations 2/1 (music-bleed escalation: the music exclusion stated 1×, counted once) · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 6 s>"
+      },
+      "result": "FAIL: negations 2/1"
+    },
+    {
+      "name": "technique-c-list-music-quoted-inline",
+      "covers": "technique C: a quoted title that names music does not make the inline list a music exclusion",
+      "prompt": "gouache on toned paper, visible brush grain, flat light.\n0–6 s, medium: the pilot folds the map and looks up at the crane.\nEnd with the pilot facing the crane.\nOne continuous shot. MUST NOT APPEAR: cuts; the words \"Music Hall\".\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "C",
+        "words": 41,
+        "negations": 1,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": null,
+        "fails": [],
+        "findings": [
+          [
+            "negation",
+            "MUST NOT APPEAR: cuts; the words \"Music Hall\"."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 41 · negations 1/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 6 s>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "technique-c-labelled-list-quoted-music",
+      "covers": "technique C: a labelled list is read with its quotes, so a quoted music title counts as a music statement",
+      "prompt": "MASTER STYLE BLOCK: gouache on toned paper, visible brush grain, flat light.\n0–6 s, medium: the pilot folds the map and looks up at the crane.\nEnd with the pilot facing the crane.\nMUST NOT APPEAR: motion blur; the words \"Music Hall\".\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "C",
+        "words": 42,
+        "negations": 1,
+        "music_bleed": false,
+        "music_statements": 1,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": null,
+        "fails": [],
+        "findings": [
+          [
+            "negation",
+            "MUST NOT APPEAR: motion blur; the words \"Music Hall\"."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 42 · negations 1/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 6 s>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "block-structure-mixed-ban-shared-block",
+      "covers": "technique B with --music-bleed: one sentence bans music and more, its block carries both without a second count",
+      "prompt": "SCENE CONTEXT: a harbour roof at dusk.\nOPTICS+CAMERA: a static wide view.\nACTION: the pilot folds the map.\nAUDIO: harbour wind only; no music, no speech.\n",
+      "music_bleed": true,
+      "expected": {
+        "technique": "B",
+        "words": 26,
+        "negations": 1,
+        "music_bleed": true,
+        "music_statements": 1,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "no timecode beats found",
+        "duration": null,
+        "fails": [],
+        "findings": [
+          [
+            "negation",
+            "harbour wind only; no music, no speech."
+          ],
+          [
+            "music exclusion (--music-bleed: all statements count as one negation)",
+            "harbour wind only; no music, no speech."
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 26 · negations 1/1 (music-bleed escalation: the music exclusion stated 1×, counted once) · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: no timecode beats found>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "quoted-numerals-are-check",
+      "covers": "numerals inside straight and curly quotes are CHECK findings after the counted ones",
+      "prompt": "Create a 6-second shot on a harbour roof at dusk.\n0–6 s, medium: the pilot folds the map and looks up at the crane.\nEnd with the pilot facing the crane.\nThe sign reads \"NORTHGATE 24\" under a 3200K lamp.\nThe pilot says “Pier 7 at 10:30, 50% loaded”.\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 49,
+        "negations": 0,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 1,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": 6,
+        "fails": [],
+        "findings": [
+          [
+            "CHECK numeral 3200 — a look control named in Crew choices, or a fault",
+            "The sign reads   under a 3200K lamp."
+          ],
+          [
+            "CHECK numeral 24 inside quotes, not counted: in-frame text a renderability section 2 exception admits, or a quoted line",
+            "\"NORTHGATE 24\""
+          ],
+          [
+            "CHECK numeral 7 inside quotes, not counted: in-frame text a renderability section 2 exception admits, or a quoted line",
+            "“Pier 7 at 10:30, 50% loaded”"
+          ],
+          [
+            "CHECK numeral 10:30 inside quotes, not counted: in-frame text a renderability section 2 exception admits, or a quoted line",
+            "“Pier 7 at 10:30, 50% loaded”"
+          ],
+          [
+            "CHECK numeral 50% inside quotes, not counted: in-frame text a renderability section 2 exception admits, or a quoted line",
+            "“Pier 7 at 10:30, 50% loaded”"
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 49 · negations 0/1 · numerals outside TC 1/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 6 s>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    },
+    {
+      "name": "quoted-timecode-and-duration",
+      "covers": "a duration and a timecode inside quotes are scrubbed before the quoted numerals are read",
+      "prompt": "Create a 6-second shot on a harbour roof at dusk.\n0–6 s, medium: the pilot folds the map and looks up at the crane.\nEnd with the pilot facing the crane.\nThe board shows \"Hold 0–3 s, bay 12\" and \"shot 4\".\n",
+      "music_bleed": false,
+      "expected": {
+        "technique": "A",
+        "words": 42,
+        "negations": 0,
+        "music_bleed": false,
+        "music_statements": 0,
+        "numerals_outside_tc": 0,
+        "absolute_measures": 0,
+        "double_mention_candidates": 0,
+        "timeline": "consecutive, 1 beats, 6 s",
+        "duration": 6,
+        "fails": [],
+        "findings": [
+          [
+            "CHECK numeral 12 inside quotes, not counted: in-frame text a renderability section 2 exception admits, or a quoted line",
+            "\"Hold  , bay 12\""
+          ]
+        ],
+        "review_required": true,
+        "lint_row": "words 42 · negations 0/1 · numerals outside TC 0/0 · absolute measures 0/0 · double mentions none · contradictions <read: 12h checks 1, 5, 6> · beats <CHECK action and outcome: consecutive, 1 beats, 6 s>"
+      },
+      "result": "COUNTS ONLY. Production review pending (check_review.py)."
+    }
+  ]
+}

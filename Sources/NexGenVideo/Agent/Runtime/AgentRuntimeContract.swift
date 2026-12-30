@@ -145,13 +145,14 @@ struct AgentRuntimeHostContext: Sendable {
 
     static func hostOwned(
         interfaceLanguage: AgentInterfaceLanguage = .current,
+        knowledgeRevision: ProductionKnowledgeRevisionV1? = nil,
         pack: AgentRuntimePackContext? = nil,
         phaseInstructions: String? = nil,
         tools: [AgentTool] = ToolDefinitions.all
     ) -> AgentRuntimeHostContext {
         AgentRuntimeHostContext(
             interfaceLanguage: interfaceLanguage,
-            baseInstructions: AgentInstructions.serverInstructions(language: interfaceLanguage),
+            baseInstructions: AgentInstructions.serverInstructions(language: interfaceLanguage, knowledgeRevision: knowledgeRevision),
             pack: pack,
             phaseInstructions: phaseInstructions,
             toolSchemas: tools.map {

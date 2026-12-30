@@ -250,6 +250,10 @@ extension ToolExecutor {
         var result: [String: Any] = ["written": true, "revision": plan.header.revision,
             "path": ProductionPlanProjectionV1.versionPath(plan.header.revision), "shot_ids": plan.shots.map(\.id)]
         if !lengths.ordered.isEmpty { result["ordered_lengths"] = lengths.ordered.map(\.result) }
+        // Sanity refuses these after approval; the agent can still correct them here.
+        let findings = SceneContinuityAuditV1.findings(projection: plan,
+            plan: try SceneContinuityPlanStoreV1.loadIfPresent(dataRoot: access.dataRoot), videoModelByShotID: [:])
+        if !findings.isEmpty { result["continuity_findings"] = findings.map(\.message) }
         return try jsonResult(result)
     }
 

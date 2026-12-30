@@ -20,7 +20,7 @@ struct ProductionKnowledgeEvidenceToolTests {
     private func dataRoot(pinned revision: ProductionKnowledgeRevisionV1?) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        if let revision { try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: url, revision: revision) }
+        if let revision { try ProductionPlanningAcceptanceFixture.pin(revision, dataRoot: url) }
         return url
     }
 

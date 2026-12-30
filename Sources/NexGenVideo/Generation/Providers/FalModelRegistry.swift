@@ -26,7 +26,7 @@ enum FalImageRefField: Sendable {
 enum FalDurationMode: Sendable, Equatable {
     case plainSeconds    // "5"   (Kling, Seedance, Hailuo)
     case secondsSuffix   // "8s"  (Veo)
-    case secondsOrAuto   // "4"..."30" or "auto" (Seedance 2.5)
+    case secondsOrAuto   // "4"..."30" or "auto" (Seedance 2.5 and 2.6)
 }
 
 enum FalAudioMode: Sendable {
@@ -424,6 +424,7 @@ enum FalModelRegistry {
     // Seedance 2.0 aspect set (verified: fal-ai/seedance-2.0-api). Adds 21:9
     // ultrawide over the 1.0 set; "auto" is a provider default we don't surface.
     private static let seedance2Aspects = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"]
+    private static let seedance26Resolutions = ["720p", "1080p", "4k"]
 
     private static let videoModels: [FalModel] = [
         video("fal-ai/kling-video/v2.5-turbo/pro/text-to-video", "Kling 2.5 Turbo Pro",
@@ -472,6 +473,22 @@ enum FalModelRegistry {
                  aspects: seedance2Aspects, resolutions: ["480p", "720p"],
                  maxImages: 30, maxVideos: 10, maxAudios: 10, maxTotal: 50,
                  maxCombinedVideoRefSeconds: nil, maxCombinedAudioRefSeconds: nil,
+                 durationMode: .secondsOrAuto),
+        // Seedance 2.6 (fal OpenAPI, read 2026-12-30): no 480p or draft switch. Flash comes from live discovery.
+        videoRange("bytedance/seedance-2.6/text-to-video", "Seedance 2.6",
+                   range: .init(min: 4, max: 30), supportsAuto: true,
+                   aspects: seedance2Aspects, resolutions: seedance26Resolutions,
+                   sendsResolution: true, generatesAudio: true),
+        videoRange("bytedance/seedance-2.6/image-to-video", "Seedance 2.6 (image)",
+                   range: .init(min: 4, max: 30), supportsAuto: true,
+                   aspects: ["16:9", "9:16"], resolutions: seedance26Resolutions,
+                   sendsAspect: false, sendsResolution: true, generatesAudio: true,
+                   i2v: true, firstLastFrames: true),
+        videoRef("bytedance/seedance-2.6/reference-to-video", "Seedance 2.6 (reference)",
+                 durations: [], durationRange: .init(min: 4, max: 30), supportsAuto: true,
+                 aspects: seedance2Aspects, resolutions: seedance26Resolutions,
+                 maxImages: 30, maxVideos: 10, maxAudios: 10, maxTotal: 50,
+                 maxCombinedVideoRefSeconds: 30.2, maxCombinedAudioRefSeconds: 30.2,
                  durationMode: .secondsOrAuto),
     ]
 

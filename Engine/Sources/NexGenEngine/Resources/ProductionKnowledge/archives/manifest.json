@@ -5,6 +5,11 @@
       "sourceVersion": "3.6.0",
       "path": "ai-film-production-3.6.0.json",
       "sha256": "716c63575da2ef0aedac72e8862db3a249c0a64a39aba9564fa1cffbe182b6ac"
+    },
+    {
+      "sourceVersion": "3.8.2",
+      "path": "ai-film-production-3.8.2.json",
+      "sha256": "1b02c9bf2bf2d85869e977000ad15240323a90f5d1425cfa0798e16dfd2cda4f"
     }
   ]
 }

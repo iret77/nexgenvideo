@@ -81,25 +81,25 @@ struct StoryCausalityAuthorshipTests {
         let bytes = Data("{}".utf8)
 
         let supplied = try StoryCausalityAuthorshipStoreV1.make(causality: causality, causalityBytes: bytes,
-            treatment: try treatment(.userSupplied), claims: nil, previous: nil, knowledge: .v3_6_0, dataRoot: root)
+            treatment: try treatment(.userSupplied), claims: nil, previous: nil, knowledge: .current, dataRoot: root)
         #expect(supplied.changeAuthor == .director)
         #expect(supplied.author(of: "fall") == .director)
         #expect(supplied.author(of: "storm") == .agent)
         #expect(supplied.beatAuthors.first { $0.beatID == "fall" }?.quoteSource == .directorTreatment)
 
         let proposed = try StoryCausalityAuthorshipStoreV1.make(causality: chain(), causalityBytes: bytes,
-            treatment: try treatment(.agentProposal), claims: nil, previous: nil, knowledge: .v3_6_0, dataRoot: root)
+            treatment: try treatment(.agentProposal), claims: nil, previous: nil, knowledge: .current, dataRoot: root)
         #expect(proposed.beatAuthors.allSatisfy { $0.author == .agent })
 
         #expect(throws: GateBlocked.self) {
             _ = try StoryCausalityAuthorshipStoreV1.make(causality: chain(), causalityBytes: bytes,
                 treatment: try treatment(.agentProposal),
                 claims: [.init(beatID: "storm", author: .director, directorQuote: "A storm breaks.")],
-                previous: nil, knowledge: .v3_6_0, dataRoot: root)
+                previous: nil, knowledge: .current, dataRoot: root)
         }
         #expect(throws: GateBlocked.self) {
             _ = try StoryCausalityAuthorshipStoreV1.make(causality: episodic(), causalityBytes: bytes,
-                treatment: try treatment(.agentProposal), claims: nil, previous: nil, knowledge: .v3_6_0, dataRoot: root)
+                treatment: try treatment(.agentProposal), claims: nil, previous: nil, knowledge: .current, dataRoot: root)
         }
     }
 
@@ -120,7 +120,7 @@ struct StoryCausalityAuthorshipTests {
 
         let causal = chain()
         let record = try StoryCausalityAuthorshipStoreV1.make(causality: causal, causalityBytes: try encoder.encode(causal),
-            treatment: agent, claims: nil, previous: nil, knowledge: .v3_6_0, dataRoot: root)
+            treatment: agent, claims: nil, previous: nil, knowledge: .current, dataRoot: root)
         try store(causal, record)
         #expect(try StoryCausalityAuthorshipStoreV1.requireCurrent(causality: causal, prior: nil, treatment: agent, dataRoot: root) == record)
         #expect(throws: GateBlocked.self) {
@@ -135,7 +135,7 @@ struct StoryCausalityAuthorshipTests {
         try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: root)
 
         let drifting = episodic()
-        let forged = StoryCausalityAuthorshipV1(knowledgeRevision: .v3_6_0, revision: 1, changeAuthor: .agent,
+        let forged = StoryCausalityAuthorshipV1(knowledgeRevision: .current, revision: 1, changeAuthor: .agent,
             causalityReference: .init(id: "treatment.causality", role: "core.treatment-causality",
                                       path: TreatmentCausalityV2.versionPath(1), sha256: FileDigest.sha256(of: try encoder.encode(drifting))),
             beatAuthors: drifting.beats.map { StoryCausalityAuthorshipV1.BeatAuthor(beatID: $0.id, author: .agent) },

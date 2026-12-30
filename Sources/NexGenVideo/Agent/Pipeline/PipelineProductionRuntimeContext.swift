@@ -53,7 +53,7 @@ enum PipelineProductionRuntimeContext {
                              timeline: Timeline? = nil, resolver: MediaResolver? = nil) throws -> String {
         let contract = try PhaseContractRuntime.contract(workflow: workflow)
         var prompt = try contract.instructions(for: phase, revision: ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot))
-        if let iteration = TakeRepairPlan.runtimeInstructions(phase: phase) { prompt += "\n\n" + iteration }
+        if let iteration = try TakeRepairPlan.runtimeInstructions(phase: phase, dataRoot: dataRoot) { prompt += "\n\n" + iteration }
         if let timeline, let resolver,
            let repair = PipelineProductionSequenceReviewStore.repairInstructions(dataRoot: dataRoot,
                 phase: phase, timeline: timeline, resolver: resolver) {
@@ -61,6 +61,7 @@ enum PipelineProductionRuntimeContext {
         }
         if let style = try ProductionStyleContext.prompt(dataRoot: dataRoot, phase: phase) { prompt += "\n\n" + style }
         if let technique = try ProductionTechniqueContext.prompt(dataRoot: dataRoot, phase: phase) { prompt += "\n\n" + technique }
+        if let continuity = try SceneContinuityContext.prompt(dataRoot: dataRoot, phase: phase) { prompt += "\n\n" + continuity }
         do { if let answers = try PhaseDecisionLedger.prompt(phase: phase, dataRoot: dataRoot) { prompt += "\n\n" + answers } }
         catch { prompt += "\n\nThe user's earlier answers in this phase cannot be read: " + error.localizedDescription }
         if phase == "shotlist" {
@@ -97,6 +98,9 @@ enum PipelineProductionRuntimeContext {
             if let bytes = try? Data(contentsOf: root.appendingPathComponent(ProductionSequenceReviewV2.relativePath)),
                let review = try? JSONDecoder().decode(ProductionSequenceReviewV2.self, from: bytes) {
                 paths += review.artifactReferences.compactMap { try? ProjectLocalFile.resolve($0.path, dataRoot: root) }
+                if let head = try? PipelineProductionSequenceReviewStore.inputHeadPath(review.inputFingerprint) {
+                    paths.append(root.appendingPathComponent(head))
+                }
             }
             return ReadFence(states: try Dictionary(uniqueKeysWithValues: Set(paths).map { ($0, try stamp($0)) }))
         }

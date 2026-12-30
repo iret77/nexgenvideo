@@ -54,7 +54,8 @@ struct ProductionRuntimeContextTests {
     func actualNativeFilmFindingsReachRepairTurnOnlyForTheirUnchangedCut(backend: AgentBackend) async throws {
         let runtime = ProductionContextRuntime(backend: backend)
         let service = runtime.service(backend: backend)
-        let fixture = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(agentService: service, presentation: .editorSession)
+        let fixture = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(agentService: service, presentation: .editorSession,
+            knowledge: .v3_6_0)
         defer { service.cancel(); fixture.document.close() }
         #expect(fixture.document.windowControllers.isEmpty)
         let editor = fixture.editor

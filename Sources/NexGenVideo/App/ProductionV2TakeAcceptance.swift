@@ -28,8 +28,7 @@ enum ProductionV2TakeAcceptance {
         let title = try await pickerTitle(takeID: takeID, context: context)
         try await driver.picker("take.picker", title: title, expected: takeID, in: sheet)
         try await driver.wait("unreviewed take controls") {
-            driver.text("take.pass", in: sheet) == TakeReview.Pass.identity.rawValue
-                && driver.state("take.use", in: sheet) == false && driver.state("take.record-pass", in: sheet) == false
+            awaitsReview(snapshot, driver: driver, sheet: sheet) && driver.state("take.record-pass", in: sheet) != true
         }
         let referenceImage = ProductionImage.takeReferences(snapshot).first
         guard !requiresImageInspection || referenceImage != nil else {
@@ -57,6 +56,7 @@ enum ProductionV2TakeAcceptance {
         }
         try await requireReviewBeforeIteration(snapshot: snapshot, context: context, driver: driver, sheet: sheet)
         try await ProductionNativePlayerAcceptance.playWholeTake(duration: snapshot.durationSeconds, driver: driver, sheet: sheet)
+        try await decideRequirements(of: snapshot, driver: driver, sheet: sheet)
         try await driver.picker("take.verdict", title: "Reject", expected: TakeReview.Verdict.rejected.rawValue, in: sheet)
         let rejection = "Native acceptance rejection: the complete candidate is not approved before the separate review."
         try await finding(rejection, start: 0, end: snapshot.durationSeconds, driver: driver, sheet: sheet)
@@ -75,7 +75,8 @@ enum ProductionV2TakeAcceptance {
         try driver.capture("take-rejected", target: sheet)
         try await ProductionTakeRepairAcceptance.run(snapshot: snapshot, context: context, driver: driver, sheet: sheet)
         try await driver.click("take.review-again", in: sheet)
-        try await driver.wait("review restarted") { driver.text("take.pass", in: sheet) == TakeReview.Pass.identity.rawValue }
+        try await driver.wait("review restarted") { awaitsReview(snapshot, driver: driver, sheet: sheet) }
+        try await decideRequirements(of: snapshot, driver: driver, sheet: sheet)
         var findings: [TakeReview.Finding] = []
         for (index, pass) in TakeReview.Pass.allCases.enumerated() {
             guard driver.text("take.pass", in: sheet) == pass.rawValue else { throw failed("Take review skipped a pass.") }
@@ -94,6 +95,9 @@ enum ProductionV2TakeAcceptance {
         try await driver.click("take.save", in: sheet)
         try await driver.wait("accepted take review persisted", seconds: 30) {
             (try? TakeReview.load(take: snapshot.take, dataRoot: root)?.findings) == findings && driver.state("take.use", in: sheet) == true
+        }
+        guard try TakeReview.load(take: snapshot.take, dataRoot: root)?.requirements == OwnerFlowData.takeRequirements(snapshot) else {
+            throw failed("The saved required results differ from their native input.")
         }
         let updatedReviewSHA = try await Task.detached {
             try FileDigest.sha256(of: ProjectLocalFile.resolve(TakeReview.path(takeID: takeID), dataRoot: root))
@@ -286,9 +290,7 @@ enum ProductionV2TakeAcceptance {
         try await driver.click("take.next", in: sheet)
         try await driver.reveal("take.picker", in: sheet)
         try await driver.wait("next unreviewed take opened without approval") {
-            driver.text("take.picker", in: sheet) == nextTakeID
-                && driver.text("take.pass", in: sheet) == TakeReview.Pass.identity.rawValue
-                && driver.state("take.use", in: sheet) == false
+            driver.text("take.picker", in: sheet) == nextTakeID && awaitsReview(next, driver: driver, sheet: sheet)
         }
         try driver.capture("next-shot-sheet-after", target: sheet)
         try await driver.click("take.close", in: sheet)
@@ -334,6 +336,34 @@ enum ProductionV2TakeAcceptance {
             }
             return driver.state("take.queue.complete", in: sheet) != nil
                 && driver.state("take.next.missing", in: sheet) == nil
+        }
+    }
+
+    /// A take nobody judged yet: its required results are undecided and hide the passes, or the first pass is open.
+    private static func awaitsReview(_ snapshot: TakeReview.Snapshot, driver: ProductionVisualSourcesDriver, sheet: NSWindow) -> Bool {
+        guard driver.state("take.use", in: sheet) == false else { return false }
+        let required = snapshot.requirements ?? []
+        guard !required.isEmpty else { return driver.text("take.pass", in: sheet) == TakeReview.Pass.identity.rawValue }
+        return driver.text("take.pass", in: sheet) == nil && required.allSatisfy {
+            driver.text("take.requirement." + $0.id, in: sheet) == TakeReview.RequirementVerdict.open.rawValue
+        }
+    }
+
+    private static func decideRequirements(of snapshot: TakeReview.Snapshot, driver: ProductionVisualSourcesDriver,
+                                           sheet: NSWindow) async throws {
+        for result in OwnerFlowData.takeRequirements(snapshot) ?? [] {
+            let id = result.requirement.id
+            try await driver.picker("take.requirement." + id, title: "Seen", expected: result.verdict.rawValue, in: sheet)
+            try await driver.fill("take.requirement.observation." + id, value: result.observation, in: sheet)
+            try await driver.fill("take.requirement.start." + id, value: String(result.startSeconds), in: sheet)
+            try await driver.fill("take.requirement.end." + id, value: String(result.endSeconds), in: sheet)
+            if result.holdsThroughout {
+                try await driver.click("take.requirement.throughout." + id, in: sheet, enabled: false)
+                try await driver.wait("required result holds throughout") { driver.text("take.requirement.throughout." + id, in: sheet) == "true" }
+            }
+        }
+        try await driver.wait("passes open after the required results") {
+            driver.text("take.pass", in: sheet) == TakeReview.Pass.identity.rawValue && driver.state("take.record-pass", in: sheet) == false
         }
     }
 

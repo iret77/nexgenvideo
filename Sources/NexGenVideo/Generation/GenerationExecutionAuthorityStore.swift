@@ -231,11 +231,12 @@ struct GenerationExecutionAuthorityStore: Sendable {
     }
 
     /// Closes one item under the record lock; no input or output is read for it.
-    func recordFailure(_ item: GenerationBatchAuthorization, projectKey: String, detail: String) throws -> Record {
+    func recordFailure(_ item: GenerationBatchAuthorization, projectKey: String, detail: String,
+                       refusal: GenerationBatchJournal.Refusal? = nil) throws -> Record {
         let lock = try lockRecord(projectKey: projectKey, batchID: item.batchID)
         defer { Darwin.close(lock) }
         var current = try state(projectKey: projectKey, batchID: item.batchID)
-        try current.journal.stop(itemID: item.itemID, state: .failed, detail: detail)
+        try current.journal.stop(itemID: item.itemID, state: .failed, detail: detail, refusal: refusal)
         try validate(current)
         try write(current)
         return current
