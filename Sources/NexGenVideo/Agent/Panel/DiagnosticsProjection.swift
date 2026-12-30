@@ -61,7 +61,7 @@ struct DiagnosticsProjection {
         func succeeded(_ later: Call, after call: Call) -> Bool {
             later.failed == false && (later.resultOrder ?? -1) > (call.resultOrder ?? Int.max)
         }
-        for call in calls where call.failed == true {
+        for call in calls where call.failed == true && !AgentToolOutcome.wasNotRun(call.detail) {
             guard seen.insert(call.id).inserted else { continue }
             let retry = calls.first { later in
                 succeeded(later, after: call) && later.name == call.name
@@ -112,7 +112,8 @@ struct DiagnosticsProjection {
         let open = problems.filter(\.isOpen).count
         let resolved = problems.filter(\.resolved).count
         let count = notes.reduce(0) { $0 + $1.summary.facts.count }
-        let prefix = open == 0 ? String(localized: "No open problems") : String(localized: "\(open) open problems")
+        let prefix = open == 0 ? String(localized: "No open problems")
+            : open == 1 ? String(localized: "1 open problem") : String(localized: "\(open) open problems")
         let unclear = problems.filter(\.unclear).count
         return prefix + String(localized: " · \(resolved) resolved · \(count) notes")
             + (unclear == 0 ? "" : String(localized: " · \(unclear) without a recorded outcome"))

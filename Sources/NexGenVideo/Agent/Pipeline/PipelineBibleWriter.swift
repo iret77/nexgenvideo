@@ -8,11 +8,11 @@ enum PipelineBibleWriter {
         for path in referencePaths(bible) {
             try PipelineProductionAssetEvidence.requireStagedImage(path, dataRoot: dataRoot)
         }
-        try PipelineProductionAssetEvidence.requireBible(bible, dataRoot: dataRoot, validateVariants: false)
+        try PipelineProductionAssetEvidence.requireBible(bible, dataRoot: dataRoot, validateVariants: false, comparesDescriptions: false)
         try BibleIdentityVariantStoreV1.validate(variants, bible: bible, dataRoot: dataRoot)
-        if let kept = try states ?? BibleEntityStateStoreV1.loadIfPresent(dataRoot: dataRoot) {
-            try BibleEntityStateStoreV1.validate(kept, bible: bible, variants: variants.variants)
-        }
+        let kept = try states ?? BibleEntityStateStoreV1.loadIfPresent(dataRoot: dataRoot)
+        if let kept { try BibleEntityStateStoreV1.validate(kept, bible: bible, variants: variants.variants) }
+        let described = try? ImageVerdictDescriptions.saved(dataRoot: dataRoot)
         let current = [PipelineLayout.bibleFile, PipelineLayout.bibleIdentityVariantsFile, PipelineLayout.bibleEntityStatesFile]
         let archives = try current.compactMap { path -> (path: String, bytes: Data)? in
             guard FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(path).path) else { return nil }
@@ -23,7 +23,7 @@ enum PipelineBibleWriter {
             return (archive, try Data(contentsOf: original))
         }
         let lineage = BibleReferenceLineageV1.isEnabled(dataRoot: dataRoot) ? [] : [BibleReferenceLineageV1.path]
-        try ArtifactTransaction.perform(paths: (current + archives.map(\.path) + lineage).map { dataRoot.appendingPathComponent($0) }, dataRoot: dataRoot) {
+        try ArtifactTransaction.perform(paths: (current + archives.map(\.path) + lineage + [ImageVerdictDocument.path]).map { dataRoot.appendingPathComponent($0) }, dataRoot: dataRoot) {
             for archive in archives {
                 _ = try ProjectLocalFile.ensureDirectory((archive.path as NSString).deletingLastPathComponent, dataRoot: dataRoot)
                 try archive.bytes.write(to: dataRoot.appendingPathComponent(archive.path), options: .atomic)
@@ -32,7 +32,9 @@ enum PipelineBibleWriter {
             for path in lineage { try BibleReferenceLineageV1.bytes.write(to: dataRoot.appendingPathComponent(path), options: .atomic) }
             try BibleIdentityVariantStoreV1.save(variants, bible: bible, dataRoot: dataRoot)
             if let states { try BibleEntityStateStoreV1.save(states, bible: bible, variants: variants.variants, dataRoot: dataRoot) }
-            try PipelineProductionAssetEvidence.requireBible(bible, dataRoot: dataRoot)
+            try ImageVerdictDocument.bindDescriptions(saved: described, written: ImageVerdictDescriptions(bible: bible,
+                variants: variants.variants, states: kept?.states ?? [], dataRoot: dataRoot), dataRoot: dataRoot)
+            try PipelineProductionAssetEvidence.requireBible(bible, dataRoot: dataRoot, comparesDescriptions: false)
         }
     }
 

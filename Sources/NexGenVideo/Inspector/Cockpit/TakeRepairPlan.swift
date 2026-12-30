@@ -5,7 +5,7 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
     static func runtimeInstructions(phase: String, dataRoot: URL) throws -> String? {
         guard phase == "render" else { return nil }
         let instructions = """
-        Take iteration contract: get_render_manifest exposes recorded takes, attributed review findings, native iteration_decisions and iteration_excess_rolls. Count observed prompt-revision batches, not imagined model failures. Default four rolls per prompt; three or four observed failures on the same axis fail that iteration even with one accepted outlier. One or two failures are roll variance: reroll, do not touch the prompt. A revision with more rolls than a lowered roll limit is judged on its first batch and reported, never hidden. Repair one line per iteration (remove, change or add) and never raise the prompt's word count. Three complete same-axis failed iterations require a clean rewrite, never longer than the prompt that failed, and another control channel. Pending review is not a failed iteration. Two clean failed iterations across two channels allow investigation of a model/route limit, not a claim of universal impossibility. The host validates the actual request against the native decision before budget reservation and provider dispatch. A stop, rescue or simplify decision must not trigger another generation. Use the existing spend approval; no iteration policy grants spending authority. Approved canon changes require explicit rewind. Native range review can retain independently inspected coverage without accepting a rejected whole take. Never invent local edit support absent from the actual route.
+        Take iteration contract: get_render_manifest exposes recorded takes, attributed review findings, native iteration_decisions and iteration_excess_rolls. Count observed prompt-revision batches, not imagined model failures. Default four rolls per prompt; three or four observed failures on the same axis fail that iteration even with one accepted outlier. One or two failures, or failures spread over several axes, are roll variance: reroll, do not touch the prompt; once such a batch is reviewed, another batch of the unchanged prompt may run. Rolls beyond a lowered roll limit do not change the verdict and are reported, never hidden. Repair one line per iteration (remove, change or add) and never raise the prompt's word count. Three complete same-axis failed iterations require a clean rewrite, never longer than the prompt that failed, and another control channel. Pending review is not a failed iteration. Two clean failed iterations across two channels allow investigation of a model/route limit, not a claim of universal impossibility. The host validates the actual request against the native decision before budget reservation and provider dispatch. A stop, rescue or simplify decision must not trigger another generation. Use the existing spend approval; no iteration policy grants spending authority. Approved canon changes require explicit rewind. Native range review can retain independently inspected coverage without accepting a rejected whole take. Never invent local edit support absent from the actual route.
         Drafts and production take: draft (preview) takes run in the shot's planned take length. get_render_manifest for the final phase reports each shot's production_take. draft_to_final means the route offers Draft mode and the approved draft roll was rendered in it: the production take is the Draft→Final render of that roll (generate_video with draftTakeId), with the draft's prompt, references, duration and seed unchanged; the draft's approval carries over, and the render's review only confirms it kept the approved draft before it is selected. new_generation means the locked prompt is generated again at target resolution and full planned length; that take is a new roll and is approved on its own. Never extend a draft into the production take. redraft_required lists approved shots whose approved take used an asset that has since been replaced: an asset swap is never a drop-in, draft those shots again before calling them done.
         """
         return try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine
@@ -131,12 +131,17 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
     }
 
     static func assessment(input: GenerationInput, dataRoot: URL, policy: TakeIterationPolicyV1) throws -> TakeIterationAssessmentV1 {
+        try .assess(rolls: rolls(input: input, dataRoot: dataRoot),
+            currentPromptRevisionID: PipelineRenderTakeStore.promptRevision(input), policy: policy)
+    }
+
+    private static func rolls(input: GenerationInput, dataRoot: URL) throws -> [TakeIterationRollV1] {
         guard let shotID = input.promptShotId else { throw ToolError("Iteration review requires a planned shot.") }
         let takes = try recordedTakes(shotID: shotID, dataRoot: dataRoot)
             .filter { $0.generationInput.promptShotFingerprint == input.promptShotFingerprint }
             .sorted { $0.recordedAt < $1.recordedAt }
         let expected = try TakeReview.requiredResults(shotID: shotID, dataRoot: dataRoot)
-        let rolls: [TakeIterationRollV1] = try takes.map { take in
+        return try takes.map { take in
             let review = try TakeReview.recorded(take: take, dataRoot: dataRoot)?.checked(against: expected)
             let decided = review?.isDecided == true
             let evidence = try iterationEvidence(take: take, dataRoot: dataRoot)
@@ -144,14 +149,19 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
                 reviewed: decided, rejectedAxis: decided ? review?.rejectedAxis?.rawValue : nil,
                 cleanRewrite: evidence.cleanRewrite, controlChannel: evidence.channel)
         }
-        return try .assess(rolls: rolls, currentPromptRevisionID: PipelineRenderTakeStore.promptRevision(input), policy: policy)
     }
 
-    /// Prompt revisions of a shot that hold more rolls than one batch of `policy`, with the number of
+    /// Prompt revisions of a shot that hold more rolls than their batches allowed, with the number of
     /// extra rolls. A lowered roll limit is reported here; it never blocks generation of another revision.
     static func excessRolls(shotID: String, dataRoot: URL, policy: TakeIterationPolicyV1) throws -> [String: Int] {
-        let rolls = try recordedTakes(shotID: shotID, dataRoot: dataRoot).map {
-            TakeIterationRollV1(eventID: $0.generationEventID, promptRevisionID: $0.promptRevisionID, reviewed: false, rejectedAxis: nil)
+        let takes = try recordedTakes(shotID: shotID, dataRoot: dataRoot).sorted { $0.recordedAt < $1.recordedAt }
+        guard !takes.isEmpty else { return [:] }
+        let expected = try TakeReview.requiredResults(shotID: shotID, dataRoot: dataRoot)
+        let rolls = try takes.map { take in
+            let review = try TakeReview.recorded(take: take, dataRoot: dataRoot)?.checked(against: expected)
+            let decided = review?.isDecided == true
+            return TakeIterationRollV1(eventID: take.generationEventID, promptRevisionID: take.promptRevisionID,
+                reviewed: decided, rejectedAxis: decided ? review?.rejectedAxis?.rawValue : nil)
         }
         return TakeIterationAssessmentV1.excessRolls(rolls: rolls, policy: policy)
     }
@@ -292,6 +302,25 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
         return steered.axis
     }
 
+    /// The review passes whose failed batch justifies steering an axis.
+    private static func failedPasses(_ axis: PromptSteeringAxisV1) -> Set<TakeReview.Pass> {
+        switch axis {
+        case .camera: [.camera]
+        case .continuityLocks: [.identity, .continuity]
+        case .matchActionCue: [.continuity, .timing]
+        case .rescueCut: [.timing]
+        }
+    }
+
+    static func requireFailedBatch(for steered: PromptSteeringAxisV1, observed: String?) throws {
+        guard let observed else {
+            throw ToolError("A failed_batch steering rests on an observed failed batch. Review the complete batch of the prompt it repairs before steering that axis.")
+        }
+        guard failedPasses(steered).contains(where: { $0.rawValue == observed }) else {
+            throw ToolError("The reviewed batch failed on \(observed), which does not support steering \(steered.rawValue) with failed_batch. Repair the observed failure, or steer the axis that caused it.")
+        }
+    }
+
     /// Lines removed from and added to `old` to reach `new` (longest common subsequence of whole lines).
     static func lineEdits(from old: [String], to new: [String]) -> (removed: Int, added: Int) {
         var lengths = Array(repeating: Array(repeating: 0, count: new.count + 1), count: old.count + 1)
@@ -331,19 +360,19 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
             throw ToolError("Generation is paused by the recorded decision: \(operation.label). Change that decision explicitly before another run.")
         }
         let policy = applicable?.plan.policy ?? TakeIterationPolicyV1()
-        let result = try assessment(input: input, dataRoot: root, policy: policy)
+        let rolls = try rolls(input: input, dataRoot: root)
         let revision = try PipelineRenderTakeStore.promptRevision(input)
-        if let iteration = result.iterations.first(where: { $0.promptRevisionID == revision }), iteration.rolls >= policy.rollsPerPrompt {
+        let result = try TakeIterationAssessmentV1.assess(rolls: rolls, currentPromptRevisionID: revision, policy: policy)
+        if TakeIterationAssessmentV1.rollLimitReached(rolls: rolls, promptRevisionID: revision, policy: policy) {
             throw ToolError("The recorded roll limit for this prompt revision is reached. Review the candidates, change one variable, or explicitly revise the iteration policy in Video takes before another generation.")
         }
         if let applicable, let parent {
             try validateChange(from: parent.generationInput, to: input, operation: applicable.plan.operation,
                 note: applicable.plan.note, revision: ProductionKnowledgePinStoreV1.revision(dataRoot: root))
-            if failedBatchSteeringAxis(from: parent.generationInput.compileRecipe, to: input.compileRecipe) != nil {
+            if let steered = failedBatchSteeringAxis(from: parent.generationInput.compileRecipe, to: input.compileRecipe) {
                 let repaired = try PipelineRenderTakeStore.promptRevision(parent.generationInput)
-                guard result.iterations.first(where: { $0.promptRevisionID == repaired })?.failedAxis != nil else {
-                    throw ToolError("A failed_batch steering rests on an observed failed batch. Review the complete batch of the prompt it repairs before steering that axis.")
-                }
+                try requireFailedBatch(for: steered,
+                    observed: result.iterations.first { $0.promptRevisionID == repaired }?.failedAxis)
             }
         }
         if result.recommendation == .cleanRewriteAndChannelChange,

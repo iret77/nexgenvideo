@@ -14,6 +14,13 @@ def put(root, name, value):
     (root / name).write_text(json.dumps(value, sort_keys=True))
 
 
+def viewer_return(control, sha):
+    fit = dict(imageWidthPt=640, imageHeightPt=360, viewportWidthPt=640, viewportHeightPt=500, sourcePixelWidth=1920,
+               sourcePixelHeight=1080, displayBackingScale=2, oneToOne=False)
+    return dict(kind="verified-state", label="image viewer real click and return",
+                evidence=dict(control=control, assetID="image", sourceSHA256=sha, fit=fit, scrollRestored=True))
+
+
 def fixture(root, project_key="project"):
     image = b"\x89PNG\r\n\x1a\n" + b"validator-only image bytes" * 50
     (root / "bible-typed-reference.png").write_bytes(image)
@@ -36,7 +43,8 @@ def fixture(root, project_key="project"):
         entities.append(dict(retainedImage=retained, kind=kind, id=identifier, view=view, path=path,
                              sha256=image_sha, inspectorVisibleBefore=False, inspectorVisibleAfter=True))
         pointers += [dict(kind="pointer", id="bible.entity.select." + kind + "." + identifier),
-                     dict(kind="pointer", id="bible.sheet." + kind + "." + identifier + "." + view)]
+                     dict(kind="pointer", id="bible.sheet." + kind + "." + identifier + "." + view),
+                     viewer_return("bible.sheet." + kind + "." + identifier + "." + view, image_sha)]
         name = "fixture-typed-bible-" + kind + ".png"
         (root / name).write_bytes(image)
         screenshots.append(name)
@@ -103,6 +111,19 @@ class BibleEntityEvidenceTests(unittest.TestCase):
         with TemporaryDirectory() as temp:
             root = Path(temp)
             validate(fixture(root), root)
+
+    def test_each_typed_sheet_opens_fitted_in_the_viewer_and_returns(self):
+        def drop(rows): rows[:] = [row for row in rows if row.get("evidence", {}).get("control") != "bible.sheet.prop.owner_prop.front"]
+        def change(**values):
+            def apply(rows): next(row for row in rows if "control" in row.get("evidence", {}))["evidence"].update(values)
+            return apply
+        def shrink(rows): next(row for row in rows if "control" in row.get("evidence", {}))["evidence"]["fit"]["imageWidthPt"] = 320
+        for name, mutate in (("not opened", drop), ("other image", change(sourceSHA256="0" * 64)),
+                             ("scroll lost", change(scrollRestored=False)), ("not fitted", shrink)):
+            with self.subTest(name), TemporaryDirectory() as temp:
+                native = fixture(Path(temp)); mutate(native["interactions"])
+                with self.assertRaisesRegex(ValueError, "image viewer|fitted"):
+                    validate(native, temp)
 
     def test_duplicate_pricing_override_identity_is_rejected(self):
         with TemporaryDirectory() as temp:

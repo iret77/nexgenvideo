@@ -112,7 +112,7 @@ struct ProductionSequenceReviewView: View {
         guard !busy, !editor.agentService.isStreaming, !editor.agentService.isComposerBlocked,
               draft.home == editor.workingRoot, draft.workingCopyKey == editor.openWorkingCopyKey,
               draft.generation == editor.openWorkingCopyGeneration,
-              let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return false }
+              let root = snapshot?.dataRoot ?? editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return false }
         _ = editor.pipelinePhaseExecution.snapshot
         return editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil
     }
@@ -204,26 +204,22 @@ struct ProductionSequenceReviewView: View {
     private func findingRows(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> some View {
         let edl = snapshot.input.edl, fps = edl.timebase.framesPerSecond
         let outputStart = (try? ProductionPlanAssemblyV1.frameIndex(for: edl.outputStartTicks, timebase: edl.timebase)).map { Int($0) } ?? 0
-        let root = DataRootResolver.dataRoot(of: snapshot.home)
         let resolutions = self.resolutions, persisted = persistedBlocking
         let canOpen = available && !stale, idle = !busy
-        // A changed cut no longer tells which clips the review film shows.
-        let visibleClipIDs: Set<String> = stale ? [] : Set(editor.timeline.tracks.filter { !$0.hidden }.flatMap(\.clips)
-            .filter { $0.opacity > 0 || $0.opacityTrack != nil }.map(\.id))
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             ForEach(findings, id: \.id) { finding in
                 let shots = SequenceFindingPresentation.shotNumbers(finding, shotIDs: snapshot.shotIDs,
-                    clips: edl.clips, visibleClipIDs: visibleClipIDs, outputStart: outputStart)
+                    picture: snapshot.input.picture, outputStart: outputStart)
                 let weight = SequenceFindingPresentation.weight(finding, resolution: resolutions[finding.id])
                 if finding.id != findings.first?.id { AppDivider() }
                 ReviewFindingRow(line: finding.evidence,
                     place: SequenceFindingPresentation.place(finding, shotNumbers: shots, framesPerSecond: fps),
                     weight: weight, meaning: meaning(finding, weight: weight), needsDetails: weight == .blocking,
                     detailsProbe: "sequence.finding.details." + finding.id) {
-                    ReviewFindingPicture(content: still(finding, snapshot: snapshot, dataRoot: root),
+                    ReviewFindingPicture(content: still(finding, snapshot: snapshot),
                         probe: "sequence.finding.picture." + finding.id)
                 } action: {
-                    Button("Open in timeline") { openFinding(finding, snapshot: snapshot) }
+                    Button("Open in timeline", systemImage: "arrow.right") { openFinding(finding, snapshot: snapshot) }
                         .buttonStyle(.capsule(.secondary, size: .regular)).disabled(!canOpen)
                         .reviewAcceptanceProbe("sequence.finding.open." + finding.id, state: canOpen)
                 } details: {
@@ -244,11 +240,9 @@ struct ProductionSequenceReviewView: View {
         }
     }
 
-    private func still(_ finding: SequenceReviewFindingV1, snapshot: PipelineProductionSequenceReviewStore.Snapshot,
-                       dataRoot: URL?) -> ProductionPictureContent {
-        guard let dataRoot else { return .unavailable }
-        return .picture(SequenceFindingPresentation.still(finding, reel: snapshot.reel, timebase: snapshot.input.edl.timebase,
-            dataRoot: dataRoot))
+    private func still(_ finding: SequenceReviewFindingV1, snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> ProductionPictureContent {
+        .picture(SequenceFindingPresentation.still(finding, reel: snapshot.reel, timebase: snapshot.input.edl.timebase,
+            dataRoot: snapshot.dataRoot))
     }
 
     private func meaning(_ finding: SequenceReviewFindingV1, weight: RenderReviewPresentation.Row.Weight) -> String {
@@ -301,9 +295,9 @@ struct ProductionSequenceReviewView: View {
                 return
             }
             snapshot = saved.0; player = AVPlayer(url: url); stale = false; draft.revision = editor.timelineRenderRevision
-            adjacent = saved.1.adjacentPairCompleted; whole = saved.1.wholePlaybackCompleted; findings = saved.1.findings
+            adjacent = saved.1.adjacentPairCompleted; whole = saved.1.wholePlaybackCompleted; findings = saved.1.writtenFindings
             draft.cuts = saved.0.cuts; draft.mirrors = saved.0.mirrors
-            persistedBlocking = Set(saved.1.findings.filter { $0.severity == .blocking }.map(\.id))
+            persistedBlocking = Set(saved.1.writtenFindings.filter { $0.severity == .blocking }.map(\.id))
             resolutions = Dictionary(uniqueKeysWithValues: saved.1.findingResolutions.map { ($0.findingID, $0.reason) })
             cut = saved.0.cutFrames.first ?? 0; end = saved.0.durationFrames
             musicObservations = Dictionary(uniqueKeysWithValues: saved.1.musicCoverage.map {
@@ -479,10 +473,10 @@ struct ProductionSequenceReviewView: View {
                     return row
                 }
                 draft.mirrors = value.mirrors
-                var retained = Dictionary(uniqueKeysWithValues: (recorded?.1.findings ?? []).map { ($0.id, $0) })
+                var retained = Dictionary(uniqueKeysWithValues: (recorded?.1.writtenFindings ?? []).map { ($0.id, $0) })
                 if previousInput == value.input { for finding in previousFindings where retained[finding.id] == nil { retained[finding.id] = finding } }
                 findings = retained.values.sorted { $0.id < $1.id }
-                persistedBlocking = Set((recorded?.1.findings ?? []).filter { $0.severity == .blocking }.map(\.id))
+                persistedBlocking = Set((recorded?.1.writtenFindings ?? []).filter { $0.severity == .blocking }.map(\.id))
                 resolutions = Dictionary(uniqueKeysWithValues: (recorded?.1.findingResolutions ?? []).map { ($0.findingID, $0.reason) })
                 cut = value.cutFrames.first ?? 0
                 start = 0; end = value.durationFrames; closeFindingEditor()

@@ -665,6 +665,24 @@ struct NativeButtonInteractionTests {
         #expect(outcome.1.clean)
     }
 
+    /// The image viewer's glyphs have no visible text, so the running window must hand out their names.
+    @Test func imageViewerGlyphsSpeakTheirNames() async throws {
+        let fixture = Fixture()
+        defer { fixture.close() }
+        fixture.window.contentView = NSHostingView(rootView: HStack {
+            Button("Undo") {}.buttonStyle(.capsule())
+            ForEach(ImageViewerControl.allCases, id: \.self) { control in ImageViewerButton(control: control) {} }
+        })
+        fixture.window.contentView?.layoutSubtreeIfNeeded()
+        let outcome = try await NativeAXPeer.withSession { session in
+            let value = try await fixture.ready(using: session)
+            try #require(value.complete)
+            let spoken = Set(value.nodes.filter { $0.role == kAXButtonRole }.compactMap { $0.label ?? $0.title })
+            for control in ImageViewerControl.allCases { #expect(spoken.contains(control.title), "\(control)") }
+        }
+        #expect(outcome.1.clean)
+    }
+
     @Test func malformedOrAmbiguousWindowAttributeListsAreRejected() {
         let valid = [kAXRoleAttribute, kAXChildrenAttribute]
         #expect(Query.validatedWindowAttributes(valid) == valid)
@@ -1418,7 +1436,7 @@ struct NativePointerInteractionTests {
         let bounds = try #require(CGRect(dictionaryRepresentation: rawBounds as CFDictionary))
         let dropped = DropFirstUp()
         let poster = NativePointerPoster(source: source, down: down, up: up, point: point,
-            window: fixture.window.windowNumber, windowBounds: bounds, screenPoint: appKitPoint,
+            window: fixture.window.windowNumber, windowBounds: bounds, windowFrame: fixture.window.frame, screenPoint: appKitPoint,
             tag: tag, deliver: { dropped.send($0) })
         let number = fixture.window.windowNumber
         let monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
@@ -2867,7 +2885,7 @@ extension NativePointerInteractionTests {
                             }
                             .frame(maxWidth: .infinity)
                             .frame(height: shot == shots.first ? 780 : 260)
-                            .background { marker("storyboard.plan." + shot) }
+                            .background { marker("storyboard.moment." + shot) }
                         }
                     }.background { marker("storyboard.board.content", text: "saved-board") }
                 }
@@ -2885,10 +2903,10 @@ extension NativePointerInteractionTests {
         let driver = fixture.driver, window = fixture.window
         try await driver.waitForPresentation(of: window, control: "storyboard.board.content")
         #expect(driver.state(control, in: window) == nil)
-        try await driver.revealStoryboardMoment(control, shotID: target, orderedShots: shots, fingerprint: "saved-board")
+        try await driver.revealStoryboardMoment(control, momentID: target, tiles: shots.map { "storyboard.moment." + $0 }, fingerprint: "saved-board")
         try await driver.menu(control, title: "Capture frame", in: window)
         try await driver.wait("saved shot menu callback") { fixture.capture.count(target) == 1 }
-        #expect(driver.interactions.contains { $0["label"] as? String == "native Board scroll towards saved shot" })
+        #expect(driver.interactions.contains { $0["label"] as? String == "native Board scroll towards saved moment" })
         #expect(shots.filter { fixture.capture.count($0) > 0 } == [target])
     }
 }
@@ -3873,6 +3891,9 @@ extension NativeButtonInteractionTests {
         #expect(decoded.nodes[0].frame?.known == true)
         #expect(decoded.nodes[1].frame?.known == false && decoded.nodes[2].frame?.known == false)
         #expect(Query.buttons(decoded, title: "Undo", inside: probe).isEmpty)
+        let valid = try NativeAXPeer.wireSnapshot(snapshot([text, hidden, node()]), owner: owner, image: image)
+        #expect(valid.nodes[1].frame?.known == false)
+        #expect(Query.buttons(valid, title: "Undo", inside: probe).count == 1)
     }
 
     @Test func anUncleanReaderScopeNamesEveryFailedCondition() {

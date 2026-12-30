@@ -53,21 +53,12 @@ public enum ProductionPlanFramesV1 {
         let publication: RenderShotProvenancePublicationV1?
         if manifest.shots.isEmpty { publication = nil }
         else {
-            let path = RenderShotProvenancePublicationV1.artifactPath(phase: "frames")
-            let value = try JSONDecoder().decode(RenderShotProvenancePublicationV1.self,
-                from: Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: dataRoot)))
-            try RenderShotProvenanceValidatorV1.validate(value)
-            try PlanningValidation.require(value.project == projection.header.projectID && value.phase == "frames"
-                && Set(value.proofs.keys) == Set(manifest.shots.map(\.shotId)), "frames.provenancePublication")
+            let value = try provenancePublication(manifest, dataRoot: dataRoot)
+            try PlanningValidation.require(value.project == projection.header.projectID, "frames.provenancePublication")
             publication = value
         }
         for shot in manifest.shots {
-            guard let reference = publication?.proofs[shot.shotId] else { throw ProductionPlanningError.invalid("frames.hostProof") }
-            let url = try ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: dataRoot)
-            let proof = try JSONDecoder().decode(RenderShotProvenanceProofV1.self, from: Data(contentsOf: url))
-            try RenderShotProvenanceValidatorV1.validate(proof, artifactPath: reference.path, artifactSHA256: reference.sha256)
-            try PlanningValidation.require(proof.project == manifest.project && proof.phase == "frames"
-                && proof.shotID == shot.shotId && proof.frames == shot, "frames.provenanceTarget")
+            let proof = try provenance(of: shot, manifest: manifest, publication: publication, dataRoot: dataRoot)
             for frame in shot.frames {
                 let audit = try requireApprovableFrame(shotID: shot.shotId, role: frame.role, path: frame.path, style: style, dataRoot: dataRoot)
                 try PlanningValidation.require(proof.outputs.contains(.init(path: frame.path, sha256: audit.renderSha256)), "frames.provenanceImage")
@@ -77,8 +68,38 @@ public enum ProductionPlanFramesV1 {
         return manifest
     }
 
+    /// The host's proof that this shot's recorded frame is exactly these bytes, as Frames approval requires it.
+    public static func requireProvenance(shotID: String, path: String, sha256: String, dataRoot: URL) throws {
+        let manifest = try loadFramesManifest(dataRoot: dataRoot)
+        guard let shot = manifest.shot(shotID) else { throw ProductionPlanningError.invalid("frames.requiredShot") }
+        let proof = try provenance(of: shot, manifest: manifest, publication: provenancePublication(manifest, dataRoot: dataRoot),
+                                   dataRoot: dataRoot)
+        try PlanningValidation.require(proof.outputs.contains(.init(path: path, sha256: sha256)), "frames.provenanceImage")
+    }
+
+    private static func provenancePublication(_ manifest: FramesManifest, dataRoot: URL) throws -> RenderShotProvenancePublicationV1 {
+        let path = RenderShotProvenancePublicationV1.artifactPath(phase: "frames")
+        let value = try JSONDecoder().decode(RenderShotProvenancePublicationV1.self,
+            from: Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: dataRoot)))
+        try RenderShotProvenanceValidatorV1.validate(value)
+        try PlanningValidation.require(value.project == manifest.project && value.phase == "frames"
+            && Set(value.proofs.keys) == Set(manifest.shots.map(\.shotId)), "frames.provenancePublication")
+        return value
+    }
+
+    private static func provenance(of shot: ShotFrames, manifest: FramesManifest, publication: RenderShotProvenancePublicationV1?,
+                                   dataRoot: URL) throws -> RenderShotProvenanceProofV1 {
+        guard let reference = publication?.proofs[shot.shotId] else { throw ProductionPlanningError.invalid("frames.hostProof") }
+        let url = try ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: dataRoot)
+        let proof = try JSONDecoder().decode(RenderShotProvenanceProofV1.self, from: Data(contentsOf: url))
+        try RenderShotProvenanceValidatorV1.validate(proof, artifactPath: reference.path, artifactSHA256: reference.sha256)
+        try PlanningValidation.require(proof.project == manifest.project && proof.phase == "frames"
+            && proof.shotID == shot.shotId && proof.frames == shot, "frames.provenanceTarget")
+        return proof
+    }
+
     /// The checks one frame must pass for Frames approval: a readable image, its audit of exactly these bytes with every
-    /// standard check, no open finding and, with a project style, its current style review. Returns that audit.
+    /// standard check, the inspection it rests on, no open finding and, with a project style, its current style review.
     @discardableResult
     public static func requireApprovableFrame(shotID: String, role: String, path: String, style: ResolvedProductionStyleV1?,
                                               dataRoot: URL) throws -> FrameAudit {
@@ -93,6 +114,7 @@ public enum ProductionPlanFramesV1 {
             && audit.renderSha256 == digest && Set(standardAuditCheckKeys).isSubset(of: Set(audit.checks.keys))
             && ProjectLocalFile.resolve(audit.renderPath, dataRoot: dataRoot) == image, "frames.auditTarget")
         try FrameAuditAcceptanceStoreV1.requireResolved(audit: audit, dataRoot: dataRoot)
+        try FrameObservationStoreV1.requireObservation(of: audit, dataRoot: dataRoot)
         if let style { try FrameObservationStoreV1.requireStyleAudit(audit, style: style, dataRoot: dataRoot) }
         return audit
     }
@@ -126,6 +148,13 @@ public enum ProductionPlanFramesV1 {
                     kind.path(shotId: shot.shotId, role: frame.role, image: imageFile, sha256: image.sha256, dataRoot: dataRoot)
                 }
                 refs += try [image, ProductionPlanFilesV1.reference(file(.audit), dataRoot: dataRoot)]
+                if let audit = try loadFrameAudit(dataRoot: dataRoot, shotId: shot.shotId, role: frame.role, image: imageFile,
+                                                  sha256: image.sha256),
+                   let receipt = try FrameObservationStoreV1.requireObservation(of: audit, dataRoot: dataRoot) {
+                    refs += try FrameObservationStoreV1.artifactPaths(receipt.id).map {
+                        try ProductionPlanFilesV1.reference($0, dataRoot: dataRoot)
+                    }
+                }
                 for optional in [file(.acceptance), ResolvedProductionStyleV1.relativePath] {
                     if FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(optional).path) {
                         refs.append(try ProductionPlanFilesV1.reference(optional, dataRoot: dataRoot))

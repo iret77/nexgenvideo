@@ -139,6 +139,10 @@ enum PatternRecommendationsAcceptance {
                 driver.text("production.pattern.index." + result.id, in: window) == String(Int(score.rounded()))
                     && driver.text("production.pattern.library", in: window) != nil
             }
+            for value in ["production.pattern.library", "production.pattern.index." + result.id] {
+                try await driver.reveal(value, in: window)
+                try driver.visible([value], in: window)
+            }
             try driver.record("pattern visible provider values", fields: ["patternID": result.id,
                 "index": driver.text("production.pattern.index." + result.id, in: window) ?? "missing",
                 "confidenceCoverage": driver.text("production.pattern.confidence." + result.id, in: window) ?? "missing",
@@ -169,6 +173,15 @@ enum PatternRecommendationsAcceptance {
             let reason = "Use this language deliberately while retaining its stated limitations."
             if result.requiresDeliberateChoice {
                 try await driver.wait("empty deliberate choice disabled") { driver.state("production.pattern.confirm", in: window) == false }
+                for (index, warning) in result.warnings.enumerated() {
+                    let id = "production.pattern.warning.\(result.id).\(index)"
+                    try await driver.reveal(id, in: window)
+                    try driver.visible([id], in: window)
+                    guard driver.text(id, in: window) == PatternFitPresentation.readable(warning, in: result) else {
+                        throw GateBlocked("The deliberate choice hides or changes one of its warnings.")
+                    }
+                }
+                try driver.record("pattern visible warnings", fields: ["patternID": result.id, "warnings": result.warnings])
                 try await driver.fill("production.pattern.reason", value: reason, in: window, commitByTyping: true)
                 guard driver.state("production.pattern.confirm", in: window) == false else { throw GateBlocked("An unacknowledged warning was actionable.") }
                 try await driver.click("production.pattern.acknowledge", in: window)

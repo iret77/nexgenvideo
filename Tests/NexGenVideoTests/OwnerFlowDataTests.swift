@@ -51,7 +51,7 @@ struct OwnerFlowDataTests {
         let before = try OwnerFlowData.canonicalEvidence(dataRoot: context.dataRoot)
         let begin = ContinuousClock.now
         documentOpen = false
-        let reopened = try await OwnerFlowData.saveAndReopen(context, configure: { simulator.configure(editor: $0) },
+        let reopened = try await OwnerFlowData.saveAndReopen(context, agentService: offlineService, configure: { simulator.configure(editor: $0) },
             executor: { route.executor(editor: $0) })
         defer { reopened.document.close() }
         Self.recordDuration(variant, "reopen", since: begin)
@@ -70,11 +70,14 @@ struct OwnerFlowDataTests {
     private func startup(_ variant: OwnerFlowData.Variant, route: OwnerFlowData.Route) async throws -> (context: Context, startedAt: ContinuousClock.Instant) {
         let begin = ContinuousClock.now
         guard variant.isMusicvideo else {
-            return (try await ProductionPlanningAcceptanceFixture.makeScript(presentation: .editorSession,
+            return (try await ProductionPlanningAcceptanceFixture.makeScript(agentService: offlineService, presentation: .editorSession,
                 directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle, finalResolution: .res720p), begin)
         }
         return (try await CurrentMusicvideoFixture.makeScript(finalResolution: .res720p,
             makeExecutor: { route.executor(editor: $0) }, presentation: .editorSession,
-            directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle), begin)
+            directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle, agentService: offlineService), begin)
     }
+
+    /// The default service asks the selected AI for its status, which can reach the network.
+    private var offlineService: AgentService { AgentService(refreshBackendStatusOnInit: false) }
 }

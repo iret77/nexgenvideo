@@ -110,7 +110,8 @@ struct PromptLinterTests {
     }
 
     @Test("every mismatch with the shot names the passage and what to change", arguments: [
-        ("An aerial view of the roof.", "ms", "eye_level", "\"aerial view\" does not fit the planned camera height: eye level. Remove it"),
+        ("An aerial view of the roof.", "ms", "eye_level", "\"aerial view\" does not fit the planned camera height: eye level. "
+            + "Remove it, or change End camera height under Edit production settings… in the Shot List."),
         ("The roof from below.", "ms", "high", "\"from below\" does not fit the planned camera height: high. Remove it"),
         ("The roof from above.", "ms", "low", "\"from above\" does not fit the planned camera height: low. Remove it"),
         ("A close-up of the roof.", "wide", "eye_level", "\"close-up\" does not fit the planned wide framing. Remove it"),

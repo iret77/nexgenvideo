@@ -1,17 +1,27 @@
 """Bind native document navigation and Brief display to the retained artifact bytes."""
 import hashlib
 import json
+import re
 from production_frames_owner_evidence import read, visible_group
 
 
 MODELS = {"Frame images": "Nano Banana 3", "Reference images": "Nano Banana 3"}
 FINDINGS = ["The blue square needs a deliberate arrival.", "The ending needs a visible turn."]
 PREMISE = "Two contrasting compositions in light and shadow."
+SECTIONS = ["Red circle", "Blue square", "Final note"]
 
 
 def require(value, reason):
     if not value:
         raise ValueError(reason)
+
+
+def passage(body, label):
+    """The text under the one heading that names `label`, up to the next heading of any level."""
+    parts = re.split(r"(?m)^#{1,6} +(.+?)\s*$", body)
+    found = [text for title, text in zip(parts[1::2], parts[2::2]) if re.sub(r"\s*\([^)]*\)$", "", title) == label]
+    require(len(found) == 1, "The Treatment has no single passage " + label)
+    return found[0].replace("*", "")
 
 
 def validate(directory, expected_scale):
@@ -36,8 +46,8 @@ def validate(directory, expected_scale):
             and "> Keep the final image still." in body, "Full artifact lost")
     sections = result["sections"]
     require(result["premise"] == PREMISE and len(sections) == 3 and sections[1] == target
-            and all(line and line in body.replace("*", "") for line in sections),
-            "Section beat lines do not come from the Treatment")
+            and all(line and line in passage(body, label) for line, label in zip(sections, SECTIONS)),
+            "Section beat lines do not come from their own Treatment passages")
     require("frame_image_model: other" in brief and "frame_image_model_other: google/nano-banana-3" in brief,
             "Brief fixture lost its stored choices")
     final_passage = body.split("### Final note (0:12–0:16)", 1)[1]

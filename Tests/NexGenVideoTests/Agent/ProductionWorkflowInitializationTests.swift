@@ -228,15 +228,20 @@ struct ProductionWorkflowInitializationTests {
         let working = try #require(crashed.workingRoot)
         let gates = try Data(contentsOf: working.appendingPathComponent("pipeline/" + PipelineLayout.gatesFile))
 
-        let editor = startupEditor()
-        editor.projectURL = home
-        defer { editor.releaseWorkingCopy() }
+        let document = try await VideoProject.load(from: home, agentService: startupAgent())
+        document.makeWindowControllers()
+        defer { document.close() }
+        let editor = document.editorViewModel
         #expect(editor.recoveredUnsavedWork && editor.workingRoot == working)
         #expect(editor.declaredProductionContract == .current && editor.hasProductionPipeline)
         #expect(try Data(contentsOf: working.appendingPathComponent("pipeline/" + PipelineLayout.gatesFile)) == gates)
         _ = try ProjectPackGate.requireLiveMutation(projectURL: working, declaredPack: editor.declaredPluginName,
             declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
-        try ProjectWorkingCopy.persist(key: key, to: home)
+        editor.keepRecoveredWork()
+        let saveError: (any Error)? = await withCheckedContinuation { continuation in
+            document.save(to: home, ofType: VideoProject.typeIdentifier, for: .saveOperation) { continuation.resume(returning: $0) }
+        }
+        #expect(saveError == nil)
         #expect(ProjectPluginSettings.productionContractResolution(projectURL: home) == .bound(.current))
         let savedRoot = try #require(DataRootResolver.dataRoot(of: home))
         try PhaseContractRuntime.requireInitializedWorkflowState(dataRoot: savedRoot, workflow: .core(.current))
@@ -448,9 +453,39 @@ struct ProductionWorkflowInitializationTests {
         #expect(DataRootResolver.dataRoot(of: working) == nil)
     }
 
+    @Test @MainActor func startWaitsForARunningExport() async throws {
+        let home = try plainPackage()
+        let output = home.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".ngv")
+        defer { try? FileManager.default.removeItem(at: home); try? FileManager.default.removeItem(at: output) }
+        let editor = startupEditor()
+        editor.projectURL = home
+        defer { editor.releaseWorkingCopy() }
+        await ExportCoordinator.acquireExport()
+        var gateHeld = true
+        defer { if gateHeld { ExportCoordinator.endExport() } }
+        let job = try await ExportQueue.shared.enqueueProjectPackage(editor: editor, outputURL: output)
+        #expect(!job.status.isTerminal)
+        editor.startProduction()
+        await editor.waitForProductionStartup()
+        #expect(editor.mediaPanelToast?.message.contains("Finish the current export first") == true)
+        #expect(!editor.productionStarting && !editor.hasProductionPipeline)
+        let working = try #require(editor.workingRoot)
+        #expect(!FileManager.default.fileExists(atPath: working.appendingPathComponent(DataRootResolver.pipelineDirname).path))
+        ExportCoordinator.endExport()
+        gateHeld = false
+        #expect(await ExportQueue.shared.waitForCompletion(jobID: job.id)?.status == .completed)
+        editor.startProduction()
+        await editor.waitForProductionStartup()
+        #expect(editor.hasProductionPipeline)
+    }
+
+    @MainActor private func startupAgent() -> AgentService {
+        AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,
+            runtimeReadinessOverride: { .upstream("The startup unit fixture does not launch an agent runtime.") })
+    }
+
     @MainActor private func startupEditor() -> EditorViewModel {
-        EditorViewModel(agentService: AgentService(backend: .claudeCode, refreshBackendStatusOnInit: false,
-            runtimeReadinessOverride: { .upstream("The startup unit fixture does not launch an agent runtime.") }))
+        EditorViewModel(agentService: startupAgent())
     }
 
     private func plainPackage(exportedBefore: Bool = false) throws -> URL {

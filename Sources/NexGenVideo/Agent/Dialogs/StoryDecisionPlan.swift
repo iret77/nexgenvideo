@@ -37,7 +37,13 @@ struct StoryDecisionPlan: Codable, Equatable, Sendable {
     private static let dialogID = "story-decision-"
 
     /// True for what the chat keeps of an answer on this card.
-    static func isAnswer(_ selection: AgentChoiceRecord.Selection) -> Bool { selection.subject?.hasPrefix("dialog:" + dialogID) == true }
+    /// A card opened before 0.8.1 has a plain ID, so only its question keys tell it apart.
+    static func isAnswer(_ selection: AgentChoiceRecord.Selection) -> Bool {
+        guard let subject = selection.subject, subject.hasPrefix("dialog:") else { return false }
+        let id = subject.dropFirst("dialog:".count)
+        return id.hasPrefix(dialogID)
+            || UUID(uuidString: String(id)) != nil && selection.questionKey?.wholeMatch(of: /content-\d+/) != nil
+    }
 
     var dialog: AgentDialog {
         func title(_ question: Question) -> String { String(localized: "What should “\(question.name)” show?") }

@@ -11,7 +11,7 @@
     },
     {
       "path": "application-contracts.json",
-      "sha256": "d55a0f7ab85c629b064ee9fca76ca93946e043bc391b0ff022a49bb7932e1dda"
+      "sha256": "d35c6e06861a97345953f67fcaebd90eaaa38e9a5ee49ea484821759140a2adc"
     },
     {
       "path": "blueprint-bindings.md",
@@ -107,7 +107,7 @@
     },
     {
       "path": "coverage.md",
-      "sha256": "d0ac87374f4b20a1c31f9b4c372baa4042471605f91d484ff14ab06093fe30d5"
+      "sha256": "4b43d10242978baf51619246a2f5624abdcd3777179f19446e32e607bdaf6f19"
     },
     {
       "path": "formats/future-packs.spec.md",

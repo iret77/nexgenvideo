@@ -31,11 +31,13 @@ struct TimelineRangeSource: Sendable {
         }
     }
 
+    static let staleText = "The cut in this timeline range changed. Prepare the request again."
+
     /// Why the rendered range no longer shows the current cut, nil while it does.
     @MainActor
     func staleReason(editor: EditorViewModel) -> String? {
         guard editor.workingRoot == home, Picture(of: frames, editor: editor) == picture else {
-            return "The cut in this timeline range changed. Prepare the request again."
+            return Self.staleText
         }
         return nil
     }
@@ -87,7 +89,7 @@ struct TimelineRangeSource: Sendable {
     }
 
     /// Everything the range shows: its visible clips and the files behind them. Sound, markers and other frames stay out.
-    private struct Picture: Equatable, Sendable {
+    struct Picture: Equatable, Sendable {
         private struct File: Equatable, Sendable {
             let url: URL?
             let size: Int?

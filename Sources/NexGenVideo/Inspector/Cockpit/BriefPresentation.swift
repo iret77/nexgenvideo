@@ -1,4 +1,5 @@
 import Foundation
+import NexGenEngine
 
 enum BriefPresentation {
     static func choice(_ value: String) -> String {
@@ -30,13 +31,30 @@ enum BriefPresentation {
         values.compactMap { choice($0, other: other) }.joined(separator: ", ")
     }
 
-    static func editingDisplay(_ raw: String, other: String? = nil) -> String {
-        choice(raw, other: other) ?? ""
+    /// What the Mission field holds: a listed mission's stored value, or the user's own words exactly as recorded.
+    static func missionDraft(_ mission: String, other: String?) -> String {
+        mission == Mission.other.rawValue ? other ?? "" : mission
     }
 
-    static func editedValue(_ display: String, original: String, other: String? = nil) -> String {
-        display == editingDisplay(original, other: other) ? original : display
+    static func missionDisplay(_ draft: String) -> String {
+        listedMissions.contains(draft) ? choice(draft) : draft
     }
+
+    /// The draft for typed text; showing a name never changes it.
+    static func editedMission(_ text: String, current: String) -> String {
+        if text == missionDisplay(current) { return current }
+        return listedMissions.first { choice($0) == text } ?? text
+    }
+
+    /// The changed Brief fields of a Mission edit: a listed mission, the detail alone, or both when the mission becomes the user's own.
+    static func missionEdits(_ draft: String, mission: String, other: String?) -> [(field: String, value: String)] {
+        if draft == missionDraft(mission, other: other) { return [] }
+        if draft.isEmpty || listedMissions.contains(draft) { return [("mission", draft)] }
+        if mission == Mission.other.rawValue { return [("mission_other", draft)] }
+        return [("mission", Mission.other.rawValue), ("mission_other", draft)]
+    }
+
+    private static let listedMissions = Mission.allCases.filter { $0 != .other }.map(\.rawValue)
 
     static func nonempty(_ value: String?) -> String? {
         guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }

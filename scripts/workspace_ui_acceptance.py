@@ -15,7 +15,7 @@ from manual_generation_extended_evidence import domain_states, manual_generation
 from app_nle_owner_evidence import app_nle_owner_evidence
 from media_browser_owner_evidence import media_browser_owner_evidence
 from generation_recovery_acceptance import generation_recovery_evidence, run_generation_recovery
-from export_owner_evidence import export_formats_evidence, export_recovery_evidence, film_delivery_evidence
+from export_owner_evidence import export_formats_evidence, export_recovery_evidence
 from filmflow_owner_evidence import filmflow_owner_evidence
 from export_recovery_acceptance import run_export_recovery
 
@@ -67,8 +67,8 @@ def sha256_string(value):
     return isinstance(value, str) and len(value) == 64 and all(char in "0123456789abcdef" for char in value)
 
 
-def owner_planning_evidence(row, generated):
-    """True only when the owner film's native planning, reopen and (for generated shots) generation records prove each step."""
+def owner_planning_evidence(row):
+    """True only when the owner film's native planning and reopen records prove each step."""
     def ints(*values):
         return all(type(value) is int for value in values)
     try:
@@ -106,25 +106,13 @@ def owner_planning_evidence(row, generated):
             or not all(sha256_string(single["native pre-render inspection"].get(key)) for key in ("fingerprint", "reviewEvidenceSHA256"))):
             return False
         sketches, ranges = states.get("native sketch assignment", []), states.get("native source range", [])
-        automatic = states.get("automatic Storyboard sketch through actual tools", []) if generated else []
-        assigned = [sketch.get("momentID") for sketch in sketches + automatic]
+        assigned = [sketch.get("momentID") for sketch in sketches]
         if (not sketches or len(set(assigned)) != len(assigned) or not set(moment_ids) <= set(assigned)
             or not all(sha256_string(sketch.get("imageSHA256")) and sha256_string(sketch.get("sourceSHA256")) for sketch in sketches)
             or not ranges or len({item.get("shotID") for item in ranges}) != len(ranges)
             or not all(isinstance(item.get("shotID"), str) and sha256_string(item.get("sha256")) and item.get("startTicks") == 0
                        and type(item.get("durationTicks")) is int and item["durationTicks"] > 0 for item in ranges)):
             return False
-        if generated:
-            references = states.get("native shot reference", [])
-            generations = states.get("real HTTP generation approved natively", [])
-            if (not references or not all(isinstance(item.get("shotID"), str) and isinstance(item.get("assetID"), str)
-                                          and sha256_string(item.get("sha256")) for item in references)
-                or not generations or not all(isinstance(item.get("takeID"), str) and item["takeID"]
-                    and all(sha256_string(item.get(key)) for key in ("outputSHA256", "promptSHA256"))
-                    and type(item.get("providerRequests")) is int and item["providerRequests"] > 0 for item in generations)
-                or len(states.get("native whole-take selection", [])) < 1
-                or len(states.get("native reviewed range selected and inserted", [])) < 1):
-                return False
         return True
     except (KeyError, TypeError, AttributeError):
         return False
@@ -1072,230 +1060,6 @@ def frames_owner_evidence(rows, output, scale):
     return valid, [str(Path(name) / image) for image in row.get("nativeEvidence", {}).get("screenshots", [])] if valid else []
 
 
-def owner_evidence(rows, output, scale, kind, performance=False):
-    event = "production-v2-performance" if performance else "production-v2-owner"
-    candidates = [row for row in rows if row.get("event") == event and row.get("workflow") == kind]
-    case = "performance" if performance else "filmreview" if kind == "musicvideo" else "corefilmreview"
-    complete = [row for row in rows if row.get("event") == "completed" and row.get("case") == case]
-    if (len(candidates) != 1 or len(complete) != 1 or complete[0].get("scale") != scale
-        or any(row.get("event") == "failed" for row in rows)):
-        return False, []
-    row = candidates[0]
-    name = f"scale-{round(scale * 100)}-owner-v2-{kind}" + ("-performance" if performance else "")
-    directory = output / name
-    from production_frames_owner_evidence import validate_auto_sketches
-    if not validate_auto_sketches(row.get("nativeEvidence", {}), directory):
-        return False, []
-    if kind == "core":
-        from production_technical_owner_evidence import validate as validate_technical
-        if not validate_technical(row.get("nativeEvidence", {}), directory):
-            return False, []
-    from production_take_repair_evidence import validate as validate_repair
-    if not validate_repair(row.get("nativeEvidence", {}), directory):
-        return False, []
-    intake_images = []
-    if kind == "core":
-        from core_startup_owner_evidence import validate as validate_core_startup
-        try:
-            intake_images += validate_core_startup(directory, row, scale)
-        except (KeyError, TypeError, ValueError, OSError, AttributeError):
-            return False, []
-    if kind == "musicvideo":
-        from musicvideo_intake_evidence import validate as validate_intake
-        from native_new_musicvideo_evidence import validate as validate_new_musicvideo
-        try:
-            intake_images = ["startup/" + image for image in validate_new_musicvideo(directory / "startup", row.get("startup", {}), scale)]
-            intake_images += ["startup/" + image for image in validate_intake(directory / "startup", row.get("startup", {}))]
-            from playback_reanalysis_evidence import validate as validate_playback_reanalysis
-            analysis_gates = [dict(gate) for gate in row.get("nativeGateApprovals", []) if gate.get("phase") == "analysis"]
-            if len(analysis_gates) != 1:
-                return False, []
-            gate_images = analysis_gates[0].get("screenshots")
-            if not isinstance(gate_images, list) or len(gate_images) != 3:
-                return False, []
-            local_images = []
-            for image in gate_images:
-                if not isinstance(image, str) or not image.startswith("startup/"):
-                    return False, []
-                local = image.removeprefix("startup/")
-                if not local or Path(local).name != local or local in (".", "..") or "\\" in local:
-                    return False, []
-                local_images.append(local)
-            analysis_gates[0]["screenshots"] = local_images
-            intake_images += ["startup/" + image for image in validate_playback_reanalysis(directory / "startup", analysis_gates, scale)]
-        except (KeyError, TypeError, ValueError, OSError, AttributeError):
-            return False, []
-        from pattern_recommendations_evidence import validate as validate_patterns
-        if row.get("patternEvidenceDirectory") != "patterns":
-            return False, []
-        try:
-            validate_patterns(directory / "patterns")
-        except (KeyError, TypeError, ValueError, OSError, AttributeError):
-            return False, []
-    if (row.get("scale") != scale or row.get("evidenceDirectory") != name
-        or row.get("phases") != (MUSICVIDEO_V2_PHASES if kind == "musicvideo" else CORE_V2_PHASES)
-        or row.get("viewport") != {"width": 960, "height": 640, "textScale": scale}
-        or row.get("executionFixture") != "mixed_generated_imported"
-        or not owner_planning_evidence(row, generated=True)
-        or not valid_v2_gates(row.get("nativeGateApprovals"), kind)):
-        return False, []
-    canonical = row.get("canonicalSHA256", {})
-    delivery = row.get("delivery", {})
-    decoded = delivery.get("decodedMedia", {})
-    native = row.get("nativeEvidence", {})
-    interactions = native.get("interactions", [])
-    if (not canonical or not all(sha256_string(value) for value in canonical.values())
-        or not film_delivery_evidence(directory, delivery)
-        or not all(sha256_string(delivery.get(key)) for key in ("reviewFilmSHA256", "styleFingerprint", "outputSHA256", "posterSHA256"))
-        or delivery.get("styleFindingCount", 0) < 1 or not delivery.get("reviewedBoundaries")
-        or decoded.get("verifiedShots", 0) < 2 or decoded.get("verifiedFrames") != 3 * decoded.get("verifiedShots", 0)
-        or decoded.get("verifiedAudioClips", 0) < 1 or decoded.get("decodedAudioSamples", 0) < 48_000
-        or decoded.get("audioCorrelation", 0) < 0.98 or decoded.get("audioRMS", 0) <= 0.001
-        or not isinstance(interactions, list) or not all(isinstance(value, dict) for value in interactions)):
-        return False, []
-    pointers = {item.get("id") for item in interactions if item.get("kind") == "pointer"}
-    required_controls = {"script.scene.apply", "storyboard.edit.apply", "storyboard.undo", "storyboard.redo",
-                         "storyboard.native-sketch.confirm", "animatic.play", "storyboard.view", "render-review.record-native", "generation-batch.approve",
-                         "take.record-pass", "take.save", "take.use", "take.range.play", "take.range.save", "take.range.add",
-                         "take.repair.save", "take.repair.continue", "production.assembly.keep", "production.assembly.rebuild",
-                         "production.assembly.build", "sequence.build", "sequence.play", "sequence.pause", "sequence.whole",
-                         "sequence.inspect-boundary", "sequence.record", "style.begin", "style.record",
-                         "export.start", "export.artwork.frame", "export.artwork.remove", "export.qc.recheck"}
-    states = {item.get("label"): item.get("evidence", {}) for item in interactions if item.get("kind") == "verified-state"}
-    expected_states = {"native Script revision", "multiple moments with native Undo and Redo", "native shot reference",
-                       "native sketch assignment", "two moments within one shot", "native source range", "native Shot Planning Undo and Redo",
-                       "reference-only Frames contract", "native pre-render inspection", "inspected direction bound to submission", "real HTTP generation approved natively",
-                       "native take repair stop and rescue", "native assembly drift keep cancel rebuild",
-                       "native whole-take selection", "native reviewed range selected and inserted", "native production assembly",
-                       "complete native film playback", "complete native take playback", "complete compiled direction inspected",
-                       "native timeline style", "native delivery byte changes rejected", "actual exported movie and poster"}
-    rebuild_decisions = []
-    for index, item in enumerate(interactions):
-        if item.get("kind") == "pointer" and item.get("id") == "production.assembly.rebuild":
-            dialog = next((row for row in interactions[index + 1:] if row.get("kind") == "verified-state"
-                           and row.get("label") == "native-dialog-pointer"), {})
-            rebuild_decisions.append(dialog.get("evidence", {}).get("title"))
-    # Projects with cut checks decide every cut in its own row instead of confirming all boundaries at once.
-    cuts_decided = any(value == "sequence.adjacent" or str(value).startswith("sequence.cut.verdict.") for value in pointers)
-    if (not required_controls.issubset(pointers) or not cuts_decided or not expected_states.issubset(states)
-        or rebuild_decisions != ["Cancel", "Rebuild production cut"]
-        or states["native delivery byte changes rejected"] != delivery.get("outputChangeRejection")
-        or states["reference-only Frames contract"].get("generatedFrameClaim") is not False
-        or states["reference-only Frames contract"].get("requiredFrameRoles") != []
-        or not states["native reviewed range selected and inserted"].get("reviewID")
-        or states["native reviewed range selected and inserted"].get("selectedRangeIDAfterUndo") != states["native reviewed range selected and inserted"]["reviewID"]
-        or states["native whole-take selection"].get("passes") != ["identity", "continuity", "timing", "camera", "audio", "style"]
-        or states["native whole-take selection"].get("rejectedSelectionBlocked") is not True
-        or states["complete native take playback"].get("input") != "nativePointer"
-        or not sha256_string(states["inspected direction bound to submission"].get("promptSHA256"))
-        or states["inspected direction bound to submission"].get("promptSHA256") != states["complete compiled direction inspected"].get("textSHA256")
-        or not sha256_string(states["inspected direction bound to submission"].get("reviewFingerprint"))
-        or states["inspected direction bound to submission"].get("reviewFingerprint") != states["native pre-render inspection"].get("fingerprint")
-        or not any(item.get("kind") == "save-panel" and item.get("exactURLVerified") is True for item in interactions)
-        or not any(item.get("kind") == "visible-group" and item.get("frames") for item in interactions)):
-        return False, []
-    animatic = states["two moments within one shot"]
-    if (not all(animatic.get(key) is True for key in ("playingWhenLeaving", "stoppedAfterLeaving", "playbackDetached"))
-        or any(type(animatic.get(key)) is not int for key in ("stoppedTick", "endTick"))
-        or not 0 <= animatic["stoppedTick"] < animatic["endTick"]
-        or [item.get("id") for item in interactions if item.get("kind") == "pointer"
-            and item.get("id") in ("animatic.play", "storyboard.view")] != ["animatic.play", "storyboard.view"]
-        or not any(name.endswith("animatic-left-stopped.png") for name in native.get("screenshots", []))):
-        return False, []
-    repair, drift = states["native take repair stop and rescue"], states["native assembly drift keep cancel rebuild"]
-    if (not all(repair.get(key) is True for key in ("invalidLimitBlocked", "staleContinuationBlocked", "actualGenerationGuardBlocked"))
-        or not all(sha256_string(repair.get(key)) for key in ("stopSHA256", "rescueSHA256", "reviewSHA256"))
-        or repair["stopSHA256"] == repair["rescueSHA256"]
-        or any(type(repair.get(key)) is not int for key in ("providerRequestsBefore", "providerRequestsAfter", "spendEventsBefore", "spendEventsAfter"))
-        or repair["providerRequestsBefore"] != repair["providerRequestsAfter"] or repair["spendEventsBefore"] != repair["spendEventsAfter"]
-        or not all(drift.get(key) is True for key in ("keepPreservedTimeline", "cancelPreservedTimeline", "rebuildRestoredPlan", "gatesUnchanged"))
-        or drift.get("editedOpacity") != 0.5 or not drift.get("editedClipID")
-        or len(set(drift.get("rebuiltClipIDs", []))) < 2):
-        return False, []
-    for key in ("owner-v2-film.mp4", "owner-v2-film.poster.png", "owner-v2-film-review.json", "owner-v2-delivery.json",
-                "owner-v2-finished-evidence.json", native.get("progress")):
-        if evidence_file(directory, key) is None:
-            return False, []
-    movie = evidence_file(directory, delivery.get("movie"))
-    if movie is None or hashlib.sha256(movie.read_bytes()).hexdigest() != delivery["outputSHA256"]:
-        return False, []
-    poster = directory / "owner-v2-film.poster.png"
-    if hashlib.sha256(poster.read_bytes()).hexdigest() != delivery["posterSHA256"]:
-        return False, []
-    try:
-        attempt = json.loads((directory / "owner-v2-delivery.json").read_text())
-        review_path = directory / "owner-v2-film-review.json"
-        review = json.loads(review_path.read_text())
-        finished = json.loads((directory / "owner-v2-finished-evidence.json").read_text())
-        if (attempt.get("schema") != "delivery-attempt/v1" or attempt.get("status") != "succeeded"
-            or attempt.get("output_sha256") != delivery["outputSHA256"]
-            or attempt.get("output_byte_count") != movie.stat().st_size
-            or attempt.get("probe_qc", {}).get("passed") is not True
-            or finished["schema"] != "production-finished-evidence/v1"
-            or not sha256_string(finished["timelineSHA256"])
-            or finished["timelineSHA256"] != attempt["finished_timeline_sha256"]
-            or finished["review"]["path"] != "reviews/sequence/current.v2.json"
-            or finished["review"]["sha256"] != hashlib.sha256(review_path.read_bytes()).hexdigest()
-            or attempt.get("finished_timeline_sha256") != review.get("timeline", {}).get("sha256")
-            or review.get("schema") != "production-sequence-review/v2"
-            or review.get("wholePlaybackCompleted") is not True or review.get("adjacentPairCompleted") is not True
-            or review.get("cutFrames") != delivery["reviewedBoundaries"]
-            or review.get("reel", {}).get("sha256") != delivery["reviewFilmSHA256"]
-            or canonical.get("reviews/sequence/current.v2.json") != hashlib.sha256(review_path.read_bytes()).hexdigest()
-            or len(review.get("findings", [])) != len(delivery["reviewedBoundaries"]) + 1):
-            return False, []
-    except (KeyError, OSError, ValueError, TypeError, AttributeError):
-        return False, []
-    if kind == "musicvideo":
-        cover = row.get("cover", {})
-        from production_picture_finishing_evidence import validate as validate_picture_finishing
-        try:
-            validate_picture_finishing(native, directory, delivery, review, attempt)
-        except (KeyError, TypeError, ValueError, OSError, AttributeError):
-            return False, []
-        from production_cover_owner_evidence import validate as validate_cover
-        if not validate_cover(native, directory, cover):
-            return False, []
-        if (not all(cover.get(key) is True for key in ("nativeCoverEntry", "nativeFormatSubjectModel", "nativeCoverSpendApproval",
-                "actualCoverDownloadedAndPreviewed", "nativeKeepDecision", "typographyExplicitlyDeclined", "pipelineUnchanged"))
-            or not sha256_string(cover.get("sha256")) or "native optional cover completed" not in states
-            or not {"export.cover.start", "agent.dialog.confirm"}.issubset(pointers)
-            or not {"native additional Music Video audio", "native Music Video audio preserved by assembly", "original Music Video song occurs once", "actual Music Video visual arc compiled"}.issubset(states)
-            or states.get("actual Music Video visual arc compiled", {}).get("providerPromptMatched") is not True
-            or not all(states.get("actual Music Video visual arc compiled", {}).get(key) for key in ("sectionID", "visualFunction", "changeExplanation"))
-            or not sha256_string(states.get("actual Music Video visual arc compiled", {}).get("compiledSHA256"))
-            or decoded.get("verifiedAudioClips", 0) < 2):
-            return False, []
-    try:
-        from production_bible_entity_evidence import validate as validate_bible_entities
-        validate_bible_entities(native, directory)
-    except (KeyError, TypeError, ValueError, OSError, AttributeError, ImportError):
-        return False, []
-    from production_object_context_evidence import validate_owner as validate_object_context
-    try:
-        context_entries = validate_object_context(directory / "object-context", row, expected_scale=scale)
-        context_images = [str(Path("object-context") / f"object-context-{int(entry['scale'] * 100)}" / image)
-            for entry in context_entries for image in entry["screenshots"]]
-    except (KeyError, TypeError, ValueError, OSError, AttributeError):
-        return False, []
-    images = native.get("screenshots", []) + [image for gate in row["nativeGateApprovals"] for image in gate.get("screenshots", [])] + intake_images + context_images
-    if not images or len(images) != len(set(images)):
-        return False, []
-    for image in images:
-        path = evidence_file(directory, image)
-        if path is None or path.stat().st_size <= 1000 or not path.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"):
-            return False, []
-    return True, [str(Path(name) / image) for image in images]
-
-
-def filmreview_evidence(rows, output, scale):
-    return owner_evidence(rows, output, scale, "musicvideo")
-
-
-def corefilmreview_evidence(rows, output, scale):
-    return owner_evidence(rows, output, scale, "core")
-
-
 def performance_role_evidence(rows, output, scale):
     from production_performance_role_evidence import validate
     candidates = [row for row in rows if row.get("event") == "production-performance-roles"]
@@ -1313,15 +1077,6 @@ def performance_role_evidence(rows, output, scale):
         return False, []
     images = evidence["native"]["screenshots"] + evidence["reopenedNative"]["screenshots"]
     return True, [str(Path(name) / image) for image in images]
-
-
-def performance_evidence(rows, output, scale):
-    from production_performance_evidence import validate
-    valid, images = owner_evidence(rows, output, scale, "musicvideo", performance=True)
-    if not valid:
-        return False, []
-    row = next(row for row in rows if row.get("event") == "production-v2-performance")
-    return (True, images) if validate(row, output / row["evidenceDirectory"], evidence_file, sha256_string) else (False, [])
 
 
 def activity_evidence(rows, output, scale):

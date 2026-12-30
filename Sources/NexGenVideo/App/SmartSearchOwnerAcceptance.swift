@@ -33,6 +33,7 @@ enum SmartSearchOwnerAcceptance {
               AppTheme.Typography.validatedScale(scale) == scale,
               let mode = env["NGV_SMART_SEARCH_MODE"], ["cold", "warm"].contains(mode) else { exit(1) }
         let output = URL(fileURLWithPath: path, isDirectory: true)
+        NativeAcceptanceStallGuard.ownProcess()
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         app.mainMenu = MainMenuBuilder.buildMenu()

@@ -66,9 +66,27 @@ struct BriefImageModelBinding: Equatable, Sendable {
             $0.id.lowercased() == key || ModelCatalog.deriveLogicalId($0.id).lowercased() == key
                 || (allowDisplayName && $0.displayName.lowercased() == key)
         }
-        guard let match = matches.first else { return (nil, "\(value) is not in the live model catalog.") }
-        guard matches.count == 1 else { return (nil, "\(value) matches multiple image models in the live catalog.") }
+        guard let match = matches.first else { return (nil, notInCatalog(value, models)) }
+        guard matches.count == 1 else { return (nil, ambiguity(readableName(of: value, in: models), matches)) }
         return (match, nil)
+    }
+
+    private static func ambiguity(_ name: String, _ matches: [ImageModelConfig]) -> String {
+        let providers = matches.map { match in
+            Set((match.entry.offers ?? ProviderManifest.defaultOffers(forModelId: match.id)).map(\.provider.displayName))
+        }
+        let names = Set(providers).count > 1 ? providers.reduce(into: Set<String>()) { $0.formUnion($1) }.sorted() : []
+        return "Several choices match \(name)" + (names.isEmpty ? "" : " (\(names.joined(separator: ", ")))")
+            + ". Choose a model for this image."
+    }
+
+    /// The catalog's name for a stored brief value, or the one model knowledge gives it while the entry is absent.
+    static func readableName(of value: String, in models: [ImageModelConfig]) -> String {
+        let id = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let model = models.first(where: { $0.id == id }) { return model.displayName }
+        guard !id.isEmpty, !id.contains(where: \.isWhitespace) else { return id }
+        let identity = ModelKnowledgeStore.shared.identity(endpointID: id, displayName: nil, groupKey: nil)
+        return [identity.familyName, identity.generation, identity.variantLabel].compactMap { $0 }.joined(separator: " ")
     }
 
     /// Host catalog id behind a brief value; nil for `other`, which names its model in a separate field.
@@ -94,10 +112,18 @@ struct BriefImageModelBinding: Equatable, Sendable {
         catalogModelID.flatMap { id in models.first { $0.id == id } }
     }
 
+    func modelName(in models: [ImageModelConfig]) -> String {
+        Self.readableName(of: catalogModelID ?? briefValue, in: models)
+    }
+
+    private static func notInCatalog(_ value: String, _ models: [ImageModelConfig]) -> String {
+        "\(readableName(of: value, in: models)) is not in the live model catalog."
+    }
+
     func unmappedReason(in models: [ImageModelConfig]) -> String? {
         if let lookupFailure { return lookupFailure }
-        guard catalogModelID == nil else {
-            return liveModel(in: models) == nil ? "\(briefValue) is not in the live model catalog." : nil
+        if let catalogModelID {
+            return liveModel(in: models) == nil ? Self.notInCatalog(catalogModelID, models) : nil
         }
         return "The brief names no specific model."
     }

@@ -30,6 +30,15 @@ struct TakeTilePresentationTests {
         #expect(groups.map { $0.items.map(\.id) } == [["z2", "z1"], ["a1"], ["old-2"], ["old-10"]])
     }
 
+    @Test func aListOfTakesKeepsTheOrderAndTheShotNamesOfTheTiles() {
+        let same = "2026-01-02T10:00:00Z"
+        let listed = TakeTilePresentation.listed(TakeTilePresentation.shotGroups([
+            recording("old-a", "olda", at: same), recording("one", "a", at: same), recording("two", "a", at: same), recording("old-b", "oldb", at: same)],
+            recording: { $0 }, shotNumber: { $0.shotID == "a" ? 1 : nil }, unplannedTitle: { _ in "Previous plan shot" }))
+        #expect(listed.map(\.item.id) == ["two", "one", "old-a", "old-b"])
+        #expect(listed.map(\.shot) == ["Shot 1", "Shot 1", "Previous plan shot", "Previous plan shot (2)"])
+    }
+
     @Test func aSelectionOfAnotherTakeIsNotReadAsThisTakesRange() throws {
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }
@@ -129,6 +138,30 @@ struct VideoStillTests {
         }
     }
 
+    @Test func aRangePastTheLastPictureIsRefusedAlsoWhenTheSoundRunsLonger() async throws {
+        let picture = try await FixtureVideo.write(scenes: [.init(rgb: (255, 0, 0), seconds: 2)], fps: 10, size: 160)
+        let sound = AVFoundationAudioDecoderTests.tempURL("wav"), film = AVFoundationAudioDecoderTests.tempURL("mov")
+        defer { for file in [picture, sound, film] { try? FileManager.default.removeItem(at: file) } }
+        try AVFoundationAudioDecoderTests.writeTone(to: sound, seconds: 4, sr: 48_000, channels: 1)
+        let composition = AVMutableComposition()
+        for (url, type) in [(picture, AVMediaType.video), (sound, .audio)] {
+            let asset = AVURLAsset(url: url)
+            let source = try #require(try await asset.loadTracks(withMediaType: type).first)
+            let track = try #require(composition.addMutableTrack(withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid))
+            try track.insertTimeRange(try await source.load(.timeRange), of: source, at: .zero)
+        }
+        let session = try #require(AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough))
+        try await session.export(to: film, as: .mov)
+        func request(end: Int64) throws -> VideoStill.Request {
+            .init(dataRoot: film.deletingLastPathComponent(), path: film.lastPathComponent, sha256: try FileDigest.sha256(of: film),
+                startValue: 10, startTimescale: 10, endValue: end)
+        }
+        await #expect(throws: (any Error).self) { _ = try await VideoStill.load(request(end: 30)) }
+        #expect(try await VideoStill.load(request(end: 20)).seconds > 3.9)
+        // Now the picture comes from the cache.
+        await #expect(throws: (any Error).self) { _ = try await VideoStill.load(request(end: 30)) }
+    }
+
     @Test func aCachedStillIsNotShownForChangedOrUnreadableBytes() async throws {
         let url = try await FixtureVideo.write(scenes: [.init(rgb: (255, 0, 0), seconds: 1)], fps: 10, size: 160)
         let replacement = try await FixtureVideo.write(scenes: [.init(rgb: (0, 0, 255), seconds: 1)], fps: 10, size: 160)
@@ -206,6 +239,17 @@ struct FilmTileLayoutTests {
             #expect(short > width / 2)
             #expect(abs(height(title: String(repeating: "Previous plan shot ", count: 8), scale: scale, width: width) - short) <= AppTheme.BorderWidth.thin)
             #expect(abs(height(title: "Take 1", picture: .image(portrait), scale: scale, width: width) - short) <= AppTheme.BorderWidth.thin)
+        }
+    }
+
+    @Test func aTakeNumberAndItsLengthFitWholeSideBySideInTheNarrowestColumn() throws {
+        for scale in [AppTheme.Typography.standardScale, AppTheme.Typography.largestScale] {
+            let host = NSHostingView(rootView: FilmTileLine(title: "Take 12", time: try #require(FilmTileView.duration(12.5)))
+                .environment(\.interfaceScale, scale))
+            host.layoutSubtreeIfNeeded()
+            let needed = host.fittingSize.width
+            #expect(needed > 0)
+            #expect(needed <= AppTheme.MediaPanel.thumbnailLarge * scale, "The tile's line needs \(needed) pt.")
         }
     }
 

@@ -55,6 +55,11 @@ struct CoreProductionKnowledgeTests {
         for phase in ["project_init", "render"] {
             #expect(throws: (any Error).self, "\(phase)") { try context(pinned.root, phase) }
         }
+        for (content, state) in [(nil, "is missing"), ("{}", "cannot be read")] as [(String?, String)] {
+            try content.map { try Data($0.utf8).write(to: pinned.root.appendingPathComponent(ProductionKnowledgePinV1.filename)) }
+            let error = #expect(throws: ToolError.self) { try PipelineProductionKnowledgeContext.revision(dataRoot: pinned.root) }
+            #expect(error?.message.contains("\(ProductionKnowledgePinV1.filename) \(state)") == true)
+        }
     }
 
     @Test func theProjectModelAndTheBriefDecideTheConditionalReads() throws {
@@ -88,5 +93,30 @@ struct CoreProductionKnowledgeTests {
 
         try ProductionPlanningAcceptanceFixture.pin(.v3_6_0, dataRoot: pinned.root)
         #expect(try !context(pinned.root, "frames").contains(neighbour))
+    }
+
+    @Test func theContextNamesOnlyTheChaptersOfTheRecordedTechnique() throws {
+        let pinned = try project(brief: brief()), other = try project(brief: brief())
+        defer { for made in [pinned, other] { try? FileManager.default.removeItem(at: made.home) } }
+        let blocks = "video-prompting-45cad1eb4005", spine = "video-prompting-2754d80e7b56", medium = "style-control-229b9a58a150"
+        let undecided = try context(pinned.root, "render")
+        for id in [blocks, spine, medium] { #expect(undecided.contains(id), "\(id)") }
+
+        try ProductionTechniqueStoreV1.record(technique: .masterStyleBlock, status: .assumed, recommended: .masterStyleBlock,
+            reason: "The look is a physical medium.", phase: "treatment", answer: nil, dataRoot: pinned.root)
+        for phase in ["shot_planning", "render", "render_review"] {
+            let text = try context(pinned.root, phase)
+            #expect(!text.contains(blocks), "\(phase)")
+            #expect(!text.contains(spine), "\(phase)")
+        }
+        #expect(try context(pinned.root, "render").contains(medium))
+
+        try ProductionTechniqueStoreV1.record(technique: .blockStructure, status: .assumed, recommended: .blockStructure,
+            reason: "Several explicit controls.", phase: "treatment", answer: nil, dataRoot: other.root)
+        let render = try context(other.root, "render")
+        #expect(render.contains(blocks))
+        #expect(!render.contains(spine))
+        #expect(!render.contains(medium))
+        #expect(try context(other.root, "frames").contains(medium))
     }
 }

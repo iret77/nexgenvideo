@@ -8,7 +8,6 @@ struct AgentDecisionHistoryView: View {
     var approvedPhases: Set<String> = []
     var phaseGlyphs: [String: PhaseStatusGlyph.State] = [:]
     var currentPhase: String? = nil
-    var onShowPhase: ((String) -> Void)? = nil
     var onShowModelSettings: (() -> Void)? = nil
     @Environment(EditorViewModel.self) private var editor
     @State private var techniques: [ProductionTechniqueDecisionV1] = []
@@ -60,8 +59,9 @@ struct AgentDecisionHistoryView: View {
         let projection = DecisionHistoryProjection(messages: messages, techniques: techniques)
         let phases = phaseOrder + projection.answers.compactMap(\.phase).filter { !phaseOrder.contains($0) }
         let ordered = phases.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-        let others = ordered.filter { phase in
-            phase != currentPhase && (approvedPhases.contains(phase) || projection.answers.contains { $0.phase == phase })
+        let approved = ordered.filter { $0 != currentPhase && approvedPhases.contains($0) }
+        let open = ordered.filter { phase in
+            phase != currentPhase && !approvedPhases.contains(phase) && projection.answers.contains { $0.phase == phase }
         }
         return ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
@@ -71,16 +71,15 @@ struct AgentDecisionHistoryView: View {
                 if let currentPhase, ordered.contains(currentPhase) {
                     phaseGroup(currentPhase, answers: projection.answers.filter { $0.phase == currentPhase })
                 }
-                if others.contains(where: approvedPhases.contains) { InspectorSectionLabel(title: String(localized: "Approved")) }
-                ForEach(others, id: \.self) { phase in
+                ForEach(open, id: \.self) { phase in
                     phaseGroup(phase, answers: projection.answers.filter { $0.phase == phase })
                 }
-                let legacy = projection.answers.filter { $0.phase == nil }
-                if !legacy.isEmpty {
-                    InspectorSectionLabel(title: String(localized: "Earlier in this session"))
-                    let columns = factColumns(legacy)
-                    answerList(legacy, columns: columns)
+                if !approved.isEmpty { InspectorSectionLabel(title: String(localized: "Approved")) }
+                ForEach(approved, id: \.self) { phase in
+                    phaseGroup(phase, answers: projection.answers.filter { $0.phase == phase })
                 }
+                looseGroup(String(localized: "Other decisions"), projection.answers.filter { $0.phase == nil && !$0.isEarlier })
+                looseGroup(String(localized: "Earlier in this session"), projection.answers.filter { $0.phase == nil && $0.isEarlier })
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .padding(AppTheme.ActivityPanel.cardInset)
@@ -103,6 +102,26 @@ struct AgentDecisionHistoryView: View {
         }
     }
 
+    @ViewBuilder private func looseGroup(_ title: String, _ answers: [DecisionHistoryProjection.Answer]) -> some View {
+        if !answers.isEmpty {
+            InspectorSectionLabel(title: title)
+            answerList(answers, columns: factColumns(answers))
+        }
+    }
+
+    /// Two lines of the user's words; opening it shows all of them.
+    private func quote(_ text: String, probe: String? = nil) -> some View {
+        DisclosureSection(probe: probe) {
+            if let probe {
+                Text(text).textSelection(.enabled).reviewAcceptanceProbe(probe + ".text", text: text)
+            } else {
+                Text(text).textSelection(.enabled)
+            }
+        } label: {
+            Text(verbatim: "“\(text)”").lineLimit(2).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     private func answerList(_ answers: [DecisionHistoryProjection.Answer], columns: AgentResultFactColumns) -> some View {
         ForEach(answers) { answer in
             if answer.id != answers.first?.id { AgentCardHairline() }
@@ -112,7 +131,7 @@ struct AgentDecisionHistoryView: View {
 
     private func fact(_ answer: DecisionHistoryProjection.Answer) -> AgentResultSummary.Fact {
         .init(kind: .note, label: answer.label, value: answer.value, state: .info,
-            note: answer.scope == "oneOff" ? String(localized: "For this generation only") : answer.reason)
+            note: answer.reason)
     }
 
     private func factColumns(_ answers: [DecisionHistoryProjection.Answer]) -> AgentResultFactColumns {
@@ -123,29 +142,25 @@ struct AgentDecisionHistoryView: View {
                                          columns: AgentResultFactColumns) -> some View {
         if !answer.values.isEmpty || answer.userText != nil {
             AgentResultFactRow(fact: fact(answer), columns: columns, stacked: columns.stacks(width: width),
-                probe: "agent.decision.answer.\(answer.id)")
+                probe: "agent.decision.answer.\(answer.id)", recordedNote: answer.recordedReason)
             if let text = answer.userText, !text.isEmpty {
-                DisclosureSection("“\(String(text.prefix(100)))”", probe: "agent.decision.words.\(answer.id)") {
-                    Text(text).textSelection(.enabled)
-                        .reviewAcceptanceProbe("agent.decision.words.\(answer.id).text", text: text)
-                }
+                quote(text, probe: "agent.decision.words.\(answer.id)")
             }
             if !answer.history.isEmpty {
                 DisclosureSection("Changed \(answer.history.count + 1)× · show history") {
                     ForEach(Array(answer.history.enumerated()), id: \.offset) { _, text in Text(text) }
                 }
             }
-            if answer.canEdit, let phase = answer.phase, let onShowPhase {
-                Button("Edit \(answer.label)") {
-                    if answer.editsProjectModel { onShowModelSettings?() } else { onShowPhase(phase) }
-                }.buttonStyle(.inlineAction())
+            if answer.canEdit, let onShowModelSettings {
+                Button("Edit \(answer.label)", action: onShowModelSettings).buttonStyle(.inlineAction())
             }
             ForEach(Array(answer.userNotes.enumerated()), id: \.offset) { _, text in
-                DisclosureSection("“\(String(text.prefix(100)))”") { Text(text).textSelection(.enabled) }
+                quote(text)
             }
         }
         if !answer.materials.isEmpty {
-            DisclosureSection("Materials · \(answer.materials.count) items") {
+            let count = answer.materials.count
+            DisclosureSection(count == 1 ? String(localized: "Materials · 1 item") : String(localized: "Materials · \(count) items")) {
                 ForEach(Array(answer.materials.enumerated()), id: \.offset) { _, item in
                     Text(DecisionHistoryProjection.line(item)).textSelection(.enabled)
                         .help(item.attachmentNames.joined(separator: ", "))

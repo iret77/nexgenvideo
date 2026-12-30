@@ -134,6 +134,82 @@ struct ProductionShotListTests {
         #expect(planning == pictures)
     }
 
+    private static func choose(_ momentID: String, shotID: String, index: Int,
+                               in context: ProductionPlanningAcceptanceFixture.Context) async throws -> StoryboardBundleSnapshot {
+        let board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false)
+        let image = FileManager.default.temporaryDirectory.appendingPathComponent("Sketch-\(UUID().uuidString).png")
+        try ProductionPlanningAcceptanceFixture.imageBytes(index: index).write(to: image)
+        defer { try? FileManager.default.removeItem(at: image) }
+        return try await PipelineStoryboardEditor.attachImage(from: image, shotID: shotID, momentID: momentID,
+            expectedFingerprint: board.fingerprint, editor: context.editor)
+    }
+
+    @Test func aShotWithSeveralMomentsShowsTheSketchOfItsFirst() async throws {
+        typealias Fixture = ProductionPlanningAcceptanceFixture
+        let context = try await Fixture.makeScript(presentation: .editorSession)
+        defer { context.document.close() }
+        try await Fixture.approve("script", in: context)
+        let shot = try #require(try await Fixture.writeStoryboard(in: context, momentsPerShot: 2).timing.shots.first)
+        #expect(shot.moments.map(\.id) == ["moment-1", "moment-1-2"])
+        _ = try await Self.choose("moment-1-2", shotID: shot.id, index: 1, in: context)
+        let board = try await Self.choose("moment-1", shotID: shot.id, index: 0, in: context)
+        let moments = try #require(board.timing.shots.first).moments
+        let first = try #require(moments[0].asset?.image), second = try #require(moments[1].asset?.image)
+        #expect(first.sha256 != second.sha256)
+        guard case .sketch(let picture)? = ProductionPlanPresentation.storyboardPictures(board, dataRoot: context.dataRoot)[shot.id] else {
+            Issue.record("No sketch"); return
+        }
+        #expect(picture.sha256 == first.sha256)
+    }
+
+    @Test func aLaterSketchReplacesTheStoryboardsOwnAndDamageMarksOnlyItsShot() async throws {
+        let context = try await ProductionPlanningAcceptanceFixture.makePromotion(presentation: .editorSession)
+        defer { context.document.close() }
+        let root = context.dataRoot
+        func pictures(_ snapshot: ProductionPlanPresentation.Snapshot) -> [String: ProductionShotPicture] {
+            ProductionPlanPresentation.pictures(snapshot, framesApproved: false, dataRoot: root)
+        }
+        let planned = try #require(try ProductionPlanPresentation.load(dataRoot: root))
+        #expect(!planned.needsRepair)
+        let shots = planned.storyboard.timing.shots
+        try #require(shots.count == 2)
+        let own = try #require(shots[0].moments.first?.asset?.image)
+        let assigned = try #require(try await Self.choose("moment-1", shotID: shots[0].id, index: 1, in: context)
+            .timing.shots[0].moments.first?.asset?.image)
+        #expect(assigned.sha256 != own.sha256)
+        let current = try #require(try ProductionPlanPresentation.load(dataRoot: root))
+        guard case .sketch(let later)? = pictures(current)[shots[0].id] else { Issue.record("No sketch"); return }
+        #expect(later.sha256 == assigned.sha256)
+
+        // The other shot's sketch proof changes on disk: the list stays, only that shot is marked, and strict reads still refuse the plan.
+        let damaged = try #require(shots[1].moments.first?.asset?.proof)
+        let original = try Data(contentsOf: root.appendingPathComponent(damaged.path))
+        try Data("changed".utf8).write(to: root.appendingPathComponent(damaged.path))
+        let marked = try #require(try ProductionPlanPresentation.load(dataRoot: root))
+        #expect(marked.needsRepair)
+        #expect(marked.inventory.shots.filter { !$0.problems.isEmpty }.map(\.shotID) == [shots[1].id])
+        let shown = pictures(marked)
+        #expect(shown[shots[0].id] == .sketch(later))
+        #expect(shown[shots[1].id]?.content == .unavailable)
+        #expect(throws: (any Error).self) { try PipelineProductionPlanReadStore.inventory(dataRoot: root) }
+        try original.write(to: root.appendingPathComponent(damaged.path))
+
+        // Saved inputs of one shot are its own problem, the Bible is everybody's.
+        let inputs = root.appendingPathComponent(ShotPlanningPromotionV1.inputTemplatePath(shotID: shots[0].id,
+            revision: planned.projection.header.revision))
+        let template = try Data(contentsOf: inputs)
+        try Data("{}".utf8).write(to: inputs)
+        #expect(try ProductionPlanPresentation.load(dataRoot: root)?.inventory.shots.filter { !$0.problems.isEmpty }.map(\.shotID) == [shots[0].id])
+        try template.write(to: inputs)
+        try FileManager.default.removeItem(at: root.appendingPathComponent(PipelineLayout.bibleFile))
+        #expect(throws: (any Error).self) { try ProductionPlanPresentation.load(dataRoot: root) }
+    }
+
+    @Test func importedFootageHasASourceLengthInsteadOfAGeneratedOne() {
+        #expect(ProductionPlanPresentation.nativeLengthLabel(.imported) == "Source length")
+        #expect(ProductionPlanPresentation.nativeLengthLabel(.aiEnhanced) == "Generated duration")
+    }
+
     @Test func onlyAFrameOrSketchOpensInTheImageViewer() throws {
         let home = URL(fileURLWithPath: "/fixture"), root = home.appendingPathComponent("data")
         let still = ProductionPicture(root: root, path: "sketch.png", sha256: "s")
@@ -242,6 +318,21 @@ struct ProductionShotListTests {
         }
         picture.range = .init(timebase: Self.timebase, startTicks: 240, durationTicks: 24)
         await #expect(throws: (any Error).self) { _ = try await ProductionPictureLoader.load(picture, maxPixels: 640) }
+    }
+
+    @Test func aRequiredLengthNeverShowsLowerThanItIs() {
+        #expect(ProductionPlanPresentation.minimumDuration(1.004) == "1.01 s")
+        #expect(ProductionPlanPresentation.minimumDuration(2) == "2 s")
+        #expect(ProductionPlanPresentation.minimumDuration(4.1) == "4.1 s")
+    }
+
+    @Test func anUnknownModelNeverShowsItsIdentifier() {
+        func name(_ displayName: String, loaded: Bool) -> String? {
+            ProductionPlanPresentation.modelName("vendor/model-1", displayName: displayName, catalogLoaded: loaded)
+        }
+        #expect(name("Model One", loaded: true) == "Model One")
+        #expect(name("vendor/model-1", loaded: true) == "Model no longer available")
+        #expect(name("vendor/model-1", loaded: false) == nil)
     }
 
     @Test func helpAndVoiceOverNameThePictureAndTheConsequence() throws {

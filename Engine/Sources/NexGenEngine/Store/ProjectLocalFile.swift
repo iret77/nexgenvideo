@@ -21,6 +21,13 @@ extension ProjectLocalFileError: LocalizedError {
     }
 }
 
+/// Separate from ProjectLocalFileError, whose cases packs are compiled against.
+public struct ProjectLocalDirectoryError: LocalizedError, Sendable, Equatable {
+    public let path: String
+
+    public var errorDescription: String? { "'\(path)' must be a folder in this project, but a file is in its place." }
+}
+
 public enum ProjectLocalFile {
     public static func ensureDirectory(
         _ relativePath: String,
@@ -64,7 +71,7 @@ public enum ProjectLocalFile {
                 throw ProjectLocalFileError.symbolicLink(relativePath)
             }
             guard values.isDirectory == true else {
-                throw ProjectLocalFileError.missingOrNonRegularFile(relativePath)
+                throw ProjectLocalDirectoryError(path: relativePath)
             }
         }
         return current

@@ -221,6 +221,7 @@ enum GenericNLEAcceptance {
             guard let restoredWindow = reopened.windowControllers.first?.window else {
                 throw GateBlocked("The reopened editing window is unavailable.")
             }
+            let reopenedPackageTimeline = try Data(contentsOf: package.appendingPathComponent(Project.timelineFilename))
             reopened.showWindows()
             restoredWindow.setContentSize(requestedViewport)
             restoredWindow.makeKeyAndOrderFront(nil)
@@ -231,8 +232,15 @@ enum GenericNLEAcceptance {
                 try await workspace(.production, editor: reopenedEditor, window: restoredWindow, driver: driver)
             }
             let titleBar = try await titleBarChrome(editor: reopenedEditor, window: restoredWindow, driver: driver)
+            guard reopenedEditor.timeline == finished, DataRootResolver.dataRoot(of: reopenedHome) == nil,
+                  reopenedEditor.declaredPluginBinding == nil else {
+                throw GateBlocked("Visiting Production changed or enrolled the plain editing project.")
+            }
             reopened.close(); reopenedClosed = true
             let originalPackageTimeline = try Data(contentsOf: package.appendingPathComponent(Project.timelineFilename))
+            guard originalPackageTimeline == reopenedPackageTimeline else {
+                throw GateBlocked("Visiting Production rewrote the saved plain editing project.")
+            }
             lut["legacyRecovery"] = try await NativeLUTRecoveryAcceptance.run(savedProject: package,
                 replacement: directory.appendingPathComponent("second-look/Look.cube"), output: output, scale: scale)
             guard try Data(contentsOf: package.appendingPathComponent(Project.timelineFilename)) == originalPackageTimeline else {
@@ -453,8 +461,8 @@ enum GenericNLEAcceptance {
                                       mouseButton: .left) else { throw GateBlocked("The native drag event is unavailable.") }
             event.setIntegerValueField(.eventSourceUserData, value: tag)
             event.setIntegerValueField(.mouseEventClickState, value: 1)
-            event.setIntegerValueField(.mouseEventDeltaX, value: Int64(point.x - previous.x))
-            event.setIntegerValueField(.mouseEventDeltaY, value: Int64(point.y - previous.y))
+            event.setIntegerValueField(.mouseEventDeltaX, value: Int64((point.x - previous.x).rounded()))
+            event.setIntegerValueField(.mouseEventDeltaY, value: Int64((point.y - previous.y).rounded()))
             event.post(tap: .cghidEventTap)
             pressed = type != .leftMouseUp
             previous = point

@@ -16,9 +16,36 @@ final class StoryPanelDrafts {
     var editedMode = ""
     var seededBrief: BriefData?
     var isSeeded = false
+    private(set) var sentEdits: SentEdits?
     var playbackRange = PlaybackRangeDraft()
     /// The treatment document on screen; nil while the Treatment workspace is closed.
     var shownTreatment: ShownTreatment?
+
+    /// Brief edits the agent is applying. They return to the form when its turn ends without a new Brief.
+    struct SentEdits: Equatable {
+        let mission: String
+        let platform: String
+        let aspect: String
+        let mode: String
+        let base: BriefData
+    }
+
+    func send(brief: BriefData) {
+        sentEdits = SentEdits(mission: editedMission, platform: editedPlatform, aspect: editedAspect,
+            mode: editedMode, base: brief)
+        discard(brief: brief)
+    }
+
+    func settleSentEdits(brief: BriefData?) {
+        guard let sent = sentEdits, let brief else { return }
+        sentEdits = nil
+        // A written Brief carries the edits, and newer edits in the form go first.
+        guard brief == sent.base, command(against: brief) == nil else { return }
+        editedMission = sent.mission
+        editedPlatform = sent.platform
+        editedAspect = sent.aspect
+        editedMode = sent.mode
+    }
 
     struct ShownTreatment: Equatable {
         /// Nil until a treatment is read.
@@ -295,7 +322,11 @@ struct StoryPanelView: View {
     private func productionRows(_ brief: BriefData) -> [BriefRow] {
         var rows: [BriefRow] = [.editableMenu("Mode", $drafts.editedMode, projectModeOptions)]
         func catalogName(_ value: String?) -> String? {
-            value.map { BriefImageModelBinding.catalogMatch($0, in: ImageModelConfig.allModels).model?.displayName ?? $0 }
+            value.map { value in
+                let models = ImageModelConfig.allModels
+                return BriefImageModelBinding.catalogMatch(value, in: models).model?.displayName
+                    ?? BriefImageModelBinding.readableName(of: value, in: models)
+            }
         }
         Self.add(&rows, "Frame images", modelName(brief.frameImageModel, other: catalogName(brief.frameImageModelOther)))
         Self.add(&rows, "Reference images", modelName(brief.bibleImageModel, other: catalogName(brief.bibleImageModelOther)))
@@ -396,10 +427,9 @@ struct StoryPanelView: View {
 
     private var missionDisplay: Binding<String> {
         Binding(get: {
-            BriefPresentation.editingDisplay(drafts.editedMission, other: drafts.seededBrief?.missionOther)
+            BriefPresentation.missionDisplay(drafts.editedMission)
         }, set: { value in
-            drafts.editedMission = BriefPresentation.editedValue(value, original: drafts.seededBrief?.mission ?? "",
-                other: drafts.seededBrief?.missionOther)
+            drafts.editedMission = BriefPresentation.editedMission(value, current: drafts.editedMission)
         })
     }
 
@@ -416,9 +446,7 @@ struct StoryPanelView: View {
             let imageID = FrameImageModel(rawValue: id).flatMap(BriefImageModelBinding.catalogModelID)
             let internalID = catalog.internalByLogical[id] ?? imageID ?? id
             if catalog.byId[internalID] != nil { return ModelRegistry.displayName(for: internalID) }
-            if id == "per_shot" { return String(localized: "Choose per shot") }
-            let identity = ModelKnowledgeStore.shared.identity(endpointID: internalID, displayName: nil, groupKey: nil)
-            return [identity.familyName, identity.generation, identity.variantLabel].compactMap { $0 }.joined(separator: " ")
+            return BriefImageModelBinding.readableName(of: internalID, in: [])
         }
     }
 
@@ -431,7 +459,7 @@ struct StoryPanelView: View {
             drafts.editedMission = ""; drafts.editedPlatform = ""; drafts.editedAspect = ""; drafts.editedMode = ""
             return
         }
-        drafts.editedMission = brief.mission
+        drafts.editedMission = BriefPresentation.missionDraft(brief.mission, other: brief.missionOther)
         drafts.editedPlatform = brief.targetPlatform
         drafts.editedAspect = brief.aspectRatio
         drafts.editedMode = brief.projectMode
@@ -764,7 +792,7 @@ struct TreatmentSummaryView: View {
             HStack(alignment: .top, spacing: AppTheme.Spacing.xl) {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
                     storyList(summary)
-                    fullTreatment(data, summary: summary)
+                    fullTreatment(data)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 mediaColumn(summary: summary, cast: cast).frame(width: side, alignment: .leading)
@@ -773,7 +801,7 @@ struct TreatmentSummaryView: View {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
                 storyList(summary)
                 if hasMedia { mediaColumn(summary: summary, cast: cast) }
-                fullTreatment(data, summary: summary)
+                fullTreatment(data)
             }
         }
     }
@@ -792,12 +820,12 @@ struct TreatmentSummaryView: View {
         }
     }
 
-    private func fullTreatment(_ data: TreatmentData, summary: TreatmentSummary) -> some View {
+    private func fullTreatment(_ data: TreatmentData) -> some View {
         DisclosureSection("Full treatment", probe: "treatment.full", isExpanded: Binding(
             get: { expandedVersion == data.version },
             set: { expandedVersion = $0 ? data.version : nil })) {
-            MarkdownDocumentView(text: data.bodyMarkdown, lead: summary.premise,
-                                 report: data.review ?? TreatmentReviewData(findings: [], sections: []),
+            MarkdownDocumentView(text: data.bodyMarkdown, lead: data.premise,
+                                 report: data.review ?? TreatmentReviewData(),
                                  sections: materials.analysis?.sections ?? [], probePrefix: "treatment.document",
                                  stripsInternalMarkers: true)
         }
@@ -890,7 +918,9 @@ extension StoryPanelDrafts {
 
     func command(against brief: BriefData) -> String? {
         var clauses: [String] = []
-        if editedMission != brief.mission { clauses.append("mission → \"\(editedMission)\"") }
+        for edit in BriefPresentation.missionEdits(editedMission, mission: brief.mission, other: brief.missionOther) {
+            clauses.append("\(edit.field) → \"\(edit.value)\"")
+        }
         if editedPlatform != brief.targetPlatform { clauses.append("target_platform → \"\(editedPlatform)\"") }
         if editedAspect != brief.aspectRatio { clauses.append("aspect_ratio → \"\(editedAspect)\"") }
         if editedMode != brief.projectMode { clauses.append("project_mode → \"\(editedMode)\"") }
@@ -899,7 +929,7 @@ extension StoryPanelDrafts {
     }
 
     func discard(brief: BriefData) {
-        editedMission = brief.mission; editedPlatform = brief.targetPlatform
+        editedMission = BriefPresentation.missionDraft(brief.mission, other: brief.missionOther); editedPlatform = brief.targetPlatform
         editedAspect = brief.aspectRatio; editedMode = brief.projectMode
         seededBrief = brief
     }

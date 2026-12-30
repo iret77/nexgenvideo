@@ -272,7 +272,7 @@ jobs:
           NGV_HDR_QC_OUTPUT_DIR: ${{ runner.temp }}/hdr-export-qc
         run: |
           python3 scripts/run_macos_tests.py --cache-path "$NGV_SWIFTPM_CACHE_PATH" \
-            --scope app-swift-testing --filter HDRExportTests \
+            --scope app-swift-testing --filter '^NexGenVideoTests\.HDRExportTests(?:/|$)' \
             --evidence "$RUNNER_TEMP/hdr-export-qc/hosted-suite"
 
       - name: Upload HDR export QC evidence

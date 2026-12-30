@@ -145,9 +145,17 @@ struct WrapLayoutGeometryTests {
         let centred = WrapLayoutGeometry.arrange(sizes: sizes, maxWidth: 110, spacing: 6, trailingLastItem: true)
         let top = WrapLayoutGeometry.arrange(sizes: sizes, maxWidth: 110, spacing: 6, topAligned: true)
         #expect(centred.origins.map(\.y) == [0, 5, 38, 34])
-        #expect(centred.origins.map(\.x) == [0, 66, 0, 66])
+        #expect(centred.origins.map(\.x) == [0, 66, 0, 70])
         #expect(top.origins.map(\.y) == [0, 0, 34, 34])
-        #expect(centred.size == top.size)
+        #expect(centred.size == CGSize(width: 110, height: top.size.height))
+    }
+
+    @Test("A primary action that wraps to a row of its own stays on the trailing edge")
+    func wrappedTrailingItemStaysTrailing() {
+        let wrapped = WrapLayoutGeometry.arrange(sizes: [CGSize(width: 280, height: 12), CGSize(width: 60, height: 28)],
+                                                 maxWidth: 300, spacing: 6, trailingLastItem: true)
+        #expect(wrapped.origins == [CGPoint(x: 0, y: 0), CGPoint(x: 240, y: 18)])
+        #expect(wrapped.size == CGSize(width: 300, height: 46))
     }
 
     @Test func toolbarKeepsEveryGroupInsideNarrowAndWidePanes() {

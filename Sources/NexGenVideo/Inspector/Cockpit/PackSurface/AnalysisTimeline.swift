@@ -45,12 +45,21 @@ struct AnalysisTimeRuler: View {
     let height: CGFloat
     var position: Double = 0
     var onAdjust: ((Double) -> Void)? = nil
+    /// Steps by song section instead of seconds; true moves forward.
+    var onStep: ((Bool) -> Void)? = nil
 
     private static let accessibilityStep: Double = 5
 
     @ViewBuilder
     var body: some View {
-        if let onAdjust {
+        if let onStep {
+            ruler
+                .accessibilityLabel("Song section")
+                .accessibilityValue("\(PackSurfaceFormat.mmss(position)) of \(PackSurfaceFormat.mmss(scale.duration))")
+                .accessibilityAdjustableAction { direction in
+                    if direction == .increment { onStep(true) } else if direction == .decrement { onStep(false) }
+                }
+        } else if let onAdjust {
             ruler
                 .accessibilityLabel("Playhead")
                 .accessibilityValue("\(PackSurfaceFormat.mmss(position)) of \(PackSurfaceFormat.mmss(scale.duration))")

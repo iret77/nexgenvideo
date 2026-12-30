@@ -36,6 +36,13 @@ struct ExportWorkspaceView: View {
         VStack(spacing: AppTheme.Spacing.none) {
             HStack {
                 Text("Exports").interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                if !jobs.isEmpty {
+                    Text("\(jobs.count)")
+                        .monospacedDigit()
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                        .accessibilityLabel(jobs.count == 1 ? Text("1 export") : Text("\(jobs.count) exports"))
+                        .reviewAcceptanceProbe("export.count", text: String(jobs.count))
+                }
                 Spacer(minLength: AppTheme.Spacing.none)
             }
             .padding(.horizontal, AppTheme.Spacing.md)
@@ -83,7 +90,7 @@ struct ExportWorkspaceView: View {
     private func jobCard(_ job: ExportJob) -> some View {
         let isSelected = selected?.id == job.id, isOpen = detailsID == job.id && isSelected
         return ExportJobCard(job: job, selected: isSelected, checkFailure: checkFailures[job.id],
-            canRetry: queue.canRetry(jobID: job.id),
+            canRetry: queue.canRetry(jobID: job.id), verification: verificationRevision,
             showsDetails: Binding(get: { detailsID == job.id && selected?.id == job.id }, set: { open in
                 detailsID = open ? job.id : nil
                 if open { selectedID = job.id }

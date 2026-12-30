@@ -119,6 +119,14 @@ struct ProductionCutChecksTests {
         let tracks = [Fixtures.videoTrack(clips: [photo]), Fixtures.videoTrack(clips: [first, second])]
         #expect(visible(tracks, opaqueImages: ["photo"]).cuts(in: 0..<120).map(\.cutFrame) == [40, 80])
         #expect(visible(tracks).cuts(in: 0..<120).map(\.cutFrame) == [60])
+        func turned(_ degrees: Double, scale: Double = 1) -> [Int] {
+            var still = photo
+            still.transform = Transform(width: scale, height: scale, rotation: degrees)
+            return visible([Fixtures.videoTrack(clips: [still]), tracks[1]], opaqueImages: ["photo"]).cuts(in: 0..<120).map(\.cutFrame)
+        }
+        #expect(turned(180) == [40, 80])
+        #expect(turned(30) == [60])
+        #expect(turned(30, scale: 2) == [40, 80])
 
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Still \(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -433,6 +441,24 @@ struct ProductionCutChecksTests {
         #expect(rebuilt.cuts.map(\.verdict) == [.reject] && rebuilt.cuts.first?.observation == "The circle jumps back.")
         await #expect(throws: GateBlocked.self) { try await save(rebuilt, .clear, "The circle jumps back.") }
         try await save(rebuilt, .clear, "The jump back starts the second pass.")
+        try requireCurrent()
+
+        // A rejection survives the loss of its cut check file and an older head that is put back.
+        let headURL = root.appendingPathComponent(try PipelineProductionSequenceReviewStore.inputHeadPath(film.input.fingerprint))
+        let currentURL = root.appendingPathComponent(ProductionSequenceReviewV2.relativePath)
+        let clearedHead = try Data(contentsOf: headURL), clearedReview = try Data(contentsOf: currentURL)
+        let before = try records()
+        try await save(rebuilt, .reject, "The circle flickers.")
+        #expect(throws: GateBlocked.self) { try requireCurrent() }
+        for name in try records().subtracting(before) { try Data("damaged".utf8).write(to: archive.appendingPathComponent(name)) }
+        #expect(try await PipelineProductionSequenceReviewStore.capture(editor: editor).cuts.map(\.observation) == ["The circle flickers."])
+        try clearedHead.write(to: headURL)
+        try clearedReview.write(to: currentURL)
+        #expect(throws: GateBlocked.self) { try requireCurrent() }
+        let restored = try await PipelineProductionSequenceReviewStore.capture(editor: editor)
+        #expect(restored.cuts.map(\.verdict) == [.reject])
+        await #expect(throws: GateBlocked.self) { try await save(restored, .clear, "The circle flickers.") }
+        try await save(restored, .clear, "The flicker is the light passing by.")
         try requireCurrent()
 
         // An export is final only under the review it was made with.

@@ -80,8 +80,8 @@ The original-App `bpy` diagnostic below uses the current harness commit instead.
 
 For `externalgui`, `interface_scale` selects `all`, `1`, `1.25`, or `1.5`. For
 `settings`, `settings_scope` selects all cases or one existing case such as
-`settings125`. Every case uses the same app artifact. It updates from the newest published
-Music Video pack this engine contract accepts. When there is none, it updates from the pack the
+`settings125`. Every case uses the same app artifact. It updates from the newest Music Video pack
+in the published catalog that this engine contract accepts. When there is none, it updates from the pack the
 app producer built from the same source under a lower version, and `pack-pair.json` records
 `"baselineOrigin": "built from source"`. The newest published pack with an older contract must be
 refused. Smart Search keeps
@@ -216,7 +216,8 @@ drivers that product code calls outside an acceptance switch (the switches and p
 `WorkspaceUIAcceptance`, `MusicvideoHostFlowAcceptance` and `GenericNLEAcceptance`, the launch
 switches of the Settings and Smart Search drivers, and the gate writer's planning
 diagnostics) count as product; `test_product_fingerprint.py` fails when product code reaches
-another driver or a bundling script reaches an unlisted file. The UI run records the fingerprint in
+another driver, directly or through a driver member it uses, or a bundling script reaches an
+unlisted file. The UI run records the fingerprint in
 its qualification artifact; the gate recomputes it from git for the run's commit and for the
 candidate and accepts a section only when the recorded, the recomputed and the candidate's values
 agree. A version bump changes `Info.plist` and therefore the fingerprint, so the UI run follows it.
@@ -242,8 +243,11 @@ ZIP, pack, four symbol bundles and bpy receipt with a source-bound manifest, and
 packages them. Its manifest names the separately sealed tests instead of embedding
 them. The Ubuntu `candidate-seal` job accepts the candidate only when both jobs passed
 for the same source; acceptance, pending markers and publication require the seal.
+An artifact-only image is uploaded as `…-artifact-only-unsealed` for three days; `sealed-image`
+hands it out under the name `…-artifact-only` once the seal names exactly its bytes.
 A continuation restores the signed build in `release` instead of building it; the
-seal then takes the test result of the run that built it. Because `release-tests` is
+seal then takes the test result of the run that built it, including retained tests that run had
+bound to its signed build. Because `release-tests` is
 skipped there, `release` builds the file dialog client, so every image run holds exactly
 one. The acceptance of a continued internal image reads the signed build proof and the
 tests from the run named by `signedManifestRunID`, checked again for source, branch,
@@ -316,6 +320,7 @@ compiler flags locate and exercise the built products. No phase retries a failur
 Each phase retains original console output and exit status. Engine and App JSON
 records bind discovered opaque test IDs to actual starts, ends and run completion;
 executed functions must belong to the intended source module. App execution also
+runs serially in every debug run, filtered or not, because native tests share input focus. It
 requires the owned host receipt, successful ABI result, active AppKit main loop
 and healthy original event stream. Full-suite output still requires two genuine
 XCTest and two genuine Swift Testing completions. Neither exit zero nor an ABI
@@ -377,7 +382,8 @@ after the app artifact is uploaded. An empty filter skips this step. The build j
 exports `app_ready` only after a successful upload with an artifact ID. Native
 acceptance downloads that exact artifact from the same run even if the later unit
 step fails; the unit failure still fails the workflow. A failed or missing upload
-cannot start native acceptance.
+cannot start native acceptance. App artifacts are downloaded with resume: a transfer without
+progress for three minutes, or a dropped connection, continues from the bytes already received.
 
 The optional `acceptance_scope=filmreview` repeats only the mixed Musicvideo film
 case at 100%, 125% and 150%, plus the separate generation pointer/keyboard review.
@@ -423,8 +429,7 @@ verification record.
 
 The manual Native Acceptance Probes workflow checks native details on `macrunner`
 without assembling the app: the zoom shortcuts in the image viewer and the editor, the
-generation review across a catalog change and the reopen question (`viewer-shortcuts`), or a reviewed test selection against its sealed original run
-(`release-test-plan`). It does not replace the full workspace acceptance.
+generation review across a catalog change and the reopen question (`viewer-shortcuts`). It does not replace the full workspace acceptance.
 
 ## Release metadata
 
@@ -487,14 +492,14 @@ image 45, signed check 20 minutes), and its execution time against the recorded 
 stage over budget or more than 20 % slower is reported as a failing `CI time budget (<stage>)` check
 run that names the jobs, steps and queue waits that grew. A stage or signed-check kind without a
 recorded baseline, and a run without any stage job, are reported the same way. The measuring job
-itself stays green: the verified PR source proof requires a successful PR Checks run, and the
-internal test carry-over accepts only `acceptance-pending` as a failed job of an image run. If the
+itself stays green: the verified PR source proof requires a successful PR Checks run, and the scene
+history check accepts only `acceptance-pending` as a failed job of an image run. If the
 check run cannot be published after three attempts, the job reports that as an error annotation. A
 fork PR's token cannot create check runs, so there the measuring job's own exit status is the verdict.
 
 A baseline changes only in a reviewed PR that names why: record it from the new optimized run with
 `python3 scripts/ci_time_budget.py record --stage <stage> [--variant <kind>] --run-id <id> --reason "<why>"`
-and replace the stage's entry.
+and replace the stage's entry. The measuring job itself is never part of a recorded baseline.
 
 Beside Light Checks, an owner pull request on the RC delivery branch runs the `Flow Data` job when
 it changes app or engine sources, packs, tests, Metal or vendored inputs, the package manifests or

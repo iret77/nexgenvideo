@@ -180,7 +180,9 @@ struct ContinuityLedgerV1Tests {
         let implicit = ContinuityRowV1(targetID: "shot-2", shows: [.init(kind: .character, entityID: "mara"),
             .init(kind: .prop, entityID: "parcel", stateID: "parcel")])
         #expect(ContinuityTextV1.lines(implicit.shows, canon: canon) == ["Parcel: Brown paper parcel; condition: intact; held by Mara."])
-        #expect(codes([worn, implicit], target: "shot-2", canon: canon) == [.holderChangeWithoutCause])
+        let change = ContinuityLedgerValidatorV1.deficits(targetID: "shot-2", rows: [worn, implicit], sequence: sequence, canon: canon)
+        #expect(change.map(\.code) == [.holderChangeWithoutCause])
+        #expect(change.first?.detail.contains("parcel changes from worn to held with the same holder mara") == true)
         let explicit = ContinuityRowV1(targetID: "shot-1", shows: [.init(kind: .character, entityID: "mara"),
             .init(kind: .prop, entityID: "parcel", stateID: "parcel", holderEntityID: "mara", holding: .held)])
         #expect(codes([explicit, implicit], target: "shot-2", canon: canon).isEmpty)
@@ -192,6 +194,8 @@ struct ContinuityLedgerV1Tests {
         let found = ContinuityLedgerValidatorV1.deficits(targetID: "shot-1", rows: [row], sequence: sequence, canon: withoutInitial)
         #expect(found.map(\.code) == [.unknownState])
         #expect(found.first?.detail.contains("initial state of parcel") == true)
+        #expect(ContinuityLedgerValidatorV1.initialStateDeficits(canon: withoutInitial).map(\.entityID) == ["parcel"])
+        #expect(ContinuityLedgerValidatorV1.initialStateDeficits(canon: try canon()).isEmpty)
         #expect(codes([row], target: "shot-1", canon: try canon()).isEmpty)
     }
 

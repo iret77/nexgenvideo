@@ -35,7 +35,7 @@ enum ProductionSourceVideoOwnerAcceptance {
             }
             try await driver.wait("source-recipe recording context") { !editor.agentService.isStreaming && editor.agentService.currentSessionId != nil }
             try await driver.click("editor.workspace.production", in: window, enabled: false)
-            let source = try await ProductionSourceModeFixture.makeMovingVideo()
+            let source = try await ProductionSourceModeFixture.makeMovingVideo(destination: output.appendingPathComponent("Source modes moving video.mov"))
             defer { try? FileManager.default.removeItem(at: source) }
             _ = try await ProductionV2PlanningAcceptance.run(context: context, sourceVideo: source, driver: driver,
                 generatedFirstShot: kind != .aiEnhanced, sketchGeneration: generation.first,

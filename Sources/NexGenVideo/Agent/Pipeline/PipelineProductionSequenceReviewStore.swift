@@ -32,6 +32,7 @@ enum PipelineProductionSequenceReviewStore {
 
     struct Snapshot: Sendable {
         let home: URL
+        let dataRoot: URL
         let key: String
         let input: Inputs
         let timeline: CanonicalArtifactReferenceV1
@@ -74,6 +75,7 @@ enum PipelineProductionSequenceReviewStore {
         let soundtrackEndTicks: Int64?
         let musicRequirements: [ProductionMusicCoverageRequirementV2]
         let visibleShotFrames: [String: [Range<Int>]]
+        let picture: ProductionVisiblePicture
         /// Nil for a project whose production knowledge has no cut checks.
         let cutScope: ProductionCutScope?
     }
@@ -197,7 +199,10 @@ enum PipelineProductionSequenceReviewStore {
             let measurements = try await ProductionCutMeasurement.measure(film: output, cuts: pictureCuts, fps: actualTimeline.fps)
             let previousChecks = input.cutScope == nil ? nil
                 : ProductionCutChecksV1.newestReadable(fingerprint: input.fingerprint, projectID: input.projectID, dataRoot: access.root)
-            let cuts = ProductionCutChecksV1.rows(cuts: pictureCuts, measurements: measurements, previous: previousChecks?.checks)
+            let history = try newestReview(fingerprint: input.fingerprint, projectID: input.projectID, dataRoot: access.root)
+                .map { ProductionCutRejectionHistory.open(in: $0.review) } ?? [:]
+            let cuts = ProductionCutChecksV1.rows(cuts: pictureCuts, measurements: measurements, previous: previousChecks?.checks,
+                history: history)
             let mirrors = (input.cutScope?.mirrored ?? []).map { ProductionCutChecksV1.Mirror(clip: $0) }
             let audio = try await film.loadTracks(withMediaType: .audio)
             if expectsAudibleAudio(timeline: actualTimeline, outputStartTicks: input.edl.outputStartTicks,
@@ -234,7 +239,7 @@ enum PipelineProductionSequenceReviewStore {
                     _ = try ProjectLocalFile.requireHash(reel.sha256, at: reel.path, dataRoot: staging)
                 } else { try FileManager.default.copyItem(at: output, to: destination) }
                 _ = try ProjectLocalFile.requireHash(reel.sha256, at: reel.path, dataRoot: staging)
-                return Snapshot(home: access.home, key: access.key, input: input,
+                return Snapshot(home: access.home, dataRoot: access.root, key: access.key, input: input,
                     timeline: timeline, edl: edl, reel: reel, reelByteCount: Int64(size), cuts: cuts, mirrors: mirrors)
             }
             do { try fence.requireUnchanged(); try originalSources.requireUnchanged(); return (transaction, fence, originalSources) }
@@ -268,7 +273,7 @@ enum PipelineProductionSequenceReviewStore {
             let bytes = try Data(contentsOf: ProjectLocalFile.requireHash(head.review.sha256, at: head.review.path, dataRoot: root))
             let review = try requireReview(bytes: bytes, inputs: input, dataRoot: root, rejectBlocking: false)
             let checks = includingCutChecks ? try requireCutChecks(review, inputs: input, dataRoot: root, requireClear: false) : nil
-            return (Snapshot(home: home, key: key, input: input, timeline: review.timeline, edl: review.edl,
+            return (Snapshot(home: home, dataRoot: root, key: key, input: input, timeline: review.timeline, edl: review.edl,
                 reel: review.reel, reelByteCount: review.reelByteCount, cuts: checks?.cuts ?? [], mirrors: checks?.mirrors ?? []), review)
         }
         guard editor.workingRoot == home, editor.openWorkingCopyKey == key,
@@ -326,20 +331,27 @@ enum PipelineProductionSequenceReviewStore {
             let head = try readInputHead(snapshot.input.fingerprint, projectID: snapshot.input.projectID, dataRoot: access.root)
             let priorBytes = try head.map { try Data(contentsOf: ProjectLocalFile.requireHash($0.review.sha256, at: $0.review.path, dataRoot: access.root)) }
             let prior = try priorBytes.map { try JSONDecoder().decode(ProductionSequenceReviewV2.self, from: $0) }
-            let previous = head?.review
+            let newest = try newestReview(fingerprint: snapshot.input.fingerprint, projectID: snapshot.input.projectID, dataRoot: access.root)
+            let previous = newest?.reference ?? head?.review
             if let priorBytes { _ = try requireReview(bytes: priorBytes, inputs: snapshot.input, dataRoot: access.root, rejectBlocking: false) }
-            let checks = try cutChecks(snapshot: snapshot, cuts: cuts, mirrors: mirrors, reviewedAt: reviewedAt, dataRoot: access.root)
+            let checks = try cutChecks(snapshot: snapshot, cuts: cuts, mirrors: mirrors, reviewedAt: reviewedAt,
+                history: newest.map { ProductionCutRejectionHistory.open(in: $0.review) } ?? [:], dataRoot: access.root)
+            let rejections = ProductionCutRejectionHistory.record(rows: checks?.cuts ?? [], previous: newest?.review ?? prior)
+            // Blocking findings recorded after a restored older review come back open.
+            let restored = newest?.reference == head?.review ? [] : (newest?.review.writtenFindings ?? []).filter { finding in
+                finding.severity == .blocking && !findings.contains { $0.id == finding.id }
+            }
             let review = ProductionSequenceReviewV2(projectID: snapshot.input.projectID, assembly: snapshot.input.assembly,
                 projection: snapshot.input.projection, inputFingerprint: snapshot.input.fingerprint,
                 timeline: snapshot.timeline, edl: snapshot.edl, reel: snapshot.reel, reelByteCount: snapshot.reelByteCount,
                 durationFrames: snapshot.durationFrames, cutFrames: snapshot.cutFrames, inputs: snapshot.input.references,
                 adjacentPairCompleted: checks != nil || adjacentPairCompleted, wholePlaybackCompleted: wholePlaybackCompleted,
-                findings: findings.map(nativeFinding), reviewedAt: reviewedAt, musicCoverage: musicCoverage,
-                findingResolutions: findingResolutions, supersedes: previous)
+                findings: findings.map(nativeFinding) + restored + rejections.findings, reviewedAt: reviewedAt, musicCoverage: musicCoverage,
+                findingResolutions: findingResolutions + rejections.resolutions, supersedes: previous)
             try review.validate(edl: snapshot.input.edl, shotIDs: Set(snapshot.shotIDs), rejectBlocking: false,
                 musicRequirements: snapshot.input.musicRequirements)
             try requireObservedShots(review, inputs: snapshot.input)
-            if let prior { try requireRetainedObservations(previous: prior, current: review) }
+            for earlier in [prior, newest?.review].compactMap({ $0 }) { try requireRetainedObservations(previous: earlier, current: review) }
             let bytes = try PlanningWriterIO.json(review)
             let archive = archiveReference(bytes)
             let headPath = try inputHeadPath(snapshot.input.fingerprint)
@@ -375,7 +387,7 @@ enum PipelineProductionSequenceReviewStore {
 
     /// The reviewer's decisions on the cuts this film was measured at; nil for a project without cut checks.
     nonisolated private static func cutChecks(snapshot: Snapshot, cuts: [ProductionCutChecksV1.Cut], mirrors: [ProductionCutChecksV1.Mirror],
-                                              reviewedAt: String, dataRoot: URL) throws -> ProductionCutChecksV1? {
+                                              reviewedAt: String, history: [Int: String], dataRoot: URL) throws -> ProductionCutChecksV1? {
         guard let scope = snapshot.input.cutScope else { return nil }
         guard cuts.map(\.cut) == snapshot.cuts.map(\.cut), cuts.map(\.measurement) == snapshot.cuts.map(\.measurement),
               mirrors.map(\.clip) == snapshot.mirrors.map(\.clip) else { throw changed() }
@@ -386,7 +398,7 @@ enum PipelineProductionSequenceReviewStore {
         guard checks.isDecided(plan: scope.plan) else {
             throw GateBlocked("Decide every cut and answer every mirrored shot before recording the film review.")
         }
-        if let previous { try checks.requireRetainedRejections(from: previous.checks) }
+        try checks.requireRetainedRejections(from: previous?.checks, history: history)
         return checks
     }
 
@@ -394,8 +406,13 @@ enum PipelineProductionSequenceReviewStore {
     nonisolated private static func requireCutChecks(_ review: ProductionSequenceReviewV2, inputs: Inputs, dataRoot: URL,
                                                      requireClear: Bool) throws -> ProductionCutChecksV1? {
         guard let scope = inputs.cutScope else { return nil }
-        guard let bound = try readInputHead(review.inputFingerprint, projectID: review.projectID, dataRoot: dataRoot)?.cutChecks else {
+        let head = try readInputHead(review.inputFingerprint, projectID: review.projectID, dataRoot: dataRoot)
+        guard let bound = head?.cutChecks else {
             throw GateBlocked("The cuts of this film have not been checked. Build the review film and decide every cut.")
+        }
+        if let newest = try newestReview(fingerprint: review.inputFingerprint, projectID: review.projectID, dataRoot: dataRoot),
+           newest.reference != head?.review, !ProductionCutRejectionHistory.open(in: newest.review).isEmpty {
+            throw GateBlocked("A newer review of this film rejected a cut. Build the review film again and decide every cut.")
         }
         let checks = try ProductionCutChecksV1.load(bound, dataRoot: dataRoot)
         try checks.validate(review: review, scope: scope, requireClear: requireClear)
@@ -452,11 +469,13 @@ enum PipelineProductionSequenceReviewStore {
                       source.originIdentity == originIdentity(url: url, dataRoot: dataRoot) else { return nil }
             }
             let resolved = Set(review.findingResolutions.map(\.findingID))
-            let findings = review.findings.filter { !resolved.contains($0.id) && ($0.severity != .info || $0.recommendedAction != .accept) }
             let failedRoles = review.musicCoverage.filter { !$0.visible }
             let plan = try? SceneContinuityPlanStoreV1.loadIfPresent(dataRoot: dataRoot)
             let bound = try readInputHead(review.inputFingerprint, projectID: review.projectID, dataRoot: dataRoot)?.cutChecks
             let checks = bound.flatMap { try? ProductionCutChecksV1.load($0, dataRoot: dataRoot) }
+            // Readable cut checks already name every rejected cut.
+            let findings = (checks == nil ? review.findings : review.writtenFindings)
+                .filter { !resolved.contains($0.id) && ($0.severity != .info || $0.recommendedAction != .accept) }
             let openCuts = checks?.cuts.filter { !$0.blockers(plan: plan).isEmpty } ?? []
             guard !findings.isEmpty || !failedRoles.isEmpty || !openCuts.isEmpty else { return nil }
             let observations = String(decoding: try PlanningWriterIO.json(findings), as: UTF8.self)
@@ -487,7 +506,14 @@ enum PipelineProductionSequenceReviewStore {
         let review = try JSONDecoder().decode(ProductionSequenceReviewV2.self, from: bytes)
         guard review.projectID == inputs.projectID, review.assembly == inputs.assembly, review.projection == inputs.projection,
               review.inputFingerprint == inputs.fingerprint, review.inputs == inputs.references else { throw changed() }
-        if rejectBlocking { try requireObservedShots(review, inputs: inputs) }
+        if rejectBlocking {
+            try requireObservedShots(review, inputs: inputs)
+            let rejected = ProductionCutRejectionHistory.open(in: review).keys.sorted()
+            guard rejected.isEmpty else {
+                throw GateBlocked("The film review is not complete. Check these cuts in Film review: "
+                    + rejected.map { "cut at frame \($0): rejected" }.joined(separator: "; ") + ".")
+            }
+        }
         try review.validate(edl: inputs.edl, shotIDs: Set(inputs.shotIDs), rejectBlocking: rejectBlocking,
             musicRequirements: inputs.musicRequirements)
         try requireSourceSnapshots(inputs.sources, dataRoot: dataRoot)
@@ -527,6 +553,24 @@ enum PipelineProductionSequenceReviewStore {
               review.projectID == projectID, review.inputFingerprint == fingerprint,
               head.review == archiveReference(bytes) else { throw changed() }
         return head
+    }
+
+    /// The latest archived review of a film input, also when an older head was restored.
+    nonisolated private static func newestReview(fingerprint: String, projectID: String, dataRoot: URL) throws
+        -> (review: ProductionSequenceReviewV2, reference: CanonicalArtifactReferenceV1)? {
+        let directory = "reviews/sequence/archive"
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dataRoot.appendingPathComponent(directory).path)) ?? []
+        var records: [(review: ProductionSequenceReviewV2, reference: CanonicalArtifactReferenceV1)] = []
+        for name in names {
+            try Task.checkCancellation()
+            let path = directory + "/" + name
+            guard let bytes = try? Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: dataRoot)), archiveReference(bytes).path == path,
+                  let review = try? JSONDecoder().decode(ProductionSequenceReviewV2.self, from: bytes),
+                  review.projectID == projectID, review.inputFingerprint == fingerprint else { continue }
+            records.append((review, archiveReference(bytes)))
+        }
+        let superseded = Set(records.compactMap { $0.review.supersedes?.sha256 })
+        return records.filter { !superseded.contains($0.reference.sha256) }.max { $0.review.reviewedAt < $1.review.reviewedAt }
     }
 
     nonisolated private static func requireInputHead(review: ProductionSequenceReviewV2, bytes: Data, dataRoot: URL) throws {
@@ -674,13 +718,13 @@ enum PipelineProductionSequenceReviewStore {
             let opaque = Set(pictures.filter { clip in urls[clip.mediaRef].map { isOpaque($0, type: clip.mediaType) } ?? false }.map(\.mediaRef))
             visibleShotFrames = Self.visibleShotFrames(timeline: timeline, shotIDs: shots, opaqueMedia: opaque, film: firstFrame..<endFrame)
         }
+        let assembled = Dictionary(uniqueKeysWithValues: verified.receipt.tracks.flatMap(\.clips).map { ($0.id, $0) })
+        let picture = ProductionVisiblePicture(timeline: timeline,
+            shotID: { ProductionCutScope.shotID(of: $0, sourceSHA256: sourceByMedia[$0.mediaRef]?.sha256,
+                placements: assembly.placements, assembled: assembled) },
+            isOpaqueImage: { urls[$0.mediaRef].map(ProductionVisiblePicture.isOpaqueImage) ?? true })
         let cutScope: ProductionCutScope?
         if try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine {
-            let assembled = Dictionary(uniqueKeysWithValues: verified.receipt.tracks.flatMap(\.clips).map { ($0.id, $0) })
-            let picture = ProductionVisiblePicture(timeline: timeline,
-                shotID: { ProductionCutScope.shotID(of: $0, sourceSHA256: sourceByMedia[$0.mediaRef]?.sha256,
-                    placements: assembly.placements, assembled: assembled) },
-                isOpaqueImage: { urls[$0.mediaRef].map(ProductionVisiblePicture.isOpaqueImage) ?? true })
             let range = firstFrame..<endFrame, fps = Double(timeline.fps)
             let usedSeconds = picture.usedSource(in: range).mapValues { used in used.map { ($0.lowerBound / fps)..<($0.upperBound / fps) } }
             // A multicam edit chooses between parallel cameras, so no single camera has to keep its whole action.
@@ -695,7 +739,7 @@ enum PipelineProductionSequenceReviewStore {
         try sourceFence.requireUnchanged()
         return Inputs(projectID: projection.header.projectID, fingerprint: fingerprint, assembly: assemblyRef,
             projection: projectionRef, references: refs, sources: sourceSnapshots, edl: edl, shotIDs: projection.shots.map(\.id), durationFrames: frames, soundtrackEndTicks: soundtrackEnd, musicRequirements: musicRequirements,
-            visibleShotFrames: visibleShotFrames, cutScope: cutScope)
+            visibleShotFrames: visibleShotFrames, picture: picture, cutScope: cutScope)
     }
 
     /// The film frames in which the picture of each placed shot can be seen, relative to the film start.
@@ -747,7 +791,7 @@ enum PipelineProductionSequenceReviewStore {
     }
 
     /// A convex part of the canvas, in canvas pixels.
-    private struct PictureArea {
+    struct PictureArea {
         private let points: [CGPoint]
 
         /// Where the renderer places the cropped and transformed picture, cut off at the canvas edges.
@@ -773,6 +817,11 @@ enum PipelineProductionSequenceReviewStore {
         private init(points: [CGPoint]) { self.points = points }
 
         var area: CGFloat { Self.signedArea(points) }
+
+        /// True when no more than a rounding edge of the canvas stays open.
+        static func fills(_ clip: Clip, at frame: Int, canvas: CGSize) -> Bool {
+            PictureArea(clip, at: frame, canvas: canvas).area >= canvas.width * canvas.height * 0.996
+        }
 
         /// What `other` leaves open, in convex parts.
         func subtracting(_ other: PictureArea) -> [PictureArea] {

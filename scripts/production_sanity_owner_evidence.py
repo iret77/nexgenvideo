@@ -4,6 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
+from native_approval_evidence import approved_documents
 from production_chronology_owner_evidence import gate
 from production_frames_owner_evidence import read, visible_group
 
@@ -61,10 +62,14 @@ def validate(directory):
             "Repair bypassed the real tool contract or unrelated phase mutation was accepted")
     interactions = progress["interactions"]
     clicks = Counter(row.get("id") for row in interactions if row.get("kind") == "pointer")
-    required = ["sanity.finding.BLOCKING_ANCHOR_MISSING." + shot, "agent.task.run",
-                "pipeline.overview.approve.shotlist", "pipeline.overview.approve.sanity"]
+    required = ["sanity.finding.BLOCKING_ANCHOR_MISSING." + shot, "agent.task.run"]
     require(all(clicks[value] >= 1 for value in required), "A required actual native decision was bypassed")
-    require(clicks["pipeline.overview.approve.shotlist"] == 2, "Initial and corrected plans were not both natively approved")
+    digests = {name: hashlib.sha256(read(directory, name)).hexdigest()
+               for name in ("blocked.v5.yaml", "repaired.v5.yaml", "repaired-sanity.json")}
+    require(approved_documents(interactions, "shotlist") == [digests["blocked.v5.yaml"], digests["repaired.v5.yaml"]],
+            "Initial and corrected plans were not both natively approved")
+    require(approved_documents(interactions, "sanity") == [digests["repaired-sanity.json"]],
+            "Sanity was not natively approved for its corrected report")
     require(any(row.get("kind") == "text" and row.get("field", {}).get("id") == "agent.composer.input" for row in interactions),
             "No actual scoped correction was typed")
     require(any(row.get("kind") == "menu" and row.get("id") == "agent.task.choose"

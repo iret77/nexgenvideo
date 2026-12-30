@@ -25,6 +25,7 @@ struct TakeRangeReviewView: View {
         var ranges: [ReviewedTakeRange.Stored] = []
         var selectedRangeID: String?
         var takeReview: TakeReview?
+        var shotLength: ReviewedTakeRange.ShotLength?
     }
 
     private var range: ReviewedTakeRange.Range {
@@ -112,7 +113,7 @@ struct TakeRangeReviewView: View {
                         .reviewAcceptanceProbe("take.range.audio", state: includeAudio)
                 }
                 if let reviewID {
-                    useForShotButton(reviewID)
+                    useForShotButton(reviewID, range: range)
                     Button("Add reviewed range at playhead") {
                         let withAudio = includeAudio
                         busy = true
@@ -138,7 +139,7 @@ struct TakeRangeReviewView: View {
                                 ForEach(stored.review.findings, id: \.pass) { finding in
                                     Text("\(finding.pass.label): \(finding.observation)")
                                 }
-                                useForShotButton(stored.id)
+                                useForShotButton(stored.id, range: stored.review.range)
                                 Button("Add this reviewed range at playhead") {
                                     let withAudio = includeAudio
                                     busy = true
@@ -174,20 +175,33 @@ struct TakeRangeReviewView: View {
 
     private func loadSaved() async {
         do {
-            saved.ranges = try await ReviewedTakeRange.saved(takeID: snapshot.take.id, home: snapshot.home)
+            let ranges = try await ReviewedTakeRange.saved(takeID: snapshot.take.id, home: snapshot.home)
+            // A newer project state has started its own read.
+            guard !Task.isCancelled else { return }
+            saved.ranges = ranges
             guard editor.workingRoot == snapshot.home, let root = DataRootResolver.dataRoot(of: snapshot.home) else { return }
             let take = snapshot.take, shotID = snapshot.take.shotID, evidence = snapshot.requirements != nil
-            let (selectedRangeID, takeReview) = try await Task.detached(priority: .utility) { () -> (String?, TakeReview?) in
+            let planned = editor.usesProductionPlanningV2
+            let (selectedRangeID, takeReview, shotLength) = try await Task.detached(priority: .utility) {
+                () -> (String?, TakeReview?, ReviewedTakeRange.ShotLength?) in
                 let selected = try? PipelineProductionRenderWriter.requireSelected(shotID: shotID, dataRoot: root)
-                return (selected?.selection.nativeRange?.id, evidence ? try TakeReview.load(take: take, dataRoot: root) : nil)
+                return (selected?.selection.nativeRange?.id, evidence ? try TakeReview.load(take: take, dataRoot: root) : nil,
+                    planned ? (try? ReviewedTakeRange.ShotLength(shotID: shotID, projection: ProductionPlanningLineageV2.projection(dataRoot: root))) : nil)
             }.value
-            guard editor.workingRoot == snapshot.home else { return }
+            guard !Task.isCancelled, editor.workingRoot == snapshot.home else { return }
             saved.selectedRangeID = selectedRangeID
             saved.takeReview = takeReview
-        } catch { message = error.localizedDescription }
+            saved.shotLength = shotLength
+        } catch { if !Task.isCancelled { message = error.localizedDescription } }
     }
 
-    private func useForShotButton(_ id: String) -> some View {
+    @ViewBuilder
+    private func useForShotButton(_ id: String, range: ReviewedTakeRange.Range) -> some View {
+        let problem = saved.shotLength?.problem(with: range)
+        if let problem {
+            Text(problem).foregroundStyle(AppTheme.Text.secondaryColor)
+                .reviewAcceptanceProbe("take.range.length.\(id)", text: problem)
+        }
         Button(saved.selectedRangeID == id ? "Selected for shot" : "Use range for shot") {
             busy = true; message = nil
             Task {
@@ -200,8 +214,8 @@ struct TakeRangeReviewView: View {
             }
         }
         .buttonStyle(InlineActionButtonStyle(variant: .approval))
-        .disabled(busy || !canWrite || saved.selectedRangeID == id)
-        .reviewAcceptanceProbe("take.range.use.\(id)", state: !busy && canWrite && saved.selectedRangeID != id)
+        .disabled(busy || !canWrite || saved.selectedRangeID == id || problem != nil)
+        .reviewAcceptanceProbe("take.range.use.\(id)", state: !busy && canWrite && saved.selectedRangeID != id && problem == nil)
     }
 
     private func playRange() {

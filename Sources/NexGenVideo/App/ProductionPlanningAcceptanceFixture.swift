@@ -300,7 +300,9 @@ enum ProductionPlanningAcceptanceFixture {
             "summary": "Light and shadow in two independent compositions.", "scenes": try object(scenes)], in: context)
     }
 
-    static func writeStoryboard(in context: Context) async throws -> StoryboardBundleSnapshot {
+    /// `shows` names what the moments of one shot show, by the shot's place; the abstract compositions show nothing recurring.
+    static func writeStoryboard(in context: Context, momentsPerShot: Int = 1,
+                                shows: (Int) -> [ContinuityRowV1.Appearance] = { _ in [] }) async throws -> StoryboardBundleSnapshot {
         let script = try PlanningWriterIO.script(dataRoot: context.dataRoot)
         let steps = script.scenes.flatMap { scene in
             scene.events.map { StoryboardV2.StoryStep(id: "step-\($0.id)", sceneID: scene.id,
@@ -328,11 +330,17 @@ enum ProductionPlanningAcceptanceFixture {
                 durationTicks: project.mode == .multicam ? duration : (index == 0 ? half : duration - half),
                 cameraID: project.mode == .multicam ? "camera-\(index + 1)" : nil,
                 framing: .init(scale: "wide", composition: "Shape centered against an uncluttered pale background.", cameraView: "frontal"),
-                moments: [.init(id: "moment-\(index + 1)", offsetTicks: 0, intent: step.action)])
+                moments: (0..<momentsPerShot).map { position in
+                    .init(id: "moment-\(index + 1)" + (position == 0 ? "" : "-\(position + 1)"),
+                          offsetTicks: Int64(position) * frameTicks, intent: step.action)
+                })
+        }
+        let rows = shots.enumerated().flatMap { index, shot in
+            shot.moments.map { ContinuityRowV1(targetID: $0.id, shows: shows(index)) }
         }
         let proposal = PipelineStoryboardBundleWriter.Proposal(summary: script.summary, steps: steps, bindings: bindings,
             timebase: clock, mode: project.mode, rangeStartTicks: start, rangeDurationTicks: duration, audio: nil, shots: shots,
-            continuity: shots.flatMap(\.moments).map { .init(targetID: $0.id, shows: []) })
+            continuity: rows, scriptNames: rows.allSatisfy(\.shows.isEmpty) ? nil : scriptNames)
         try await run("write_storyboard_bundle", args: ["origin": "agentProposal", "proposal": try object(proposal)], in: context)
         return try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false)
     }

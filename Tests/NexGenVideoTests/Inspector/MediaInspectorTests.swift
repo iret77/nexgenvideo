@@ -47,7 +47,7 @@ struct MediaInspectorTests {
         #expect(State.offline.line(loss: loss) == "File not found")
     }
 
-    @Test("after reopening, a missing file takes its state from the batch journal and the verified output")
+    @Test("after reopening, a request without a verified output takes its state from the batch journal and the verified output")
     func reopenedBatch() {
         func state(_ execution: GenerationBatchJournal.State, output: Bool = false, missing: Bool = true) -> State {
             .resolve(.init(isRequest: true, fileMissing: missing,
@@ -59,7 +59,9 @@ struct MediaInspectorTests {
         #expect(state(.failed) == .notGenerated(reason: "Refused"))
         #expect(state(.complete, output: true) == .offline)
         #expect(state(.complete) == .notGenerated(reason: "Refused"))
-        #expect(state(.running, missing: false) == .ready)
+        #expect(state(.running, missing: false) == .working("Generating..."))
+        #expect(state(.failed, missing: false) == .notGenerated(reason: "Refused"))
+        #expect(state(.complete, output: true, missing: false) == .ready)
 
         func resumed(_ execution: GenerationBatchJournal.State) -> State {
             .resolve(.init(status: .generating, isRequest: true, fileMissing: true,
@@ -123,6 +125,18 @@ struct MediaInspectorTests {
         #expect(MediaInspectorInputs.labels(subjects: ["Mara", nil, nil, "", nil],
             roles: ["image_reference", "start_frame", "end_frame", "image_reference", "image_mask"])
             == ["Mara", "First frame", "Last frame", "Reference 1", "Mask"])
+    }
+
+    @Test("an input is named only after the subject it was used for, while its sheet is unchanged")
+    func inputSubject() {
+        let file = GenerationPackageInputs.ProjectReference(id: "pipeline-reference:bible/front.png", path: "bible/front.png",
+            url: URL(fileURLWithPath: "/fixture/front.png"), name: "front.png", type: .image, sha256: "used")
+        let current = [MediaInspectorInputs.Subject(id: "ben", name: "Ben"), .init(id: "mara", name: "Mara")]
+        #expect(MediaInspectorInputs.subject(of: current, status: .verified(file), recordedID: "mara") == "Mara")
+        #expect(MediaInspectorInputs.subject(of: current, status: .verified(file), recordedID: nil) == "Ben")
+        #expect(MediaInspectorInputs.subject(of: current, status: .verified(file), recordedID: "removed") == nil)
+        #expect(MediaInspectorInputs.subject(of: current, status: .changed, recordedID: "mara") == nil)
+        #expect(MediaInspectorInputs.subject(of: current, status: nil, recordedID: nil) == nil)
     }
 
     @Test("an input is shown only in the revision that was used")
@@ -302,6 +316,14 @@ struct MediaInspectorTests {
         asset.generationStatus = .none
         #expect(try await settle("media.image.preview", "result"))
         #expect(!probes(host).contains { $0.id == "media.asset.state" })
+        func decoded() -> Bool {
+            AgentActivityColumnAcceptance.shown(in: host, id: "preview.reference.image").contains { $0.acceptanceState == true }
+        }
+        for _ in 0..<500 where !decoded() {
+            try await Task.sleep(for: .milliseconds(10))
+            host.layoutSubtreeIfNeeded()
+        }
+        #expect(decoded(), "The completed picture was never decoded.")
 
         asset.generationStatus = .downloading
         #expect(try await settle("media.asset.state", "Downloading..."))
@@ -348,7 +370,26 @@ struct MediaInspectorTests {
         #expect(!ProductionImagePresentation.keepsInspection(opening: a, selected: a, inspected: a))
     }
 
-    @Test("a relinked output is no longer the generated one")
+    @Test("an open gallery follows a replaced reference and closes when a reference is gone")
+    func openGalleryFollowsReload() {
+        let home = URL(fileURLWithPath: "/tmp/gallery")
+        func image(_ index: Int, _ sha: String, title: String? = nil, group: String = "production_design") -> ProductionImage {
+            .init(id: "production-design.\(index)", home: home, root: home, path: "ref-\(index).png",
+                  title: title ?? "Reference \(index + 1)", group: group, sha256: sha)
+        }
+        let open = ProductionImagePresentation(home: home, generation: nil, phase: "production_design", backLabel: "References",
+            images: [image(0, "a"), image(1, "b")], selectedID: "production-design.1")
+        #expect(open.following(open.images, group: "production_design") == open)
+        let replaced = open.following([image(0, "a"), image(1, "c")], group: "production_design")
+        #expect(replaced?.id == open.id && replaced?.images.last?.sha256 == "c")
+        #expect(open.following([image(0, "a")], group: "production_design") == nil)
+        #expect(open.following([image(0, "b"), image(1, "a", title: "Lighting anchor")], group: "production_design") == nil)
+        let other = ProductionImagePresentation(home: home, generation: nil, phase: "bible", backLabel: "Bible",
+            images: [image(0, "a", group: "bible")], selectedID: "production-design.0")
+        #expect(other.following([], group: "production_design") == other)
+    }
+
+    @Test("a relinked or replaced output is no longer the generated one")
     func relinkedOutput() async throws {
         let project = try Project()
         defer { project.close() }
@@ -368,6 +409,11 @@ struct MediaInspectorTests {
         func origin() async -> MediaInspectorOrigin {
             await MediaOriginRecord.load(.init(asset, editor: project.editor)).origin
         }
+        #expect(await origin() == .generated(modelID: "fixture", verified: true))
+        let original = try Data(contentsOf: asset.url)
+        try ProductionPlanningAcceptanceFixture.imageBytes(index: 1).write(to: asset.url)
+        #expect(await origin() == .generated(modelID: "fixture", verified: false))
+        try original.write(to: asset.url)
         #expect(await origin() == .generated(modelID: "fixture", verified: true))
         let copy = project.home.appendingPathComponent("media/copy.png")
         try FileManager.default.copyItem(at: asset.url, to: copy)

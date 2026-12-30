@@ -4,6 +4,8 @@ import SwiftUI
 /// AttributedString rendered by one Text view to minimize hosted-text count in the transcript.
 struct MarkdownText: View {
     let text: String
+    /// Colour of prose and lists; quotes, code and tables keep their own.
+    var color: Color = AppTheme.Text.primaryColor
     @Environment(\.interfaceScale) private var interfaceScale
 
     var body: some View {
@@ -13,7 +15,7 @@ struct MarkdownText: View {
                 case .prose(let attr):
                     Text(attr)
                         .interfaceFont(size: AppTheme.Typography.reading)
-                        .foregroundStyle(AppTheme.Text.primaryColor)
+                        .foregroundStyle(color)
                         .lineSpacing(AppTheme.Typography.readingLineSpacing)
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -31,6 +33,7 @@ struct MarkdownText: View {
                         }
                     }
                     .interfaceFont(size: AppTheme.Typography.reading)
+                    .foregroundStyle(color)
                     .lineSpacing(AppTheme.Typography.readingLineSpacing)
 
                 case .quote(let text):
@@ -267,7 +270,7 @@ struct MarkdownText: View {
         return (String(digits) + ".", String(suffix.dropFirst(2)))
     }
 
-    private static func parseInline(_ raw: String) -> AttributedString {
+    static func parseInline(_ raw: String) -> AttributedString {
         (try? AttributedString(
             markdown: raw,
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)

@@ -18,6 +18,16 @@ struct PipelineReadinessPresentationTests {
         #expect(missing.localizedDescription.contains("back_room (location, not in the Bible)"))
     }
 
+    @Test("A long list of missing images stays one short line and keeps every name in the details")
+    func longAnchorListIsShortened() {
+        let missing = BibleAnchorCoverageV1.Missing(gaps: ["Mara", "Jo", "Lamp", "Pier", "Boat"].map {
+            .init(subject: $0, name: $0, kind: .prop, isInBible: true)
+        })
+        let message = PipelineReadinessPresentation.message(for: missing, phase: "bible")
+        #expect(message.hasSuffix(" needs an approved image for Mara (prop), Jo (prop) and 3 more."))
+        #expect(missing.localizedDescription.contains("Boat"))
+    }
+
     @Test("Missing character and location views have distinct visible explanations")
     func missingViews() {
         let characters = PipelineReadinessPresentation.message(for: .characterViews, phase: "bible")

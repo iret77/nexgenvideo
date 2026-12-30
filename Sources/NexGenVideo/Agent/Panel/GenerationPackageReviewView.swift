@@ -64,19 +64,20 @@ struct GenerationPackageReviewView: View {
             }
             DisclosureSection("Request details") {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                    Text("Provider prompt")
-                        .interfaceFont(size: AppTheme.FontSize.xxs, weight: AppTheme.FontWeight.semibold)
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                    PromptTextBlock(text: package.payload.prompt, probe: probeID("prompt"), subject: package.id)
-                    Button("Copy provider prompt") { copy(package.payload.prompt) }
-                        .reviewAcceptanceProbe(probeID("copy-prompt"))
-                        .buttonStyle(InlineActionButtonStyle())
-                    Text("Exact request parameters")
-                        .interfaceFont(size: AppTheme.FontSize.xxs, weight: AppTheme.FontWeight.semibold)
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                    Text(package.payload.requestParametersJSON)
-                        .interfaceFont(size: AppTheme.FontSize.xxs)
-                        .textSelection(.enabled)
+                    if let prompt = Self.providerPrompt(package.payload.prompt) {
+                        Text("Provider prompt")
+                            .interfaceFont(size: AppTheme.FontSize.xxs, weight: AppTheme.FontWeight.semibold)
+                            .foregroundStyle(AppTheme.Text.secondaryColor)
+                        PromptTextBlock(text: prompt, probe: probeID("prompt"), subject: package.id)
+                        Button("Copy provider prompt") { copy(prompt) }
+                            .reviewAcceptanceProbe(probeID("copy-prompt"))
+                            .buttonStyle(InlineActionButtonStyle())
+                    }
+                    DisclosureSection("Exact request parameters", probe: probeID("parameters")) {
+                        Text(package.payload.requestParametersJSON)
+                            .interfaceFont(size: AppTheme.FontSize.xxs)
+                            .textSelection(.enabled)
+                    }
                     Text(exactRouteLabel)
                         .interfaceFont(size: AppTheme.FontSize.xxs)
                         .foregroundStyle(AppTheme.Text.secondaryColor)
@@ -115,6 +116,11 @@ struct GenerationPackageReviewView: View {
             }
             .reviewAcceptanceProbe(probeID("details"))
         }
+    }
+
+    /// The prompt the provider receives, or nil for a request that carries none.
+    static func providerPrompt(_ prompt: String) -> String? {
+        prompt.contains { !$0.isWhitespace } ? prompt : nil
     }
 
     static func routeLabel(_ package: GenerationPackageV1) -> String {

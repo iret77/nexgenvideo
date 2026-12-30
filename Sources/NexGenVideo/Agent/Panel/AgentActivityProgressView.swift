@@ -10,27 +10,37 @@ struct AgentActivityEvent: Equatable {
     var retried = false
     var detail: String? = nil
     var completed = false
+    /// The runtime reported that this announced call runs now.
+    var executing = false
 
     static func appending(_ event: Self, to events: [Self], limit: Int = 256) -> [Self] {
         if event.callID == nil, events.last?.callID == nil, events.last?.label == event.label { return events }
         return Array((events + [event]).suffix(limit))
     }
 
-    static func toolCompletionLabel(tool: String, failed: Bool, continuesTurn: Bool) -> String? {
-        if continuesTurn { return planningNextStep }
-        return failed ? ToolRunPresentation.label(for: tool) + String(localized: " · rejected") : nil
-    }
-
     static var planningNextStep: String { String(localized: "Planning the next step") }
 
     static func currentStep(_ events: [Self]) -> String? {
-        events.last { $0.callID != nil && !$0.rejected && !$0.completed }?.label
+        running(events)?.label
             ?? events.last { $0.callID == nil && !$0.rejected }?.label
+    }
+
+    /// Of several announced calls, the one the runtime reports as running.
+    private static func running(_ events: [Self]) -> Self? {
+        let open = events.filter { $0.callID != nil && !$0.rejected && !$0.completed }
+        return open.last { $0.executing } ?? open.last
+    }
+
+    static func executing(id: String, in events: [Self]) -> [Self] {
+        guard let index = events.lastIndex(where: { $0.callID == id && !$0.rejected && !$0.completed }) else { return events }
+        var events = events
+        events[index].executing = true
+        return events
     }
 
     /// The step shown to the user: a rejected save the agent has not repeated yet reads as its correction.
     static func shownStep(_ events: [Self]) -> String? {
-        if let running = events.last(where: { $0.callID != nil && !$0.rejected && !$0.completed }) { return running.label }
+        if let running = running(events) { return running.label }
         if let save = events.last(where: { $0.savedObject != nil }), save.rejected, let object = save.savedObject {
             return String(localized: "Correcting \(object)")
         }
@@ -141,7 +151,8 @@ struct AgentActivityEvent: Equatable {
         var events = events
         let call = id.flatMap { id in events.last { $0.callID == id && !$0.rejected } }
         if let index = events.lastIndex(where: { $0.callID == id && !$0.rejected }) { events[index].completed = true }
-        if failed {
+        // A call that never ran failed at nothing.
+        if failed, !AgentToolOutcome.wasNotRun(detail) {
             events = appending(Self(at: at, label: (call?.label ?? ToolRunPresentation.label(for: tool))
                 + String(localized: " · rejected"), callID: id,
                 operation: call?.operation ?? ToolRunPresentation.baseName(for: tool), target: call?.target,

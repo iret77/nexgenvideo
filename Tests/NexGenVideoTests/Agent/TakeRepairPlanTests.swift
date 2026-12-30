@@ -128,6 +128,17 @@ struct TakeRepairPlanTests {
         #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: parent, to: longer, operation: .revisePrompt, revision: .v3_6_0) }
     }
 
+    @Test func failedBatchSteeringNeedsAFailureOfItsOwnAxis() throws {
+        try TakeRepairPlan.requireFailedBatch(for: .camera, observed: "camera")
+        try TakeRepairPlan.requireFailedBatch(for: .continuityLocks, observed: "identity")
+        for (axis, observed) in [(PromptSteeringAxisV1.camera, "identity"), (.continuityLocks, "camera"), (.matchActionCue, "camera"),
+                                 (.rescueCut, "identity")] as [(PromptSteeringAxisV1, String)] {
+            let error = #expect(throws: ToolError.self) { try TakeRepairPlan.requireFailedBatch(for: axis, observed: observed) }
+            #expect(error?.message.contains("failed on \(observed)") == true)
+        }
+        #expect(throws: ToolError.self) { try TakeRepairPlan.requireFailedBatch(for: .camera, observed: nil) }
+    }
+
     @Test func aRepeatedTakeQuotesTheUsersFindingOrRestsOnItsOwnLook() throws {
         let fixture = try Fixture()
         defer { try? FileManager.default.removeItem(at: fixture.root) }

@@ -243,9 +243,11 @@ struct PatternRecommendationsView: View {
     }
 
     private func warnings(_ result: PatternRecommendationsModel.Recommendation) -> some View {
-        ForEach(Array(result.warnings.enumerated()), id: \.offset) { _, warning in
-            Label(PatternFitPresentation.readable(warning, in: result), systemImage: "exclamationmark.triangle")
+        ForEach(Array(result.warnings.enumerated()), id: \.offset) { index, warning in
+            let shown = PatternFitPresentation.readable(warning, in: result)
+            Label(shown, systemImage: "exclamationmark.triangle")
                 .foregroundStyle(AppTheme.Text.secondaryColor)
+                .reviewAcceptanceProbe("production.pattern.warning.\(result.id).\(index)", text: shown)
         }
     }
 

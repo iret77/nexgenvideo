@@ -302,6 +302,17 @@ struct PipelinePanelView: View {
         return nil
     }
 
+    /// The phase the dock speaks for. The Brief's open edits are answered without waiting for the phases to load.
+    static func dockPhase(loaded: String?, known: String?, selected: String?, gate: GateApproval?, hasHostDecision: Bool) -> String? {
+        let current = loaded ?? known ?? gate.flatMap { $0.isRewind ? nil : $0.phase }
+        return hasHostDecision ? current : selected ?? current
+    }
+
+    private var dockPhase: String? {
+        Self.dockPhase(loaded: loadedData?.nextPhaseName, known: editor.projectState?.nextPhaseName,
+            selected: editor.productionSelectedPhase, gate: editor.agentService.pendingGateApproval, hasHostDecision: hasHostDecision)
+    }
+
     // Unapplied Brief edits are answered in place of the Brief's own approval.
     private func briefEditsCommand(for phase: String?) -> String? {
         guard phase == "brief", !hasHostDecision || (editor.agentService.pendingGateApproval?.phase == "brief"
@@ -311,7 +322,9 @@ struct PipelinePanelView: View {
 
     @ViewBuilder
     private var content: some View {
-        if presentation == .dock && hasHostDecision && briefEditsCommand(for: loadedData?.nextPhaseName) == nil {
+        if presentation == .dock, let command = briefEditsCommand(for: dockPhase) {
+            dockBand(awaitsApproval: editor.agentService.pendingGateApproval != nil) { BriefEditsDecision(command: command) }
+        } else if presentation == .dock && hasHostDecision {
             decisionDock
         } else {
             switch state {
@@ -464,13 +477,11 @@ struct PipelinePanelView: View {
                 let changes = editor.decisionNoteDraft(phase: phase.phase, action: .changes)
                 let direction = editor.decisionNoteDraft(phase: phase.phase, action: .direction)
                 let draft = direction.isOpen ? direction : changes
-                if let command = briefEditsCommand(for: phase.phase) {
-                    BriefEditsDecision(command: command)
-                } else if draft.isOpen && !hostOwned && isCurrent {
+                if draft.isOpen && !hostOwned && isCurrent {
                     DecisionNoteEditor(draft: draft, phaseLabel: editor.decisionPhaseLabel(phase.phase),
                         currentBase: editor.decisionBase(phase: phase.phase), blockingReason: editor.agentService.newWorkBlockReason,
                         primaryTitle: draft.action == .direction && status == .unreadable ? "Repair with direction" : nil,
-                        cancel: { draft.isOpen = false }, submit: { await editor.submitDecisionNote(draft) })
+                        cancel: { draft.cancel() }, submit: { await editor.submitDecisionNote(draft) })
                 } else if !hostOwned && isCurrent && editor.agentService.currentSpendRun == nil {
                     PhaseDockCurrentPhaseView(phase: phase.phase, status: status, layout: layout,
                         activity: gateWriting ? nil : activityDescription(for: phase.phase),
@@ -484,7 +495,8 @@ struct PipelinePanelView: View {
                         addDirection: { direction.open(base: editor.decisionBase(phase: phase.phase)) },
                         versionedLabel: editor.decisionPhaseLabel(phase.phase),
                         postponed: editor.agentService.approvalWasPostponed(phase: phase.phase, dataRoot: dataRoot),
-                        sendBlockReason: editor.agentService.newWorkBlockReason)
+                        sendBlockReason: editor.agentService.newWorkBlockReason,
+                        returningNote: direction.returnsFocus ? direction : changes.returnsFocus ? changes : nil)
                 } else if !hostOwned && !isCurrent && phase.approved {
                     PhaseDockRevisionView(phase: phase.phase, status: status, layout: revisionLayout,
                         reviseEnabled: !gateWriting && !workIsRunning && mutationReadiness.isReady,
@@ -565,7 +577,7 @@ struct PipelinePanelView: View {
                 .fixedSize(horizontal: false, vertical: true)
             if PipelineSurfaceRouting.route(for: current, contract: editor.uiContract,
                 availablePackSurfaces: editor.availableCockpitPackSurfaces) != nil {
-                Button("Go to \(PhaseDisplay.label(current))") { selectPhase(current) }
+                Button("Go to \(PhaseDisplay.label(current))", systemImage: "arrow.right") { selectPhase(current) }
                     .buttonStyle(.capsule(.secondary, size: .regular))
             }
         }
@@ -1022,7 +1034,11 @@ struct PipelinePanelView: View {
     private func refreshApprovalReadiness(force: Bool = false) {
         // The shared check serves every panel; only a loaded panel knows the current phase.
         guard case .loaded(let data) = state, let data, editor.workingRoot != nil else { return }
-        sharedReadiness.refresh(phase: data.nextPhaseName, editor: editor, force: force)
+        // Right after a project switch the shown data root may still be the previous project's.
+        let resolved = dataRoot.flatMap { root in
+            editor.workingRoot.map { root.standardizedFileURL.path.hasPrefix($0.standardizedFileURL.path) } == true ? root : nil
+        }
+        sharedReadiness.refresh(phase: data.nextPhaseName, editor: editor, dataRoot: resolved, force: force)
     }
 
     // A reappearing panel keeps this project's shown workflow while it refreshes instead of blanking its rows.

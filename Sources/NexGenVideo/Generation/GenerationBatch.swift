@@ -140,6 +140,8 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
         var undeliveredCount: Int { state == .complete ? placeholders.count - outputAssetIDs.count : 0 }
         /// Written only in 3.8.2 projects; absent from the bytes otherwise.
         var refusal: Refusal? = nil
+        /// When a `refused` item was closed. Missing in older journals.
+        var refusedAt: Date? = nil
     }
     let batchID: String
     let authorityID: String?
@@ -147,6 +149,11 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
     let pricingOverrideItemIDs: [String]?
     private(set) var revision: Int
     private(set) var executions: [Execution]
+
+    private static let refusalMarker = Data(#""refusal":"refused""#.utf8)
+
+    /// Whether canonical bytes can hold a refused item, without decoding them.
+    static func mentionsRefusal(_ bytes: Data) -> Bool { bytes.range(of: refusalMarker) != nil }
 
     init(approving batch: GenerationBatch, authorityID: String,
          approval: GenerationBatchApproval = .verifiedPrices, at date: Date = Date()) throws {
@@ -208,6 +215,9 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
             case .refused?: guard execution.state == .failed, execution.transactionID != nil else { throw invalidState() }
             case .held?: guard execution.state == .blocked, execution.transactionID == nil else { throw invalidState() }
             case nil: break
+            }
+            if let refusedAt = execution.refusedAt {
+                guard execution.refusal == .refused, refusedAt.timeIntervalSince1970.isFinite else { throw invalidState() }
             }
             switch execution.state {
             case .queued, .canceled:
@@ -301,7 +311,7 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
         revision += 1
     }
 
-    mutating func stop(itemID: String, state: State, detail: String, refusal: Refusal? = nil) throws {
+    mutating func stop(itemID: String, state: State, detail: String, refusal: Refusal? = nil, at date: Date = Date()) throws {
         let index = try index(of: itemID)
         guard state == .failed || state == .blocked,
               [.queued, .submitting, .running].contains(executions[index].state),
@@ -309,6 +319,7 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
         executions[index].state = state
         executions[index].detail = detail
         executions[index].refusal = refusal
+        executions[index].refusedAt = refusal == .refused ? date : nil
         revision += 1
     }
 

@@ -34,6 +34,28 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
                 endSeconds: Double(endFrame) / Double(fps), tolerance: 1 / Double(fps))
         }
     }
+    /// The length a range needs to stand for its shot in the film.
+    struct ShotLength: Equatable, Sendable {
+        let frames: Int
+        let fps: Int
+
+        init(frames: Int, fps: Int) { self.frames = frames; self.fps = fps }
+
+        init?(shotID: String, projection: ProductionPlanProjectionV1) throws {
+            let timebase = projection.timebase
+            guard timebase.fpsDenominator > 0, timebase.fpsNumerator % timebase.fpsDenominator == 0,
+                  let fps = Int(exactly: timebase.fpsNumerator / timebase.fpsDenominator), let timing = projection.timing(for: shotID),
+                  let frames = Int(exactly: try ProductionPlanAssemblyV1.coveringFrameCount(for: timing.durationTicks, timebase: timebase)) else { return nil }
+            self.init(frames: frames, fps: fps)
+        }
+
+        func problem(with range: Range) -> String? {
+            if range.fps != fps { return String(localized: "This shot runs at \(fps) fps. Review a range at that frame rate.") }
+            guard range.endFrame - range.startFrame != frames else { return nil }
+            return String(localized: "This shot needs \(frames) frames. This range has \(range.endFrame - range.startFrame).")
+        }
+    }
+
     let schema: String
     let takeID: String
     let source: RenderPublishedArtifactV1

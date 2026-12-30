@@ -24,12 +24,30 @@ public final class FileDigestReadinessCache: @unchecked Sendable {
     private var entries: [String: Entry] = [:]
     private var access: UInt64 = 0
     private let capacity: Int
+    /// nil caches on every volume.
+    private let isLocal: (@Sendable (URL) -> Bool)?
 
-    public init(capacity: Int = 512) { self.capacity = max(1, capacity) }
+    public init(capacity: Int = 512) {
+        self.capacity = max(1, capacity)
+        isLocal = nil
+    }
+
+    /// A network volume may report stale file attributes, so its files are read on every call.
+    public static func localVolumesOnly() -> FileDigestReadinessCache {
+        FileDigestReadinessCache(isLocal: { url in
+            (try? url.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal) == true
+        })
+    }
+
+    init(capacity: Int = 512, isLocal: @escaping @Sendable (URL) -> Bool) {
+        self.capacity = max(1, capacity)
+        self.isLocal = isLocal
+    }
 
     func digest(of url: URL, read: (FileHandle) throws -> String) throws -> String {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        if let isLocal, !isLocal(url) { return try read(handle) }
         let stamp = try Self.stamp(handle)
         let key = url.standardizedFileURL.path
         if let cached = lock.withLock({ () -> String? in

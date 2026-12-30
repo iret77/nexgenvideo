@@ -42,16 +42,31 @@
             "Take review asks first whether each required action of the shot is visible. A take without it cannot be selected, and a trim cannot cut it off.",
             "Film review checks every picture cut for nearly identical pictures and light jumps, and records your decision per cut before export.",
             "Generated and corrected stills get a check of the complete picture before they are offered for approval.",
-            "A take repair keeps the prompt passages you mark as working; a prompt that lost one is not sent."
+            "A take repair keeps the prompt passages you mark as working; a prompt that lost one is not sent.",
+            "AI activity names the step that is running and the task it belongs to. Stopping no longer leaves a half-finished answer as the last result, and steps that never ran no longer count as problems.",
+            "A result you already decided no longer looks open because of a later question. Brief edits come back if the AI ends without applying them.",
+            "The approval bar names the phase it approves and keeps its height while a phase is checked. Long lists of missing reference images are shortened, with every name in the details.",
+            "Script and Production Design open with a one-sentence lead, and Treatment names the decision that is still open and covers every section of a longer passage.",
+            "Audio Analysis no longer warns about steps this version does not include, and says so when neither a beat nor sections were found.",
+            "The Brief no longer shows the tempo of a replaced track, a custom mission keeps your exact wording, and Project Settings offers only resolutions your production can deliver.",
+            "The Storyboard's song lanes scroll with the sketches when space is short, and sketches never use an image model you turned off.",
+            "Shot List and Shot Planning show the number of shots. The Shot List opens even when a file is missing, marks the affected shots and says when a model is no longer available.",
+            "A prop state without its own sheet is named before References are approved, and a changed description asks for a new look at the images of that element.",
+            "An image confirmed for two characters asks which one is meant.",
+            "Film and take findings show the right second and the shot that is visible there. Rejected cuts stay rejected when a check file is damaged.",
+            "A film review keeps its approved model when you pick another one, and an interrupted review can be started anew.",
+            "Requests canceled while their references upload show as canceled, not failed, and images from a stopped request count in the phase's spending.",
+            "A request a provider refused also holds the same shot or sheet in other batches."
           ]
         },
         {
           "heading": "Music Video",
           "items": [
-            "Music Video 0.7.8 requires NexGenVideo 0.8.1. Projects made with Music Video 0.7.4 or later open with their own pack version.",
+            "Music Video 0.7.9 requires NexGenVideo 0.8.1. Projects made with Music Video 0.7.4 or later open with their own pack version.",
             "New Project offers Install Format Pack when the plugin library is unreachable or a download fails. A project installs only the pack version it needs, and an unsuitable pack is refused before the download.",
             "Sung phrases and music reviews must match the shots they name, and only frames in which a shot is visible count.",
-            "A damaged format pack is reinstalled in the version the project uses."
+            "A damaged format pack is reinstalled in the version the project uses.",
+            "Excerpt times are shown in minutes and seconds, and a minimum length is never rounded down."
           ]
         },
         {
@@ -61,7 +76,10 @@
             "Cancelling a format pack upgrade keeps the project usable and its unsaved work.",
             "A project from a newer NexGenVideo is no longer saved with media details missing.",
             "Choosing another song can be undone, also after Save As, and a crash or failure while choosing one no longer leaves the project half changed.",
-            "Opening large projects no longer freezes the app during the version check."
+            "Opening large projects no longer freezes the app during the version check.",
+            "A project changed by a newer version of NexGenVideo is no longer saved over by an older one, and production files without a readable project file are never overwritten.",
+            "Start Production waits until a running export is finished.",
+            "The format pack update says that it installs the pack and updates a protected copy of the project."
           ]
         },
         {
@@ -69,7 +87,9 @@
           "items": [
             "Seedance 2.6 is available on fal.ai and Higgsfield at 720p, 1080p and 4K, together with 2.6 Flash, and on Runway for extending a clip.",
             "Seedance models on Higgsfield offer their full reference limits, up to 30 images, 10 videos and 10 audio files.",
-            "When a provider's content check refuses a request, NexGenVideo says so, records it in the project, holds only the requests that depend on it and sends nothing again by itself."
+            "When a provider's content check refuses a request, NexGenVideo says so, records it in the project, holds only the requests that depend on it and sends nothing again by itself.",
+            "Models and routes with the same name can be told apart, and image models in the Brief keep a readable name while their provider is disconnected.",
+            "An updated Claude Code is used from the next message, and Settings says when model research needs Claude Code."
           ]
         }
       ]
@@ -119,7 +139,7 @@
             "A running generation batch shows its requests as picture tiles and names what is missing in the film.",
             "Every workspace has the same media inspector: picture, actions, inputs, then reason, prompt and technical details. A failure banner names the item.",
             "Before Shot Planning is approved, NexGenVideo asks only when your own imported story names an object and leaves open what is written or shown on it, with the AI’s idea as an answer. Everything else the AI decides itself.",
-            "Prompts the agent writes are checked for unclear wording before anything is priced, image prompts also for contradictions.",
+            "Image and video prompts the agent writes are checked for unclear wording before anything is priced, image prompts also for contradictions.",
             "Repeating a sketch, reference image, frame or take starts with a look at the previous result, and its approval shows what changes.",
             "In Frames and Render, images, videos and upscales that belong to no shot always ask first, and so does any change of the model you chose.",
             "Sanity checks pacing, repeated pictures, missing references and picture formats again, one line per rule with its shots.",
@@ -130,7 +150,7 @@
             "The export list shows a poster, the state as a sign and only the action that fits.",
             "Wording that makes a model paint a picture into the scene, such as “paint her from behind”, is refused in every text and again right before an image or video is ordered. The message says what to write instead. “Paint” stays allowed where something painted belongs in the scene.",
             "The agent runs on the newest Claude Opus the account offers. With a Claude subscription, the chat now lets you choose Opus, Sonnet or Haiku.",
-            "With extra footage chosen in the Brief, videos are ordered longer where the model allows it and keep their planned length in the cut.",
+            "With extra footage chosen in the Brief, videos are ordered longer where the model and the shot allow it and keep their planned length in the cut.",
             "A production without a format pack starts directly and recovers after a crash before its first save."
           ]
         },
@@ -215,7 +235,7 @@
           "heading": "Workflow",
           "items": [
             "Image generation preserves compiled prompts, exact request options, reference roles, masks and output provenance across approval, rerun and batch restore.",
-            "Without a chosen image model, Bible sheets and Frames in Music Video use Flare; Sunburst remains available for precision work.",
+            "Without a chosen or default image model, Bible sheets and Frames in Music Video use Flare; Sunburst remains available for precision work.",
             "Matching Media Library items appear before new-file controls in intake cards, with search shown only when multiple items need filtering.",
             "Confirmed character and location references cannot be reassigned as Production Design style.",
             "Image decisions show selectable thumbnails with descriptive labels and persistent Media Library filenames, and preserve the exact chosen asset for the Agent.",

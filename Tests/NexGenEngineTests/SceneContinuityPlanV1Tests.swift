@@ -156,6 +156,13 @@ struct SceneContinuityPlanV1Tests {
         #expect(codes([.medium, .medium], boundary(1)).isEmpty)
         #expect(codes([.medium, .medium], boundary(1, angle: false, exception: "Jump cut on the lid.")).isEmpty)
         #expect(codes([.medium, .medium], boundary(1, .continuation, angle: false)).isEmpty)
+
+        let directed = SceneContinuityDraftV1(scenes: [scene([line(1, .medium), line(2, .medium)])],
+            boundaries: [boundary(1, angle: false, exception: "Jump cut on the lid.")])
+        let unapproved = SceneContinuityAuditV1.findings(projection: plan, plan: bound(directed), videoModelByShotID: [:],
+                                                         shotListApproved: false)
+        #expect(unapproved.map(\.code) == ["CUT_WITHOUT_CHANGE"])
+        #expect(unapproved.first?.message.contains("once the Shot List is approved") == true)
     }
 
     @Test func theSameViewOfTheSameActionIsRepeatedCoverage() {

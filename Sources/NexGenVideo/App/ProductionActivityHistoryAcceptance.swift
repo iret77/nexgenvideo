@@ -17,10 +17,20 @@ enum ProductionActivityHistoryAcceptance {
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         editor.revealReviewSurface(for: "treatment")
+        editor.mediaPanelVisible = true
+        editor.inspectorPanelVisible = true
         editor.showsAgentActivity = true
         let driver = ProductionVisualSourcesDriver(window: window, output: output, name: "production-activity-history")
+        func requireBothColumns(_ moment: String) throws {
+            guard window.contentView?.bounds.size == AppTheme.Window.projectMin, editor.isSidebarPresented, editor.isInspectorPresented else {
+                throw failed("The \(moment) was not read with both side columns open at 960 pt.")
+            }
+        }
+        try await driver.waitForPresentation(of: window, requiredViewport: AppTheme.Window.projectMin) {
+            window.isKeyWindow && editor.isSidebarPresented && editor.isInspectorPresented
+        }
         let prior = AgentMessage(role: .assistant, blocks: [.toolUse(id: "recorded-analysis", name: "show_result_summary",
-            inputJSON: #"{"title":"Audio analysis interpreted","outcome":"done","facts":[{"kind":"tempo","label":"Tempo","value":"112 BPM","state":"ok"},{"kind":"key","label":"Key","value":"G major","state":"ok"},{"kind":"structure","label":"Sections","value":"1:51 found by alignment only","state":"attention"},{"kind":"note","label":"Irregular bars","value":"Around 0:14–0:19","state":"attention"},{"kind":"note","label":"Music understanding","value":"Not available","state":"info"}]}"#)])
+            inputJSON: #"{"title":"Audio analysis interpreted","outcome":"done","facts":[{"kind":"tempo","label":"Tempo","value":"112 BPM","state":"ok"},{"kind":"key","label":"Key","value":"G major","state":"ok"},{"kind":"structure","label":"Sections","value":"1:51 found by alignment only","state":"attention","note":"Cuts may miss the section change"},{"kind":"note","label":"Irregular bars","value":"Around 0:14–0:19","state":"attention","note":"Cuts may drift from the beat there"},{"kind":"note","label":"Music understanding","value":"Not available","state":"info"}]}"#)])
         let answer = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: .init(
             selections: [.init(label: "Video model", values: ["Recorded model"], questionKey: "video"),
                 .init(label: "Preview", values: ["Draft"], questionKey: "preview")], attachmentNames: [], confirmed: false,
@@ -63,6 +73,8 @@ enum ProductionActivityHistoryAcceptance {
         guard driver.text("agent.result.title", in: window) == nil, driver.text("agent.earlier.title", in: window) != nil else {
             throw failed("The running Treatment was presented as a completed result.")
         }
+        try requireBothColumns("task status")
+        try driver.visible(["agent.live.detail", "production.working.step"], in: window)
         try driver.capture("rejected-write-planning-960", target: window)
         // The input stays open while Treatment runs; what it sends answers the newest finished result.
         let reply = "Keep the camera direction."
@@ -87,6 +99,7 @@ enum ProductionActivityHistoryAcceptance {
         guard reason == "Wait for the current task to finish before sending this reply." else {
             throw failed("The reply does not explain why Send must wait for the current task.")
         }
+        try requireBothColumns("reply")
         try driver.visible(["agent.composer.input", "agent.composer.send", "agent.reply.blocker"], in: window)
         try ProductionPlanningAcceptanceFixture.recordStoryChoice(in: context)
         let retry = try await runtime.perform(id: "retried-treatment", name: "write_treatment",
@@ -137,6 +150,7 @@ enum ProductionActivityHistoryAcceptance {
               analysis.summary.facts.first?.value == "1:51 found by alignment only" else {
             throw failed("Diagnostics did not preserve the three recorded audio notes.")
         }
+        try requireBothColumns("diagnostics")
         try driver.capture("focused-diagnostics-960", target: window)
         try await checkDiagnostics(initID: "recorded-init", audioID: "recorded-analysis", driver: driver)
         try await driver.reveal("agent.diagnostics.log", in: window)
@@ -155,6 +169,11 @@ enum ProductionActivityHistoryAcceptance {
         guard driver.text("agent.decision.answer.brief|video.value", in: window) == "Recorded model",
               driver.text("agent.decision.answer.brief|preview.value", in: window) == "Draft" else {
             throw failed("Recorded decisions lost their question identity or value.")
+        }
+        try requireBothColumns("decision rows")
+        for answer in ["agent.decision.answer.brief|video.value", "agent.decision.answer.brief|preview.value"] {
+            try await driver.reveal(answer, in: window)
+            try driver.visible([answer], in: window)
         }
         try driver.capture("phase-decisions-960", target: window)
         let earlier = DecisionHistoryProjection(messages: service.messages).answers.filter { $0.phase == nil }
@@ -187,7 +206,7 @@ enum ProductionActivityHistoryAcceptance {
         }
         try driver.capture("error-before-first-answer-960", target: window)
         try await checkStoredProject(output.appendingPathComponent("structure-sample"), service: service, driver: driver)
-        return ["viewport": "960pt", "scale": scale, "firstWriteRejected": true, "retryWroteVersion": saved.meta.version,
+        return ["viewport": "960pt", "scale": scale, "bothSideColumns": true, "firstWriteRejected": true, "retryWroteVersion": saved.meta.version,
             "sharedPlanningStep": true, "resolvedProblems": 1, "recordedNotes": 3, "copiedCollapsedDetails": true,
             "decisionQuestionsPreserved": true, "retainedReplyDuringRetry": true, "errorBeforeFirstAnswer": true]
     }

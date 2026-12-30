@@ -278,6 +278,8 @@ enum AgentRuntimeEvent: Equatable, Sendable {
     case thinking(messageID: String?, block: AnthropicThinkingBlock)
     case serverTool(messageID: String?, block: AnthropicServerToolBlock)
     case toolCall(messageID: String?, id: String, name: String, inputJSON: String)
+    /// An announced call starts to run; only runtimes that run announced calls one after another report it.
+    case toolStarted(id: String)
     case toolResult(id: String, content: [ToolResult.Block], isError: Bool)
     case usage(AgentRuntimeUsage)
     /// The exact model ID the provider named for this turn.

@@ -91,6 +91,8 @@ struct ExportJobCard<Details: View>: View {
     /// Why the files of a finished export did not pass their last check.
     let checkFailure: String?
     let canRetry: Bool
+    /// Rises with every requested file check, so a restored poster shows again.
+    let verification: Int
     @Binding var showsDetails: Bool
     let select: () -> Void
     let perform: (Presentation.Action) -> Void
@@ -103,6 +105,7 @@ struct ExportJobCard<Details: View>: View {
     private struct SourceKey: Equatable {
         let home: URL?
         let status: ExportJobStatus
+        let verification: Int
     }
 
     private var fileProblem: String? {
@@ -144,7 +147,7 @@ struct ExportJobCard<Details: View>: View {
         .padding(AppTheme.Spacing.md)
         .background(selected ? AppTheme.Background.prominentColor : AppTheme.Background.raisedColor,
                     in: RoundedRectangle(cornerRadius: AppTheme.Radius.md))
-        .task(id: SourceKey(home: editor.workingRoot, status: job.status)) { await loadSource() }
+        .task(id: SourceKey(home: editor.workingRoot, status: job.status, verification: verification)) { await loadSource() }
     }
 
     private var summary: some View {

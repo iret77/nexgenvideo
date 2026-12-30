@@ -130,6 +130,30 @@ struct ProductionTechniqueDecisionTests {
                 try PipelineTechniqueDecision.record(change, phase: "render", dataRoot: current.root, input: input)
             }
         }
+        let message = AgentMessage(role: .user, blocks: [.text("The first shots are great. Don't change the light. The look  drifts between shots.")])
+        for invented in ["The look drifts between all shots.", "change the light.", "The look drifts"] {
+            var altered = change
+            altered["userDirection"] = invented
+            #expect(throws: ToolError.self) {
+                try PipelineTechniqueDecision.record(altered, phase: "render", dataRoot: current.root, input: message)
+            }
+        }
+        let mixed = AgentMessage(role: .user, blocks: [.text("The first shots are great. \(direction) Go on.")])
+        let copy = try project()
+        defer { try? FileManager.default.removeItem(at: copy.home) }
+        try PipelineTechniqueDecision.record(recommendation, phase: "treatment", dataRoot: copy.root, input: nil)
+        try PipelineTechniqueDecision.record(change, phase: "render", dataRoot: copy.root, input: mixed)
+        #expect(try ProductionTechniqueStoreV1.load(dataRoot: copy.root)?.current?.answer?.answer == direction)
+
+        let url = ProductionTechniqueStoreV1.url(dataRoot: current.root)
+        let before = try Data(contentsOf: url)
+        do {
+            try PipelineTechniqueDecision.record(change, phase: "render", dataRoot: current.root, input: nil)
+            Issue.record("A change without the user's own chat message must be refused.")
+        } catch let error as ToolError {
+            #expect(error.localizedDescription.contains("ask for the different look in NexGenVideo's chat"))
+        }
+        #expect(try Data(contentsOf: url) == before)
         try PipelineTechniqueDecision.record(change, phase: "render", dataRoot: current.root, input: user)
         let state = try #require(try ProductionTechniqueStoreV1.load(dataRoot: current.root))
         #expect(state.decisions.map(\.status) == [.assumed, .confirmed])

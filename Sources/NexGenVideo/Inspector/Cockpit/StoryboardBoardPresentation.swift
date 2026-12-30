@@ -1,3 +1,4 @@
+import AppKit
 import NexGenEngine
 import SwiftUI
 
@@ -161,6 +162,31 @@ enum StoryboardBoardPresentation {
         guard let section = section(at: seconds, song: song) else { return current }
         return section.index == current ? nil : section.index
     }
+
+    /// The section before or after the selected one; both ends keep their section.
+    static func neighbour(of current: Int?, forward: Bool, song: StoryboardBoardSong?) -> Int? {
+        let sections = (song?.sections ?? []).sorted { $0.start < $1.start }
+        guard let position = sections.firstIndex(where: { $0.index == current }) else {
+            return forward ? sections.first?.index : current
+        }
+        let target = position + (forward ? 1 : -1)
+        return sections.indices.contains(target) ? sections[target].index : current
+    }
+
+    /// The smallest whole sketch tile: the smallest media thumbnail over both caption lines, with the Board's padding around it.
+    static func smallestTileHeight(interfaceScale: CGFloat) -> CGFloat {
+        let captions = [AppTheme.Typography.ui, AppTheme.Typography.metadata].map { size in
+            let font = NSFont.systemFont(ofSize: size * interfaceScale)
+            return (font.ascender - font.descender + font.leading).rounded(.up)
+        }
+        return CGFloat(AppTheme.MediaPanel.thumbnailSmall) / AppTheme.MediaPanel.thumbnailAspect
+            + captions.reduce(0, +) + 2 * AppTheme.Spacing.xs + AppTheme.Spacing.xxs + 2 * AppTheme.Spacing.lg
+    }
+
+    /// The song lanes stay above the Board while a whole tile fits below them; in a shorter column they scroll with it.
+    static func lanesScroll(columnHeight: CGFloat, lanesHeight: CGFloat, interfaceScale: CGFloat) -> Bool {
+        columnHeight - lanesHeight < smallestTileHeight(interfaceScale: interfaceScale)
+    }
 }
 
 /// The face of a sketch tile: the media library's grid thumbnail with one title line and one muted shot line.
@@ -208,8 +234,7 @@ struct StoryboardSketchTileView: View {
     }
 }
 
-/// Stacks a sketch tile's thumbnail over its caption lines. The 16:9 thumbnail shrinks until the whole tile fits `maxHeight`,
-/// so one tile stays inside the visible Board at every interface scale; it never drops below the smallest media thumbnail.
+/// A 16:9 thumbnail over its caption lines; it shrinks to fit `maxHeight`, but never below the smallest media thumbnail.
 struct StoryboardTileStack: Layout {
     let maxHeight: CGFloat
     let spacing: CGFloat
@@ -235,7 +260,7 @@ struct StoryboardTileStack: Layout {
 
     /// The thumbnail's frame first, then one full-width frame per caption line.
     static func frames(width: CGFloat, maxHeight: CGFloat, spacing: CGFloat, captions: [CGFloat]) -> [CGRect] {
-        let ratio: CGFloat = 16.0 / 9.0
+        let ratio = AppTheme.MediaPanel.thumbnailAspect
         let captionHeight = captions.reduce(0, +) + spacing * CGFloat(captions.count)
         let smallest = min(width, CGFloat(AppTheme.MediaPanel.thumbnailSmall)) / ratio
         let thumbnailHeight = max(smallest, min(width / ratio, maxHeight - captionHeight))

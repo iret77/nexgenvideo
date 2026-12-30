@@ -101,6 +101,19 @@ struct SceneContinuityPlanWriterTests {
         #expect(shown.scenes["red"]?.title == "Red circle")
         #expect(shown.scene(of: cut.incomingShotID)?.id == "blue")
         #expect(shown.exceptions([cut.outgoingShotID, cut.incomingShotID]).map(\.id) == ["cut." + cut.incomingShotID])
+
+        // The director's words count from the approval of exactly this Shot List.
+        func sanityCodes() throws -> [String] {
+            let data = try NativeCockpitReader.sanityJSON(dataRoot: root, workflow: HostWorkflowKey.core(.current))
+            let object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+            return try #require(object["findings"] as? [[String: Any]]).filter { $0["level"] as? String == "error" }.compactMap { $0["code"] as? String }
+        }
+        #expect(try sanityCodes() == ["CUT_WITHOUT_CHANGE"])
+        try await Fixture.approve("shotlist", in: context)
+        #expect(try sanityCodes().isEmpty)
+        let url = root.appendingPathComponent(SceneContinuityPlanV1.versionPath(try ProductionPlanningLineageV2.projection(dataRoot: root).header.revision))
+        try (Data(contentsOf: url) + Data("\n".utf8)).write(to: url)
+        #expect(try sanityCodes() == ["CUT_WITHOUT_CHANGE"])
     }
 
     @Test func anOlderProjectHasNoPlanAndRefusesTheArgument() async throws {

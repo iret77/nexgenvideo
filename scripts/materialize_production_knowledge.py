@@ -5,6 +5,7 @@ hashes in the manifest of the NGV libraries and profiles every version shares.
 
 Usage: python3 scripts/materialize_production_knowledge.py
 """
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -203,4 +204,5 @@ def materialize():
 
 
 if __name__ == "__main__":
+    argparse.ArgumentParser(description="Write the runtime production knowledge libraries from the authored corpora.").parse_args()
     materialize()

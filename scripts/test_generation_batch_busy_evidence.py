@@ -30,6 +30,14 @@ class BatchBusyEvidenceTests(unittest.TestCase):
                                       if row.get("id") != "generation-batch.continue.batch"]
         self.assertFalse(validate(changed, self.root))
 
+    def test_the_finished_picture_works_by_keyboard_and_speaks_its_request(self):
+        for key, value in (("openedWith", ["click", "return"]), ("focusReturned", False), ("spokenLabel", "Show image large"),
+                           ("assetID", "another")):
+            changed = copy.deepcopy(self.native)
+            next(row["evidence"] for row in changed["interactions"] if row.get("label") == "batch picture by keyboard")[key] = value
+            with self.subTest(key):
+                self.assertFalse(validate(changed, self.root))
+
     def test_duplicate_submission_or_changed_output_is_rejected(self):
         path = self.root / "batch-busy-evidence/requests.json"
         requests = json.loads(path.read_bytes())

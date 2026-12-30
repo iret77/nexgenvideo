@@ -245,13 +245,13 @@ struct PipelineProductionRoutingTests {
             modelID: "fixture-model",
             requirement: requirement
         ))
-        #expect(!PipelineProductionRouting.providerAdapterSupports(
+        #expect(PipelineProductionRouting.providerAdapterDeficit(
             referencePlan: plan,
             route: route,
             target: target(roles: []),
             modelID: "fixture-model",
             requirement: requirement
-        ))
+        )?.hasSuffix("has no start-frame input for this model") == true)
         #expect(!PipelineProductionRouting.providerAdapterSupports(
             referencePlan: plan,
             route: route,
@@ -279,13 +279,35 @@ struct PipelineProductionRoutingTests {
             endpoint: "generate_video",
             endpointBackedFields: false
         )
-        #expect(!PipelineProductionRouting.providerAdapterSupports(
+        #expect(PipelineProductionRouting.providerAdapterDeficit(
             referencePlan: Self.plan(route: unproven, bindings: [binding]),
             route: unproven,
             target: target(roles: ["start_image"]),
             modelID: "fixture-model",
             requirement: requirement
-        ))
+        )?.hasPrefix("the provider does not state which") == true)
+    }
+
+    @MainActor
+    @Test("a Runway shot names the setting Runway cannot take")
+    func runwayNamesTheUnsupportedSetting() throws {
+        let modelID = "runway/gen4_turbo"
+        try #require(RunwayModelRegistry.model(for: modelID) != nil)
+        let start = Self.binding(semanticJobID: CoreReferenceSemanticJobIDV1.firstFrame,
+            inputSlotID: CoreReferenceInputSlotIDV1.firstFrame)
+        func deficit(resolution: String?, sound: Bool) -> String? {
+            let requirement = ProductionRequirementV1(
+                modalityID: CapabilityModalityV1.video.rawValue, modeIDs: ["image-to-video"], visibleEntityCount: 1,
+                requiresFirstFrame: true, duration: .init(preferredSeconds: 5, minimumSeconds: 5, maximumSeconds: 5),
+                resolution: resolution, aspectRatio: "16:9", requiresOutputAudio: sound)
+            let route = Self.route(requirement: requirement, endpoint: modelID, provider: .runway)
+            return PipelineProductionRouting.providerAdapterDeficit(referencePlan: Self.plan(route: route, bindings: [start]),
+                route: route, target: Self.target(modelID: modelID, provider: .runway, endpoint: modelID),
+                modelID: modelID, requirement: requirement)
+        }
+        #expect(deficit(resolution: nil, sound: false) == nil)
+        #expect(deficit(resolution: "720p", sound: false)?.contains("no resolution setting, and this shot asks for 720p") == true)
+        #expect(deficit(resolution: nil, sound: true)?.contains("no sound") == true)
     }
 
     @MainActor
@@ -495,6 +517,7 @@ struct PipelineProductionRoutingTests {
         inputSlotModeID: String = "image-to-video",
         projectID: String = "project-001",
         shotID: String = "shot-001",
+        provider: GenerationProvider? = nil,
         transformFields: ((inout ResolvedCapabilityFieldsV1) -> Void)? = nil
     ) -> ProductionRouteV1 {
         let evidence = CapabilityEvidenceV1(
@@ -603,9 +626,9 @@ struct PipelineProductionRoutingTests {
             researchNeeded: false,
             fields: fields
         )
-        let providerID = endpoint == "generate_video"
+        let providerID = provider?.rawValue ?? (endpoint == "generate_video"
             ? GenerationProvider.higgsfield.rawValue
-            : GenerationProvider.fal.rawValue
+            : GenerationProvider.fal.rawValue)
         let transportID = endpoint == "generate_video"
             ? ProviderTransport.mcp.rawValue
             : ProviderTransport.api.rawValue

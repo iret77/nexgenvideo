@@ -6,7 +6,7 @@ import struct
 
 SONG_RATE = 48000
 
-from production_bible_entity_evidence import parsed_yaml, require, validate as validate_bible
+from production_bible_entity_evidence import parsed_yaml, require, validate as validate_bible, viewer_returns
 
 
 def wav16(data, expected=22050):
@@ -173,6 +173,10 @@ def validate(directory):
                           "production.musicvideo.purpose.native-spoken-owner": "Shot 1, Shot 2 · Dialogue / scene audio",
                           "production.musicvideo.mouth.native-spoken-owner.0": expected_mouth,
                           "production.musicvideo.coverage.native-spoken-coverage.spoken-owner": expected_coverage}
+        motif = extension["visualArc"]["motifs"][0]
+        section = next(item for item in extension["visualArc"]["sections"] if item["shot_ids"])
+        expected_texts["production.musicvideo.motif." + motif["id"]] = motif["description"]
+        expected_texts["production.musicvideo.function." + section["section_id"]] = section["musical_function"]
         readings = [row["evidence"] for row in events if row.get("kind") == "verified-state"
                     and row.get("label") == "complete compiled direction inspected"]
         for identifier, value in expected_texts.items():
@@ -182,7 +186,10 @@ def validate(directory):
         require(any(name.endswith("-role-and-coverage-visible.png") for name in native["screenshots"]), "actual role review screenshot")
         disclosure = {row["evidence"]["id"] for row in events if row.get("kind") == "verified-state"
                       and row.get("label") == "native disclosure pointer"}
-        require({"production.musicvideo.performance.open", "production.musicvideo.coverage.open"} <= disclosure, "actual native disclosure input")
+        require({"production.musicvideo.performance.open", "production.musicvideo.coverage.open", "production.musicvideo.arc.open",
+                 "production.musicvideo.section." + section["section_id"] + ".open"} <= disclosure, "actual native disclosure input")
+        require(len(viewer_returns(events, "production.musicvideo.shot." + section["section_id"] + "." + section["shot_ids"][0])) == 1,
+                "Music Video shot picture opened in the image viewer")
         for image in native["screenshots"]:
             require(Path(image).name == image and len(read(image)) > 1000 and read(image).startswith(b"\x89PNG\r\n\x1a\n"), "retained native role screenshot")
     negatives = evidence["negatives"]

@@ -23,6 +23,7 @@ enum ProductionBibleGate {
     private static func missingAnchors(dataRoot: URL) -> [String] {
         guard let storyboard = try? PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false),
               let draft = try? ProductionPlanningStoreV1.readShotPlanning(dataRoot: dataRoot, storyboard: storyboard) else { return [] }
-        return BibleAnchorCoverageV1.missing(bible: (try? loadBible(dataRoot: dataRoot)) ?? nil, draft: draft)
+        return BibleAnchorCoverageV1.missing(bible: (try? loadBible(dataRoot: dataRoot)) ?? nil, draft: draft,
+            states: ((try? BibleEntityStateStoreV1.loadIfPresent(dataRoot: dataRoot)) ?? nil)?.states ?? [])
     }
 }

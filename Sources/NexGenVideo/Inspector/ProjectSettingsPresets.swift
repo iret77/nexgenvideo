@@ -62,6 +62,22 @@ enum QualityPreset: CaseIterable {
         min(width, height) == shortEdge
     }
 
+    /// A production offers what generation and the preferred video model deliver, because no upscale route follows. Larger sizes
+    /// return with the approved Brief, where they only change the export. The current size always stays listed.
+    static func offered(production: Bool, briefApproved: Bool, modelResolutions: [String]?, width: Int, height: Int) -> [QualityPreset] {
+        guard production else { return allCases }
+        let generated = allCases.filter { BriefResolutionBinding.resolution(width: $0.shortEdge, height: $0.shortEdge) != nil }
+        let reached = generated.filter { preset in
+            BriefResolutionBinding.resolution(width: preset.shortEdge, height: preset.shortEdge)
+                .map { BriefResolutionBinding.shortfall($0, offered: modelResolutions) == nil } == true
+        }
+        let deliverable = reached.isEmpty ? generated : reached
+        return allCases.filter { preset in
+            deliverable.contains(preset) || preset.matches(width: width, height: height)
+                || (briefApproved && !generated.contains(preset))
+        }
+    }
+
     private var shortEdge: Int {
         switch self {
         case .hd720: 720

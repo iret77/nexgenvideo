@@ -411,6 +411,44 @@ struct ProviderContentRefusalTests {
             .allSatisfy { $0.state == .queued && $0.refusal == nil })
     }
 
+    @Test func aRefusalMissingFromTheProjectRecordStillHoldsAnotherBatch() async throws {
+        let (root, editor, refusedPackage, otherPackage) = try await preparedProject()
+        defer { cleanup(root) }
+        defer { editor.generationBatchCoordinator.cancelForClose() }
+        let home = try #require(editor.workingRoot), dataRoot = try #require(DataRootResolver.dataRoot(of: home))
+        func batch(_ view: String, _ package: GenerationPackageV1) throws -> GenerationBatch {
+            try GenerationBatch(payload: .init(nonce: UUID(), projectKey: refusedPackage.payload.binding.projectKey, phase: nil, items: [
+                .init(id: UUID().uuidString, purpose: "Anna, \(view)", package: package, sheetSubject: .init(kind: .character, name: "Anna", view: view)),
+            ]))
+        }
+        let refused = try batch("front", refusedPackage), older = try batch("back", otherPackage), newer = try batch("side", otherPackage)
+        let approved = try await GenerationBatchStore.approve(refused, editor: editor)
+        _ = try await GenerationBatchStore.approve(older, editor: editor)
+
+        let item = refused.payload.items[0], transaction = UUID().uuidString, target = refusedPackage.payload.target
+        let reservation = GenerationSpendEvent(transactionId: transaction, kind: .reserved, model: target.modelId,
+            provider: target.provider, transport: target.transport, endpoint: target.endpoint, money: refusedPackage.payload.estimate)
+        editor.generationLog.spendEvents = [reservation]
+        let submitted = try GenerationBatchStore.update(approved, editor: editor, addingSpendEvents: [reservation]) {
+            try $0.beginSubmission(itemID: item.id, packageID: refusedPackage.id, transactionID: transaction,
+                placeholders: placeholders(item, transaction: transaction), batch: refused)
+        }
+        _ = try GenerationBatchStore.update(submitted, editor: editor) {
+            try $0.stop(itemID: item.id, state: .failed, detail: "Refused.", refusal: .refused)
+        }
+        _ = try await GenerationBatchStore.approve(newer, editor: editor)
+        try ProductionPlanningAcceptanceFixture.pin(.v3_8_2, dataRoot: dataRoot)
+        #expect(try ProviderRefusalLog.load(dataRoot: dataRoot).records.isEmpty)
+
+        let held = try GenerationBatchStore.load(id: older.id, home: home)
+        #expect(try held.refusalHold(itemID: older.payload.items[0].id, home: home)?.contains("“Anna, front”") == true)
+        #expect(!ProviderRefusalLog.permitsAutomaticStart(of: older.payload.items.map { $0.refusalScope },
+            approvedAt: held.journal.approvedAt, home: home))
+        // Approving again after the refusal is the decision about it.
+        let released = try GenerationBatchStore.load(id: newer.id, home: home)
+        #expect(try released.refusalHold(itemID: newer.payload.items[0].id, home: home) == nil)
+    }
+
     @Test func aNewerRefusalBindsItsShotAndNoAutomaticStartOverridesIt() throws {
         let current = try dataRoot(.v3_8_2), older = try dataRoot(.v3_6_0)
         defer {

@@ -555,6 +555,9 @@ struct GenerationRetakeTests {
         editor.mediaAssets = assets
         editor.recordFixtureRun(of: assets[1])
         #expect(try await editor.startProductionRerun(asset: assets[0]) == false)
+        // A model that is gone stops only what would run again directly.
+        #expect(!EditAction.rerun.availability(for: assets[0], in: editor, isModelRunnable: { _ in false }).isAvailable)
+        #expect(EditAction.rerun.availability(for: assets[1], in: editor, isModelRunnable: { _ in false }).isAvailable)
         // The plan is read in the background: the window stays usable, and a result that goes away meanwhile is not sent.
         let removal = Task { @MainActor in editor.mediaAssets.removeAll() }
         await #expect(throws: ToolError.self) { try await editor.startProductionRerun(asset: assets[1]) }

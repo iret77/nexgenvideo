@@ -94,7 +94,8 @@ enum HostProductionPhaseGate {
             }
             let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: dataRoot,
                 storyboard: PlanningWriterIO.storyboard(dataRoot: dataRoot))
-            try BibleAnchorCoverageV1.requireCovered(bible: bible, draft: draft)
+            try BibleAnchorCoverageV1.requireCovered(bible: bible, draft: draft,
+                states: BibleEntityStateStoreV1.loadIfPresent(dataRoot: dataRoot)?.states ?? [])
             let references = bible.characters.flatMap(\.referenceImages) + bible.ensembles.flatMap(\.referenceImages)
                 + bible.props.flatMap(\.referenceImages) + bible.locations.flatMap(\.referenceImages)
             for path in Set(references).sorted() {

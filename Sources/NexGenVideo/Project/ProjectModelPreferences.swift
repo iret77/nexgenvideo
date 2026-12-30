@@ -27,7 +27,8 @@ struct ProjectModelPreferences: Sendable, Equatable {
 
     /// The first preferred model of a task that renders shots, nil while the project prefers none.
     var shotVideoModelID: String? {
-        let tasks: [GenerationTask] = [.videoFromStartFrame, .videoFromFirstLastFrame, .videoFromReferences, .videoFromText]
+        let tasks: [GenerationTask] = [.videoFromStartFrame, .videoFromFirstLastFrame, .videoFromReferences, .videoFromText,
+                                       .videoExtend, .videoEdit]
         return tasks.lazy.compactMap { modelID(for: $0) }.first
     }
 

@@ -11,6 +11,8 @@ final class DecisionNoteDraft {
     var isOpen = false
     var error: String?
     var submitting = false
+    /// Cancel gives the keyboard focus back to the action that opened the note.
+    var returnsFocus = false
 
     init(phase: String, action: Action) { self.phase = phase; self.action = action }
 
@@ -19,6 +21,8 @@ final class DecisionNoteDraft {
         error = nil
         isOpen = true
     }
+
+    func cancel() { isOpen = false; returnsFocus = true }
 
     func accepted() { text = ""; error = nil; base = nil; isOpen = false }
 }
@@ -32,7 +36,7 @@ extension EditorViewModel {
     func decisionPhaseLabel(_ phase: String) -> String {
         let label = PhaseDisplay.label(phase)
         guard let root = workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
-              let version = try? PhaseArtifactVersion.current(phase: phase, dataRoot: root) else { return label }
+              let version = agentService.shownArtifactVersion(phase: phase, dataRoot: root) else { return label }
         return "\(label) v\(version)"
     }
 
@@ -66,6 +70,32 @@ extension EditorViewModel {
     }
 }
 
+/// Marks the note's own text field, whose field editor AppKit shares with every other field in the window.
+@MainActor
+final class NoteFieldAnchor {
+    weak var view: NSView?
+
+    func holds(_ fieldEditor: NSView) -> Bool {
+        guard let view, let window = view.window, fieldEditor.window === window else { return false }
+        // The clip view shows the edited lines; the editor itself is taller once a long note scrolls.
+        let shown = fieldEditor.superview ?? fieldEditor
+        let center = shown.convert(NSPoint(x: shown.bounds.midX, y: shown.bounds.midY), to: nil)
+        return view.convert(view.bounds, to: nil).contains(center)
+    }
+}
+
+private struct NoteFieldAnchorView: NSViewRepresentable {
+    let anchor: NoteFieldAnchor
+
+    func makeNSView(context: Context) -> NSView {
+        let view = NSView()
+        anchor.view = view
+        return view
+    }
+
+    func updateNSView(_ view: NSView, context: Context) { anchor.view = view }
+}
+
 struct DecisionNoteEditor: View {
     @Bindable var draft: DecisionNoteDraft
     let phaseLabel: String
@@ -76,6 +106,7 @@ struct DecisionNoteEditor: View {
     var submit: () async -> Void
     @FocusState private var focused: Bool
     @State private var returnMonitor: Any?
+    @State private var fieldAnchor = NoteFieldAnchor()
     @Environment(EditorViewModel.self) private var editor
     @State private var contentHeight: CGFloat?
     @State private var fieldHeight: CGFloat?
@@ -121,6 +152,7 @@ struct DecisionNoteEditor: View {
                     AgentDialogTextField(placeholder: "Describe what you want the AI to do…", text: $draft.text, lines: fieldLines,
                         accessibilityTitle: "Direction for \(phaseLabel)", acceptanceIdentifier: "production.note.field")
                         .focused($focused)
+                        .background { NoteFieldAnchorView(anchor: fieldAnchor) }
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fieldHeight = $0 }
                     if let message = draft.error ?? blockingReason {
                         Text(message).foregroundStyle(AppTheme.Status.warningColor)
@@ -152,13 +184,15 @@ struct DecisionNoteEditor: View {
         .onAppear {
             focused = true
             guard returnMonitor == nil else { return }
-            returnMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [editor, focus = $focused] event in
+            returnMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [editor, fieldAnchor, focus = $focused] event in
                 guard event.keyCode == 36 || event.keyCode == 76,
                       event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
                       let window = event.window, window.isKeyWindow,
                       (window.windowController as? EditorWindowController)?.editorViewModel === editor,
                       focus.wrappedValue, let field = window.firstResponder as? NSTextView,
-                      field.isFieldEditor, field.isEditable, !field.hasMarkedText() else { return event }
+                      field.isFieldEditor, field.isEditable, !field.hasMarkedText(),
+                      // AppKit can move the keyboard to another field before SwiftUI's focus follows.
+                      fieldAnchor.holds(field) else { return event }
                 field.insertNewlineIgnoringFieldEditor(nil)
                 return nil
             }
@@ -179,6 +213,12 @@ extension EditorViewModel {
     var pendingBriefEdits: String? {
         guard let brief else { return nil }
         return storyPanelDrafts.unappliedCommand(against: brief)
+    }
+
+    /// After a turn: edits the agent did not write into the Brief are the user's again.
+    func settleSentBriefEdits() {
+        guard !agentService.isStreaming, !agentService.hasPendingHostFollowUp else { return }
+        storyPanelDrafts.settleSentEdits(brief: brief)
     }
 }
 
@@ -211,7 +251,7 @@ struct BriefEditsDecision: View {
                     draft.text = command
                     let accepted = await editor.submitDecisionNote(draft,
                         approvalID: editor.agentService.pendingGateApproval?.phase == "brief" ? editor.agentService.pendingGateApproval?.id : nil)
-                    if accepted, let brief = editor.brief { editor.storyPanelDrafts.discard(brief: brief) }
+                    if accepted, let brief = editor.brief { editor.storyPanelDrafts.send(brief: brief) }
                     else { failure = draft.error }
                     submitting = false
                 }

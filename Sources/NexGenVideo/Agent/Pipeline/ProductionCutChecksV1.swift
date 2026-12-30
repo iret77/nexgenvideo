@@ -135,23 +135,27 @@ struct ProductionCutChecksV1: Codable, Sendable, Equatable {
     }
 
     /// A rejected cut of the same film becomes clear only with a new observation.
-    func requireRetainedRejections(from previous: ProductionCutChecksV1) throws {
-        for rejected in previous.cuts where rejected.verdict == .reject {
-            guard let current = cuts.first(where: { $0.cut == rejected.cut }),
+    func requireRetainedRejections(from previous: ProductionCutChecksV1?, history: [Int: String] = [:]) throws {
+        let recorded = (previous?.cuts ?? []).filter { $0.verdict == .reject }.map { ($0.cut.cutFrame, $0.observation) }
+        for (frame, observation) in recorded + history.sorted(by: { $0.key < $1.key }).map({ ($0.key, $0.value) }) {
+            guard let current = cuts.first(where: { $0.cut.cutFrame == frame }),
                   current.verdict == .reject
-                    || (!current.observation.isBlank && current.observation != rejected.observation) else {
-                throw GateBlocked("Describe what you see now at frame \(rejected.cut.cutFrame) before clearing this rejected cut.")
+                    || (!current.observation.isBlank && current.observation != observation) else {
+                throw GateBlocked("Describe what you see now at frame \(frame) before clearing this rejected cut.")
             }
         }
     }
 
-    /// Undecided rows for a newly built film. A cut the reviewer rejected in this same film stays rejected.
-    static func rows(cuts: [ProductionPictureCut], measurements: [ProductionCutMeasurement?], previous: ProductionCutChecksV1?) -> [Cut] {
+    /// Undecided rows for a newly built film. A cut the reviewer rejected in this same film stays rejected, also when
+    /// only the film review's `history` still says so.
+    static func rows(cuts: [ProductionPictureCut], measurements: [ProductionCutMeasurement?], previous: ProductionCutChecksV1?,
+                     history: [Int: String] = [:]) -> [Cut] {
         zip(cuts, measurements).map { cut, measurement in
             var row = Cut(cut: cut, measurement: measurement)
-            if let rejected = previous?.cuts.first(where: { $0.cut == cut && $0.verdict == .reject }) {
+            if let observation = history[cut.cutFrame]
+                ?? previous?.cuts.first(where: { $0.cut == cut && $0.verdict == .reject })?.observation {
                 row.verdict = .reject
-                row.observation = rejected.observation
+                row.observation = observation
             }
             return row
         }

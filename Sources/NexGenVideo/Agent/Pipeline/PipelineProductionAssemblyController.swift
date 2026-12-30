@@ -73,9 +73,13 @@ enum PipelineProductionAssemblyController {
                     _ = try ProjectLocalFile.requireHash(source.sha256, at: source.path, dataRoot: root)
                     refs.append(source)
                 } else if ShotDeliveryModeResolverV1.resolve(shot) == .timelineAnimatedStill {
-                    refs.append(try PipelineProductionRenderWriter.requireStill(shotID: shot.id, dataRoot: root).reference)
+                    refs.append(try chosen(at: PipelineProductionRenderWriter.stillPath(shot.id)) {
+                        try PipelineProductionRenderWriter.requireStill(shotID: shot.id, dataRoot: root)
+                    }.reference)
                 } else {
-                    let selected = try PipelineProductionRenderWriter.requireSelected(shotID: shot.id, dataRoot: root)
+                    let selected = try chosen(at: PipelineProductionRenderWriter.selectionPath(shot.id)) {
+                        try PipelineProductionRenderWriter.requireSelected(shotID: shot.id, dataRoot: root)
+                    }
                     refs += [selected.reference, selected.selection.record, selected.selection.review, selected.record.output]
                 }
             }
@@ -110,13 +114,17 @@ enum PipelineProductionAssemblyController {
                 guard current.nextPhase == "render" else { throw changed() }
                 state = .ready; message = String(localized: "The selected production sources are ready to build the cut.")
             }
-        } catch is ProjectLocalFileError {
-            state = .blocked; message = changed().localizedDescription
         } catch {
             state = .blocked; message = error.localizedDescription
         }
         let fingerprint = FileDigest.sha256(of: base + (try PlanningWriterIO.json(refs)) + Data((state.rawValue + message).utf8))
         return .init(projectKey: context.projectKey, fingerprint: fingerprint, state: state, message: message)
+    }
+
+    /// A shot without its choice yet is the normal way into the cut and names the next step; any other file problem says what is wrong.
+    nonisolated static func chosen<Choice>(at path: String, _ read: () throws -> Choice) throws -> Choice {
+        do { return try read() }
+        catch ProjectLocalFileError.missingOrNonRegularFile(let missing) where missing == path { throw changed() }
     }
 
     nonisolated private static func changed() -> GateBlocked {

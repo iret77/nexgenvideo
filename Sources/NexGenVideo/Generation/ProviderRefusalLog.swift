@@ -176,11 +176,17 @@ enum ProviderRefusalLog {
     struct Contents: Sendable, Equatable {
         var records: [ProviderRefusalRecord] = []
         var unreadableRows = 0
+    }
 
-        fileprivate func refusal(binding scope: ProviderRefusalScope, approvedAt: Date?) -> ProviderRefusalRecord? {
-            records.last { record in
-                record.scope.shares(with: scope) && (approvedAt.map { record.refusedAt >= $0 } ?? true)
-            }
+    /// A refusal that binds later requests, from the project's record or from the journal of the batch it ended.
+    struct Binding: Sendable, Equatable {
+        let scope: ProviderRefusalScope
+        let refusedAt: Date
+        let asset: String?
+        let transactionID: String?
+
+        fileprivate func holds(_ scope: ProviderRefusalScope, approvedAt: Date?) -> Bool {
+            self.scope.shares(with: scope) && (approvedAt.map { refusedAt >= $0 } ?? true)
         }
     }
 
@@ -201,23 +207,33 @@ enum ProviderRefusalLog {
     }
 
     /// The refusal an approval does not cover yet, since only a later approval decides about it; nil before 3.8.2.
-    static func refusal(binding scope: ProviderRefusalScope, approvedAt: Date?, home: URL) throws -> ProviderRefusalRecord? {
-        try bindingContents(home: home)?.refusal(binding: scope, approvedAt: approvedAt)
+    static func refusal(binding scope: ProviderRefusalScope, approvedAt: Date?, home: URL) throws -> Binding? {
+        try bindingRefusals(home: home)?.refusals.last { $0.holds(scope, approvedAt: approvedAt) }
     }
 
     /// Whether requests may start without a card. An unreadable record or row asks the user.
     static func permitsAutomaticStart(of scopes: [ProviderRefusalScope], approvedAt: Date?, home: URL?) -> Bool {
         guard let home else { return true }
         do {
-            guard let contents = try bindingContents(home: home) else { return true }
-            return contents.unreadableRows == 0 && scopes.allSatisfy { contents.refusal(binding: $0, approvedAt: approvedAt) == nil }
+            guard let binding = try bindingRefusals(home: home) else { return true }
+            return binding.unreadableRows == 0 && scopes.allSatisfy { scope in
+                !binding.refusals.contains { $0.holds(scope, approvedAt: approvedAt) }
+            }
         } catch { return false }
     }
 
-    private static func bindingContents(home: URL) throws -> Contents? {
+    /// A batch journal also counts, since a refusal is told to the user even when this record could not be written.
+    private static func bindingRefusals(home: URL) throws -> (refusals: [Binding], unreadableRows: Int)? {
         guard let dataRoot = DataRootResolver.dataRoot(of: home),
               try ProductionKnowledgePinStoreV1.load(dataRoot: dataRoot)?.revision.appliesEvidenceDoctrine == true else { return nil }
-        return try load(dataRoot: dataRoot)
+        let contents = try load(dataRoot: dataRoot)
+        let recorded = Set(contents.records.compactMap(\.transactionID))
+        let unrecorded = try GenerationBatchStore.refusals(home: home).filter { refusal in
+            refusal.transactionID.map { !recorded.contains($0) } ?? true
+        }
+        return (unrecorded + contents.records.map {
+            Binding(scope: $0.scope, refusedAt: $0.refusedAt, asset: $0.asset, transactionID: $0.transactionID)
+        }, contents.unreadableRows)
     }
 
     static func holdReason(_ asset: String?) -> String {

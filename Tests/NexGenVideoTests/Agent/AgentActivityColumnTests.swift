@@ -115,8 +115,17 @@ struct AgentActivityColumnTests {
     @Test("a value without spaces keeps one line; a phrase wraps between words")
     func oneLineValues() {
         #expect(AgentResultFactRow.keepsValueOnOneLine("claude-mouse.mp3"))
+        #expect(AgentResultFactRow.keepsValueOnOneLine("My Summer Song final master.mp3"))
+        #expect(!AgentResultFactRow.keepsValueOnOneLine("Sung over the chorus: lead.wav and choir.wav"))
         #expect(!AgentResultFactRow.keepsValueOnOneLine("Beginn 110,96 s"))
         #expect(!AgentResultFactRow.keepsValueOnOneLine("G# major"))
+    }
+
+    @Test("the tooltip carries the reason as recorded")
+    func tooltipKeepsTheRecordedReason() {
+        let fact = AgentResultSummary.Fact(kind: .note, label: "Prompt choice", value: "Block structure", state: .info, note: "Keeps hero look")
+        #expect(AgentResultFactRow.help(fact, recordedNote: "Keeps hero_look") == "Prompt choice · Block structure · Keeps hero_look")
+        #expect(AgentResultFactRow.help(fact, recordedNote: nil) == "Prompt choice · Block structure · Keeps hero look")
     }
 
     @Test("fact rows with and without a state glyph stay apart, inside their frames and unbroken inside words")

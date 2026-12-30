@@ -244,7 +244,8 @@
   "adaptationAuthority": "NGV 3.6.0 extraction design; original source text remains separately attributed",
   "runtimeStatus": "3.6.0-extracted; runtime-delta-pending",
   "runtimeConsumers": [
-   "StoryCausalityPlanV1",
+   "TreatmentCausalityV2",
+   "StoryChangeLintV1",
    "StoryCausalityAuthorshipV1"
   ],
   "baselineIssues": [

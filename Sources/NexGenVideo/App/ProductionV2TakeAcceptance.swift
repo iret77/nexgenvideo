@@ -35,14 +35,20 @@ enum ProductionV2TakeAcceptance {
             throw failed("This generated-take acceptance requires an actual recorded input image to inspect in the sheet.")
         }
         if let image = referenceImage {
+            // An edited, unsaved finding must survive the viewer; an empty form would hide a reset.
+            let draft = "Unsaved observation kept across the image viewer."
+            try await driver.fill("take.observation", value: draft, in: sheet, requireFocusExit: true)
+            guard driver.text("take.observation", in: sheet) == draft else { throw failed("The take observation was not entered.") }
             let passBefore = driver.text("take.pass", in: sheet)
             let findingsBefore = driver.text("take.record-pass", in: sheet)
             let storedBefore = try TakeReview.load(take: snapshot.take, dataRoot: root)
             try await driver.reveal("take.references", in: sheet)
             try await driver.click("take.references", in: sheet)
+            try await driver.wait("take references expanded") { driver.text("take.references", in: sheet) == "expanded" }
             try await ProductionImageViewerAcceptance.inspect(control: "take.reference.open.0", image: image,
                 driver: driver, in: sheet, checkPixels: true, captureLabel: "take-reference-in-sheet")
             guard window.attachedSheet === sheet, sheet.attachedSheet == nil,
+                  driver.text("take.observation", in: sheet) == draft,
                   driver.text("take.pass", in: sheet) == passBefore,
                   driver.text("take.record-pass", in: sheet) == findingsBefore,
                   try TakeReview.load(take: snapshot.take, dataRoot: root) == storedBefore else {
@@ -50,9 +56,11 @@ enum ProductionV2TakeAcceptance {
             }
             try driver.record("native Take Review image remains in its sheet", fields: ["takeID": takeID,
                 "imageSHA256": image.sha256 ?? "", "pass": passBefore ?? "", "findings": findingsBefore ?? "",
-                "sameSheet": true, "reviewUnchanged": true])
+                "unsavedObservation": draft, "sameSheet": true, "reviewUnchanged": true])
             try await driver.reveal("take.references", in: sheet)
             try await driver.click("take.references", in: sheet)
+            try await driver.wait("take references collapsed") { driver.text("take.references", in: sheet) == "collapsed" }
+            try await driver.fill("take.observation", value: "", in: sheet, requireFocusExit: true)
         }
         try await requireReviewBeforeIteration(snapshot: snapshot, context: context, driver: driver, sheet: sheet)
         try await ProductionNativePlayerAcceptance.playWholeTake(duration: snapshot.durationSeconds, driver: driver, sheet: sheet)

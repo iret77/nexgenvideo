@@ -14,6 +14,21 @@ struct DocumentColumn<Content: View>: View {
     }
 }
 
+/// A document's opening: its first sentence as the lead, any further text in the reading flow.
+struct DocumentOpening: View {
+    let text: String
+    let probePrefix: String
+
+    var body: some View {
+        let opening = TreatmentDisplayText.opening(text)
+        if let sentence = opening.sentence { DocumentLead(text: sentence, probe: probePrefix + ".lead") }
+        if !opening.rest.isEmpty {
+            MarkdownText(text: opening.rest)
+                .reviewAcceptanceProbe(probePrefix + ".opening", text: opening.rest)
+        }
+    }
+}
+
 /// The one-sentence summary at the top of a document.
 struct DocumentLead: View {
     let text: String
@@ -110,6 +125,7 @@ extension DocumentHeaderBlock where Trailing == EmptyView {
 struct DocumentFact: Identifiable, Equatable {
     let id: Int
     let label: String
+    /// May carry inline markdown.
     let value: String
     var section: AnalysisSurfaceData.Section? = nil
 }
@@ -134,7 +150,7 @@ struct DocumentFacts: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .frame(width: AppTheme.ComponentSize.cockpitLabelWidth, alignment: .leading)
-                    Text(row.value)
+                    Text(MarkdownText.parseInline(row.value))
                         .foregroundStyle(AppTheme.Text.primaryColor)
                         .textSelection(.enabled)
                         .fixedSize(horizontal: false, vertical: true)
@@ -170,12 +186,13 @@ struct DocumentNumberedRow<Content: View>: View {
 /// Probes keep the block ids of `ArtifactDocumentBlock.parse`.
 struct MarkdownDocumentView: View {
     let text: String
+    /// The text the document opens with, e.g. its summary.
     var lead: String? = nil
     var report: TreatmentReviewData? = nil
     var sections: [AnalysisSurfaceData.Section] = []
-    /// Fact labels under the heading `factSectionsHeading` that name one song section get that section's swatch.
+    /// Fact labels in the block `factSectionsBlock` that name one song section get that section's swatch.
     var factSections: [String: AnalysisSurfaceData.Section] = [:]
-    var factSectionsHeading: String? = nil
+    var factSectionsBlock: Int? = nil
     var probePrefix = "artifact.document"
     var stripsInternalMarkers = false
     var fillsWidth = false
@@ -189,13 +206,11 @@ struct MarkdownDocumentView: View {
         let parts = Self.parts(blocks)
         let headingSections = Self.headingSections(blocks: blocks, sections: sections)
         DocumentColumn(fillsWidth: fillsWidth) {
-            if let lead { DocumentLead(text: lead, probe: probePrefix + ".lead") }
+            if let lead { DocumentOpening(text: shown(lead), probePrefix: probePrefix) }
             ForEach(Array(parts.enumerated()), id: \.offset) { offset, part in
                 if offset > 0 { AppDivider() }
-                let swatches = part.first.flatMap { TreatmentDocumentReader.headingText($0.source) } == factSectionsHeading
-                    && factSectionsHeading != nil ? factSections : [:]
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
-                    ForEach(part) { block in blockView(block, headingSection: headingSections[block.id], factSections: swatches) }
+                    ForEach(part) { block in blockView(block, headingSection: headingSections[block.id]) }
                 }
             }
         }
@@ -203,8 +218,7 @@ struct MarkdownDocumentView: View {
     }
 
     @ViewBuilder
-    private func blockView(_ block: ArtifactDocumentBlock, headingSection: AnalysisSurfaceData.Section?,
-                           factSections: [String: AnalysisSurfaceData.Section]) -> some View {
+    private func blockView(_ block: ArtifactDocumentBlock, headingSection: AnalysisSurfaceData.Section?) -> some View {
         if let heading = TreatmentDocumentReader.headingText(block.source) {
             let time = report?.sections.first(where: { $0.blockID == block.id })
             // With a review report, a heading shows its song section only where the report proves it.
@@ -222,8 +236,8 @@ struct MarkdownDocumentView: View {
                     .reviewAcceptanceProbe(probePrefix + ".block.\(block.id)", text: shown(block.source))
             case .facts(let facts):
                 DocumentFacts(rows: facts.enumerated().map { index, fact in
-                    DocumentFact(id: index, label: fact.label, value: TreatmentDisplayText.inline(shown(fact.value)),
-                                 section: factSections[fact.label])
+                    DocumentFact(id: index, label: shown(fact.label), value: TreatmentDisplayText.line(shown(fact.value)),
+                                 section: block.id == factSectionsBlock ? factSections[fact.label] : nil)
                 })
                 .reviewAcceptanceProbe(probePrefix + ".block.\(block.id)", text: shown(block.source))
             }

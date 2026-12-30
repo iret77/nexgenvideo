@@ -441,8 +441,7 @@ enum AgentInstructions {
           explicit Brief rewind with the affected approvals shown first; never promise an in-place \
           update from Shot List or Render.
         - The Intent Ledger holds the director's durable, per-object decisions; locked attributes are \
-          hard facts generation must honor (compile_prompt already merges them). resolve_model tells \
-          you which model tier a task class gets — only escalate after a concrete gate failure.
+          hard facts generation must honor (compile_prompt already merges them).
         - Source modes (hybrid production): every shot carries a `source_mode` — `generated` \
           (default; a provider renders it), `imported` (the user shoots it), or `ai_enhanced` \
           (imported footage run through a video-to-video pass). Never assume generation. For \

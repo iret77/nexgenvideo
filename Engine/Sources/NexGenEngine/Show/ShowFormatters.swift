@@ -420,7 +420,7 @@ enum ShowFormatters {
         for shot in timing.shots {
             lines.append(shotLine(shot.id, start: shot.startTicks, duration: shot.durationTicks, timebase: timing.timebase,
                 details: [shot.framing.scale, shot.framing.cameraView, shot.framing.composition]))
-            lines += shot.stepIDs.compactMap { actions[$0] }.map { "  > \($0)" }
+            lines += shot.stepIDs.map { "  > " + (actions[$0] ?? "Step `\($0)` is missing from the Storyboard.") }
             lines += shot.moments.map { "  - \($0.asset == nil ? "planned" : "sketched"): \($0.intent)" }
         }
         return lines.joined(separator: "\n")
@@ -484,7 +484,14 @@ enum ShowFormatters {
     }
 
     private static func current<T: Decodable>(_ path: String, _ dataRoot: URL) throws -> T {
-        try JSONDecoder().decode(T.self, from: Data(contentsOf: PipelineLayout.url(path, in: dataRoot)))
+        let url: URL
+        do {
+            url = try ProjectLocalFile.resolve(path, dataRoot: dataRoot)
+        } catch ProjectLocalFileError.missingOrNonRegularFile(_)
+            where !FileManager.default.fileExists(atPath: PipelineLayout.url(path, in: dataRoot).path) {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        return try JSONDecoder().decode(T.self, from: Data(contentsOf: url))
     }
 
     // MARK: - Helpers

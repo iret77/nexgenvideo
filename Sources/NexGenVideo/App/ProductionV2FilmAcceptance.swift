@@ -101,6 +101,7 @@ enum ProductionV2FilmAcceptance {
                 "startFrame": additionalAudio.clip.startFrame, "trimStartFrame": additionalAudio.clip.trimStartFrame,
                 "durationFrames": additionalAudio.clip.durationFrames, "volume": additionalAudio.clip.volume])
         }
+        try PlanningWriterIO.json(proof).write(to: output.appendingPathComponent("owner-v2-assembly.json"), options: .atomic)
         try driver.record("native production assembly", fields: ["fingerprint": assembled.fingerprint,
             "shotIDs": proof.placements.map(\.shotID), "clipIDs": proof.placements.map(\.clipID)])
         try await ProductionV2PlanningAcceptance.approve("render", artifact: PipelineLayout.renderManifestFile(phase: "final"),

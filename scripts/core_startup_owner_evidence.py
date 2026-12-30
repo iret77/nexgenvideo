@@ -66,20 +66,8 @@ def validate(directory, owner, scale):
     gates = [gate for _, gate in observed]
     if len(observed) != len(approvals) or any(not approvals[n] < index < (approvals[n + 1] if n + 1 < len(approvals) else len(actions)) for n, (index, _) in enumerate(observed)):
         raise ValueError('Core approval observations are not ordered after their actual clicks')
-    if gates != owner.get('nativeGateApprovals', [])[:4] or [g.get('phase') for g in gates] != ['project_init', 'brief', 'production_design', 'treatment']:
+    if gates != owner.get('nativeGateApprovals') or [g.get('phase') for g in gates] != ['project_init', 'brief', 'production_design', 'treatment']:
         raise ValueError('Core early approvals are not joined to the actual owner gate sequence')
-    all_gates = owner.get('nativeGateApprovals', [])
-    if len(all_gates) == 13:
-        native = owner.get('nativeEvidence', {})
-        progress = json.loads(_file(directory, native['progress']))
-        if progress.get('failure') is not None or progress.get('interactions') != native['interactions'] or progress.get('screenshots') != native['screenshots']:
-            raise ValueError('Core later gate progress/result mismatch')
-        later = native['interactions']
-        clicks = [i for i, event in enumerate(later) if event.get('kind') == 'pointer' and event.get('id') == 'agent.gate.approve']
-        records = [(i, event['evidence']) for i, event in enumerate(later) if event.get('kind') == 'verified-state' and event.get('label', '').startswith('native approval ')]
-        if ([gate for _, gate in records] != all_gates[4:] or len(clicks) != 9
-            or any(not clicks[n] < index < (clicks[n + 1] if n + 1 < len(clicks) else len(later)) for n, (index, _) in enumerate(records))):
-            raise ValueError('Core later approvals lack their actual ordered native clicks')
     requests = after.get('phaseRequests', [])
     distinct = [p for i, p in enumerate(requests) if not i or p != requests[i - 1]]
     if distinct != ['project_init', 'brief', 'production_design', 'treatment', 'script']:

@@ -1,4 +1,5 @@
 import Foundation
+import NexGenEngine
 
 extension EditorViewModel {
     var aiEditAllowed: Bool { true }
@@ -71,6 +72,22 @@ extension EditorViewModel {
             actionName: kind.timelineActionName
         )
         seedGenerationPanel(asset: asset, stored: stored, trimmedSource: trim, audioPlacement: placement)
+    }
+
+    /// Whether `startProductionRerun` hands this result to the agent, by the same record for one asset.
+    func isProductionResult(_ asset: MediaAsset) -> Bool {
+        guard let input = asset.generationInput, let transaction = input.spendTransactionId,
+              let dataRoot = workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+              let submitted = generationLog.spendEvents.first(where: { $0.transactionId == transaction && $0.kind == .submitted }) else { return false }
+        var packageID = submitted.generationPackageID, batchItem: GenerationBatchAuthorization?
+        for snapshot in generationBatchCoordinator.snapshots {
+            guard let execution = snapshot.journal.executions.first(where: { $0.transactionID == transaction }),
+                  let item = snapshot.batch.payload.items.first(where: { $0.id == execution.itemID }) else { continue }
+            packageID = item.package.id; batchItem = .init(batchID: snapshot.batch.id, itemID: item.id)
+        }
+        guard let packageID else { return false }
+        return GenerationRetakeTarget(type: asset.type, input: input, frameRole: nil,
+            story: try? StoryEvidenceStore.imageRequest(packageID: packageID, batch: batchItem, dataRoot: dataRoot), dataRoot: dataRoot) != nil
     }
 
     /// Repeating a result of a shot or of References is work for the agent, which checks that result first.

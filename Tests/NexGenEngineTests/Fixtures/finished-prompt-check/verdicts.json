@@ -218,6 +218,19 @@
    "code": null
   },
   {
+   "id": "mirror-beside-described-poster",
+   "medium": "image",
+   "prompt": "A mirror hangs beside a poster showing a red moon, evening light.",
+   "code": "UNSTATED_PICTURE",
+   "reading": true
+  },
+  {
+   "id": "poster-beside-window-stated",
+   "medium": "image",
+   "prompt": "A poster on the wall beside the window shows a red moon, evening light.",
+   "code": null
+  },
+  {
    "id": "poster-stated-next",
    "medium": "image",
    "prompt": "A poster hangs on the brick wall. It shows a red moon over a harbour. Street light.",

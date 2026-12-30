@@ -15,11 +15,6 @@ struct SequenceFindingPresentationTests {
             provenance: .init(kind: .nativeUser, reviewerID: "native-sequence-review"))
     }
 
-    private func clip(_ shot: String?, start: Int, frames: Int) -> ProductionSequenceEDLV2.Clip {
-        .init(trackID: "track", clipID: (shot ?? "none") + "-\(start)", shotID: shot, mediaID: nil, source: nil, startFrame: start,
-            durationFrames: frames, sourceStartFrame: 0, speed: 1)
-    }
-
     @Test func stillIsExactlyTheFirstFrameAtAFractionalRate() {
         let still = SequenceFindingPresentation.still(finding(), reel: reel, timebase: timebase, dataRoot: URL(fileURLWithPath: "/film"))
         // Frame 48 at 23.976 fps starts at 48 × 1001 of 24000 ticks.
@@ -36,24 +31,36 @@ struct SequenceFindingPresentationTests {
 
     @Test func shotComesFromTheFindingOrFromThePictureAtItsFirstFrame() {
         // The review film starts at timeline frame 100, so its frame 48 is timeline frame 148.
-        let clips = [clip("c", start: 0, frames: 400), clip(nil, start: 1, frames: 400), clip("a", start: 100, frames: 48),
-                     clip("b", start: 148, frames: 50)]
-        func numbers(_ value: SequenceReviewFindingV1, hidden: Set<String> = ["c-0"]) -> [Int] {
-            SequenceFindingPresentation.shotNumbers(value, shotIDs: ["a", "b", "c"], clips: clips,
-                visibleClipIDs: Set(clips.map(\.clipID)).subtracting(hidden), outputStart: 100)
+        let cut = Fixtures.videoTrack(clips: [Fixtures.clip(id: "a", start: 100, duration: 48), Fixtures.clip(id: "b", start: 148, duration: 50)])
+        func numbers(_ value: SequenceReviewFindingV1, above: Clip? = nil) -> [Int] {
+            var timeline = Timeline()
+            timeline.tracks = (above.map { [Fixtures.videoTrack(clips: [$0])] } ?? []) + [cut]
+            let picture = ProductionVisiblePicture(timeline: timeline, shotID: { $0.id == "added" ? nil : $0.id }, isOpaqueImage: { _ in true })
+            return SequenceFindingPresentation.shotNumbers(value, shotIDs: ["a", "b", "c"], picture: picture, outputStart: 100)
         }
         #expect(numbers(finding()) == [2])
         #expect(numbers(finding(start: 47)) == [1])
         #expect(numbers(finding(shots: ["c", "a"])) == [1, 3])
         #expect(numbers(finding(start: 200, end: 210)).isEmpty)
+        var above = Fixtures.clip(id: "c", start: 0, duration: 400)
+        #expect(numbers(finding(), above: above) == [3])
         // Two visible shots leave open which one the finding means.
-        #expect(numbers(finding(), hidden: []).isEmpty)
+        above.opacity = 0.5
+        #expect(numbers(finding(), above: above).isEmpty)
+        // Faded out exactly at the finding's first frame, the shot above is not in the picture.
+        above.opacity = 1
+        above.opacityTrack = KeyframeTrack(keyframes: [Keyframe(frame: 0, value: 1), Keyframe(frame: 148, value: 0), Keyframe(frame: 200, value: 1)])
+        #expect(numbers(finding(), above: above) == [2])
+        // Added footage that covers the shot belongs to no shot.
+        #expect(numbers(finding(), above: Fixtures.clip(id: "added", start: 0, duration: 400)).isEmpty)
     }
 
     @Test func placeIsTimeAndShotWhileDetailsKeepTheFrames() {
         let value = finding(start: 288, end: 300)
         #expect(SequenceFindingPresentation.place(value, shotNumbers: [4, 5], framesPerSecond: 24) == "0:12 · Shot 4")
         #expect(SequenceFindingPresentation.place(value, shotNumbers: [], framesPerSecond: 24) == "0:12")
+        #expect(SequenceFindingPresentation.place(finding(start: 23, end: 30), shotNumbers: [], framesPerSecond: 24) == "0:00")
+        #expect(SequenceFindingPresentation.place(finding(start: 24, end: 30), shotNumbers: [], framesPerSecond: 24) == "0:01")
         #expect(SequenceFindingPresentation.range(value, framesPerSecond: 24) == "0:12–0:12.50, frames 288–300")
     }
 }

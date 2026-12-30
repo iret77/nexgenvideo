@@ -310,15 +310,12 @@ enum PipelineProductionRenderWriter {
             let endsAtSourceEnd: Bool
             if let nativeRange {
                 let range = nativeRange.range
+                guard let length = try ReviewedTakeRange.ShotLength(shotID: record.shotID, projection: projection) else { throw changed() }
+                if let problem = length.problem(with: range.range) { throw ToolError(problem) }
                 guard try ReviewedTakeRange.load(id: nativeRange.id, dataRoot: access.root) == range,
-                      range.range.fps == timelineFPS, projection.timebase.fpsDenominator > 0,
-                      projection.timebase.fpsNumerator % projection.timebase.fpsDenominator == 0,
-                      projection.timebase.fpsNumerator / projection.timebase.fpsDenominator == Int64(range.range.fps),
-                      let timing = projection.timing(for: record.shotID),
+                      range.range.fps == timelineFPS,
                       CMTimeCompare(CMTime(value: Int64(range.range.endFrame), timescale: Int32(range.range.fps)),
                         CMTime(value: record.durationValue, timescale: record.durationTimescale)) <= 0,
-                      try ProductionPlanAssemblyV1.coveringFrameCount(for: timing.durationTicks, timebase: projection.timebase)
-                        == Int64(range.range.endFrame - range.range.startFrame),
                       range.source == snapshot.take.output, record.durationValue == range.sourceDurationValue,
                       record.durationTimescale == range.sourceDurationTimescale else { throw changed() }
                 endsAtSourceEnd = CMTimeCompare(CMTime(value: Int64(range.range.endFrame), timescale: Int32(range.range.fps)),

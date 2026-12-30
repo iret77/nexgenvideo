@@ -42,6 +42,16 @@ struct StoryboardBoardLayoutTests {
         #expect(abs(sketched.height - empty.height) <= AppTheme.BorderWidth.thin, "empty=\(empty), sketched=\(sketched)")
     }
 
+    @Test func theSongLanesScrollOnceNoWholeTileFitsBelowThem() {
+        for scale in [AppTheme.Typography.standardScale, AppTheme.Typography.largeScale, AppTheme.Typography.largestScale] {
+            let smallest = StoryboardBoardPresentation.smallestTileHeight(interfaceScale: scale)
+            let shown = size(tile(title: "Mara"), scale: scale, width: CGFloat(AppTheme.MediaPanel.thumbnailSmall))
+            #expect(shown.height + 2 * AppTheme.Spacing.lg <= smallest + AppTheme.BorderWidth.thin, "scale=\(scale), tile=\(shown), smallest=\(smallest)")
+            #expect(!StoryboardBoardPresentation.lanesScroll(columnHeight: 201 + smallest, lanesHeight: 200, interfaceScale: scale))
+            #expect(StoryboardBoardPresentation.lanesScroll(columnHeight: 199 + smallest, lanesHeight: 200, interfaceScale: scale))
+        }
+    }
+
     @Test func aWholeTileFitsTheVisibleBoardAtEveryScale() {
         for scale in [AppTheme.Typography.standardScale, AppTheme.Typography.largeScale, AppTheme.Typography.largestScale] {
             let natural = size(tile(title: "Mara"), scale: scale, width: 350)

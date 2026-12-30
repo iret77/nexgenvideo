@@ -32,13 +32,14 @@ extension RenderSlateCompileFactsV1 {
     /// The facts of a compiled video prompt. `steering` is nil when the compile is unknown
     /// (a raw prompt), which holds the Crew choices row; `record` is the prompt's entry in the
     /// production store, which alone knows the prompt-package revision; `musicBleed` is a documented
-    /// music-bleed repeat on the shot (video-prompting 12b).
+    /// music-bleed repeat on the shot (video-prompting 12b); `cameraDuty` is a model whose every
+    /// prompt states the approved camera.
     static func compiledVideo(intent: String, steering: [PromptSteeringV1]?,
                               record: ProductionCompiledPromptStore.Record?,
-                              musicBleed: Bool) -> RenderSlateCompileFactsV1 {
+                              musicBleed: Bool, cameraDuty: Bool = false) -> RenderSlateCompileFactsV1 {
         RenderSlateCompileFactsV1(
             intent: GenerationPackageV1.firstLine(intent),
-            crewChoices: steering.map { Self.crewChoices(steering: $0) },
+            crewChoices: steering.map { Self.crewChoices(steering: $0, cameraDuty: cameraDuty) },
             promptRevision: record?.promptRevision,
             assetSubject: nil, operation: nil, inputs: nil, musicBleed: musicBleed, handoff: nil
         )
@@ -46,13 +47,16 @@ extension RenderSlateCompileFactsV1 {
 
     /// Crew choices of the economy doctrine (rule 14): the model-owned axes the prompt leaves out are
     /// left to the model; each steered axis is decided by the crew, with its reason and basis.
-    static func crewChoices(steering: [PromptSteeringV1]) -> RenderSlateV1.CrewChoices {
+    static func crewChoices(steering: [PromptSteeringV1], cameraDuty: Bool = false) -> RenderSlateV1.CrewChoices {
         let steered = Set(steering.map(\.axis))
+        let requiredCamera = cameraDuty && !steered.contains(.camera)
         return RenderSlateV1.CrewChoices(
-            leftToModel: PromptSteeringAxisV1.allCases.filter { !steered.contains($0) }.map { axisLabel($0) },
-            decidedByCrew: steering.map { item in
-                "\(axisLabel(item.axis)) (\(reasonLabel(item.reason)): \(item.basis.trimmingCharacters(in: .whitespacesAndNewlines)))"
-            }
+            leftToModel: PromptSteeringAxisV1.allCases
+                .filter { !steered.contains($0) && !(requiredCamera && $0 == .camera) }.map { axisLabel($0) },
+            decidedByCrew: (requiredCamera ? ["\(axisLabel(.camera)) (approved camera, required by the model)"] : [])
+                + steering.map { item in
+                    "\(axisLabel(item.axis)) (\(reasonLabel(item.reason)): \(item.basis.trimmingCharacters(in: .whitespacesAndNewlines)))"
+                }
         )
     }
 
@@ -101,7 +105,8 @@ extension GenerationController {
         }
         return RenderSlateCompileFactsV1.compiledVideo(
             intent: recipe?.intent ?? request.intent, steering: steering, record: record,
-            musicBleed: try documentedMusicBleed(shotID: binding.shotId, rules: .init(revision: revision), dataRoot: root)
+            musicBleed: try documentedMusicBleed(shotID: binding.shotId, rules: .init(revision: revision), dataRoot: root),
+            cameraDuty: VideoPromptCameraDutyV1.requiresCameraLine(dialectID: binding.promptDialectID)
         )
     }
 

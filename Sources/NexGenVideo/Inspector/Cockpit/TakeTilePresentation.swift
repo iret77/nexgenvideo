@@ -60,6 +60,11 @@ enum TakeTilePresentation {
         }
     }
 
+    /// The tiles as one list, each with the heading it stands under.
+    static func listed<Item>(_ groups: [Group<Item>]) -> [(item: Item, shot: String)] {
+        groups.flatMap { group in group.items.map { ($0, group.title) } }
+    }
+
     static func newestFirst<Item>(_ items: [Item], recording: (Item) -> Recording) -> [Item] {
         items.enumerated().sorted {
             (recording($0.element).recordedAt, $0.offset) > (recording($1.element).recordedAt, $1.offset)

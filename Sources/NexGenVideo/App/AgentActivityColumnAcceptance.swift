@@ -56,10 +56,15 @@ enum AgentActivityColumnAcceptance {
                 showsResultCard: false) { host in
                 let stops = shown(in: host, id: "agent.stop")
                 let stages = shown(in: host, id: "agent.live.stage")
+                let earlier = allShown(in: host).filter {
+                    $0.identifier?.rawValue.hasPrefix("agent.earlier.") == true && $0.identifier?.rawValue != "agent.earlier.title"
+                }
                 return shown(in: host, id: "agent.card.live").count == 1
                     && stops.count == 1 && stops.first?.acceptanceText == "Stop agent"
                     && stages.count == 1 && stages.first?.acceptanceText == stage.label
                     && shown(in: host, id: "agent.earlier.title").map(\.acceptanceText) == ["Audio analysed"]
+                    // The disclosure alone, collapsed: an open row would add its fact rows here.
+                    && earlier.map(\.acceptanceText) == ["collapsed"]
             }
             fixture.editor.pipelinePhaseExecution.update(runID: runID, progress: PhaseProgress(stageID: "measure_structure",
                 completedUnitCount: stageReport.completed, totalUnitCount: stageReport.total), at: Date().addingTimeInterval(-70))

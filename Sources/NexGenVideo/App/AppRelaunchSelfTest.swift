@@ -50,6 +50,7 @@ enum AppRelaunchSelfTest {
     private static let packArgument = "--ngv-relaunch-pack="
     private static let oldVersionArgument = "--ngv-relaunch-old-version="
     private static let newVersionArgument = "--ngv-relaunch-new-version="
+    private static let settingsControlArgument = "--ngv-relaunch-control=settings"
 
     private struct StartConfiguration {
         let stateURL: URL
@@ -194,12 +195,42 @@ enum AppRelaunchSelfTest {
             fail("the real two-pack restart state never became actionable (\(diagnostics))", stateURL: config.stateURL)
         }
 
+        if ProcessInfo.processInfo.arguments.contains(settingsControlArgument) {
+            await pressSettingsRestart(config)
+            return
+        }
         write("pressing \(ProcessInfo.processInfo.processIdentifier)", to: config.stateURL)
         if let failure = postMouseClick(
             identifier: "home.restart-format-packs",
             in: HomeWindowController.shared.window
         ) {
             fail("the visible restart button was not clickable: \(failure)", stateURL: config.stateURL)
+        }
+    }
+
+    /// The same restart from Settings, Format Packs.
+    private static func pressSettingsRestart(_ config: StartConfiguration) async {
+        if let failure = postMouseClick(identifier: "home.settings", in: HomeWindowController.shared.window) {
+            fail("Home Settings was not clickable: \(failure)", stateURL: config.stateURL)
+        }
+        let tab = "settings.tab.plugins", restart = "settings.pack.apply." + config.packID
+        guard await waitUntil(timeout: .seconds(10), { isClickProbeReady(identifier: tab, in: SettingsWindowController.shared.window) }) else {
+            fail("Format Packs never became actionable in Settings: "
+                + (clickProbeFailure(identifier: tab, in: SettingsWindowController.shared.window) ?? "ready"), stateURL: config.stateURL)
+        }
+        if let failure = postMouseClick(identifier: tab, in: SettingsWindowController.shared.window) {
+            fail("Format Packs was not clickable in Settings: \(failure)", stateURL: config.stateURL)
+        }
+        guard await waitUntil(timeout: .seconds(30), {
+            _ = scrollClickProbeToVisible(identifier: restart, in: SettingsWindowController.shared.window)
+            return isClickProbeReady(identifier: restart, in: SettingsWindowController.shared.window)
+        }) else {
+            fail("Restart now never became actionable in Settings: "
+                + (clickProbeFailure(identifier: restart, in: SettingsWindowController.shared.window) ?? "ready"), stateURL: config.stateURL)
+        }
+        write("pressing \(ProcessInfo.processInfo.processIdentifier)", to: config.stateURL)
+        if let failure = postMouseClick(identifier: restart, in: SettingsWindowController.shared.window) {
+            fail("the visible Settings restart button was not clickable: \(failure)", stateURL: config.stateURL)
         }
     }
 

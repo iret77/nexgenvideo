@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import NexGenEngine
 import SwiftUI
 
@@ -71,6 +72,24 @@ enum ProjectReferenceImageLoader {
         }
         return try Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: root), options: .mappedIfSafe)
     }
+
+    struct Decoded: @unchecked Sendable { let image: CGImage }
+
+    /// The whole picture, upright and with its pixels ready to draw.
+    static func decode(_ bytes: Data) -> Decoded? {
+        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
+              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] else { return nil }
+        let cached = [kCGImageSourceShouldCacheImmediately: true] as [CFString: Any]
+        guard let orientation = properties[kCGImagePropertyOrientation] as? Int, orientation != 1,
+              let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else {
+            return CGImageSourceCreateImageAtIndex(source, 0, cached as CFDictionary).map(Decoded.init)
+        }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, cached.merging([
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(width, height),
+        ]) { $1 } as CFDictionary).map(Decoded.init)
+    }
 }
 
 struct ProjectReferenceImageView: View {
@@ -81,7 +100,7 @@ struct ProjectReferenceImageView: View {
     var dataRoot: URL? = nil
     var onImageLoaded: ((CGSize) -> Void)? = nil
     @Environment(EditorViewModel.self) private var editor
-    @State private var image: NSImage?
+    @State private var image: CGImage?
     @State private var failed = false
     @State private var retry = 0
     @State private var loadedIdentity: Identity?
@@ -102,7 +121,7 @@ struct ProjectReferenceImageView: View {
     var body: some View {
         Group {
             if loadedIdentity == identity, let image {
-                Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+                Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fit)
             } else if loadedIdentity == identity, failed {
                 VStack(spacing: AppTheme.Spacing.xs) {
                     Image(systemName: "exclamationmark.triangle")
@@ -133,22 +152,20 @@ struct ProjectReferenceImageView: View {
     private func load(_ request: Identity) async {
         image = nil
         failed = false
-        let data = await Task.detached(priority: .utility) { () -> Data? in
+        let decoded = await Task.detached(priority: .utility) { () -> ProjectReferenceImageLoader.Decoded? in
             guard let home = request.home else { return nil }
             do {
                 let bytes: Data
                 if let root = request.root { bytes = try Data(contentsOf: ProjectLocalFile.resolve(request.path, dataRoot: root)) }
                 else { bytes = try ProjectReferenceImageLoader.bytes(projectHome: home, path: request.path) }
                 guard request.sha256 == nil || FileDigest.sha256(of: bytes) == request.sha256 else { return nil }
-                return bytes
+                return ProjectReferenceImageLoader.decode(bytes)
             } catch { return nil }
         }.value
         guard !Task.isCancelled, request == identity else { return }
-        image = data.flatMap { NSImage(data: $0) }
+        image = decoded?.image
         failed = image == nil
         loadedIdentity = request
-        if let representation = image?.representations.max(by: { $0.pixelsWide < $1.pixelsWide }) {
-            onImageLoaded?(CGSize(width: representation.pixelsWide, height: representation.pixelsHigh))
-        }
+        if let image { onImageLoaded?(CGSize(width: image.width, height: image.height)) }
     }
 }

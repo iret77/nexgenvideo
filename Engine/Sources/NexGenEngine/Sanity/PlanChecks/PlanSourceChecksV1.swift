@@ -150,11 +150,13 @@ enum PlanSourceChecksV1 {
         let aspect = facts.brief.flatMap {
             try? Aspect.resolveBriefAspect(aspectRatio: $0.aspectRatio.rawValue, aspectRatioOther: $0.aspectRatioOther)
         }
+        let typed = facts.brief.flatMap { $0.aspectRatio == .other ? $0.aspectRatioOther : nil }
         let ensembles = Dictionary((facts.bible?.ensembles ?? []).map { ($0.id, $0.memberCount) }, uniquingKeysWith: { first, _ in first })
         return shots.flatMap { shot -> [Finding] in
             guard let route = shot.route, let requirement = shot.execution.generationRequirement else { return [] }
             var out: [Finding] = []
-            if let aspect, case .refused(let reason) = Aspect.order(requirement.aspectRatio, brief: aspect, offered: route.aspectRatios ?? []) {
+            if let aspect, case .refused(let reason) = Aspect.order(requirement.aspectRatio, brief: aspect, typed: typed,
+                                                                          offered: route.aspectRatios ?? []) {
                 out.append(Finding(.ratioNotSupported, shotId: shot.id, message: reason))
             }
             if let minimum = route.minimumDurationSeconds, shot.takeSeconds < minimum {

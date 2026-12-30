@@ -61,9 +61,19 @@ struct GateApprovalTests {
     @Test("Reopen refuses internal identifiers in either field")
     func reopenRejectsInternalTerms() {
         for token in ["location_view_request", "wide.dawn", "beats b1-b9", "step-12", "storyboard v1",
-                      "storyboard/current.yaml", "scene03", "version 2", "  ", String(repeating: "a", count: 101)] {
+                      "storyboard/current.yaml", "scene03", "version 2", "  ", "Redo frame-03", "Move setup-2 closer", "side-door-2 view",
+                      "Add the locationViewRequest", String(repeating: "a", count: 101)] {
             #expect(throws: ToolError.self) { try PhaseReopenRequest(change: token, reason: "The entrance is hidden.") }
             #expect(throws: ToolError.self) { try PhaseReopenRequest(change: "Show the entrance.", reason: token) }
+        }
+        for plain in ["Use a well-lit close-up on her iPhone.", "The 35-mm look and the front-door light stay."] {
+            #expect(throws: Never.self) { try PhaseReopenRequest(change: plain, reason: plain, viewIDs: ["stage-left"]) }
+        }
+        #expect(throws: ToolError.self) {
+            try PhaseReopenRequest(change: "Add the stage-left.", reason: "The entrance is hidden.", viewIDs: ["stage-left"])
+        }
+        #expect(throws: ToolError.self) {
+            try PhaseReopenRequest(change: "Show the entrance.", reason: "The stage-left is missing.", viewIDs: ["stage-left"])
         }
     }
 
@@ -949,6 +959,24 @@ struct GateApprovalTests {
         #expect(drafts.unappliedCommand(against: original) == nil)
         var refreshed = original; refreshed.targetPlatform = "Theatre"
         #expect(drafts.unappliedCommand(against: refreshed) == nil)
+    }
+
+    @Test("Sent Brief edits leave the form and return only when no new Brief took them up")
+    func sentBriefEditsReturnWithoutANewBrief() throws {
+        let original = try JSONDecoder().decode(BriefData.self, from: Data(#"{"mission":"single_release","target_platform":"Cinema","aspect_ratio":"16:9","project_mode":"generic"}"#.utf8))
+        let drafts = StoryPanelDrafts()
+        drafts.isSeeded = true; drafts.discard(brief: original)
+        drafts.editedPlatform = "Festival"
+        drafts.send(brief: original)
+        #expect(drafts.unappliedCommand(against: original) == nil)
+        drafts.settleSentEdits(brief: original)
+        #expect(drafts.unappliedCommand(against: original)?.contains("Festival") == true)
+
+        drafts.send(brief: original)
+        var written = original; written.targetPlatform = "Festival"
+        drafts.settleSentEdits(brief: written)
+        #expect(drafts.unappliedCommand(against: written) == nil)
+        #expect(drafts.sentEdits == nil)
     }
 
     @Test("Direction drafts retain phase, action and original base across navigation")

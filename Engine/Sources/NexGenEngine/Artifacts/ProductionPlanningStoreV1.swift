@@ -225,6 +225,18 @@ public enum ProductionPlanningStoreV1 {
     }
 
     public static func readShotPlanning(dataRoot: URL, storyboard: StoryboardBundleSnapshot) throws -> ShotPlanningDraftV1 {
+        let value = try storedShotPlanning(dataRoot: dataRoot, storyboard: storyboard)
+        try value.header.requireCurrentInputs(dataRoot: dataRoot)
+        for shot in value.shots {
+            for source in [shot.source, shot.camera.sceneReference, shot.camera.spatialState, shot.camera.spatialDerivation].compactMap({ $0 }) {
+                _ = try ProjectLocalFile.requireHash(source.sha256, at: source.path, dataRoot: dataRoot)
+            }
+        }
+        return value
+    }
+
+    /// The latest Shot Planning as stored and bound to this Storyboard; whether its input files still match is up to the caller.
+    static func storedShotPlanning(dataRoot: URL, storyboard: StoryboardBundleSnapshot) throws -> ShotPlanningDraftV1 {
         let bytes = try read(ShotPlanningDraftV1.currentPath, dataRoot: dataRoot)
         let value = try JSONDecoder().decode(ShotPlanningDraftV1.self, from: bytes)
         try ShotPlanningValidatorV1.validate(value, timing: storyboard.timing)
@@ -232,12 +244,6 @@ public enum ProductionPlanningStoreV1 {
         try requireLatest(revision: value.header.revision, directory: "shot-planning", prefix: "v", suffix: ".v1.json", dataRoot: dataRoot)
         for artifact in storyboard.references where artifact.role == "core.storyboard-bundle" {
             try PlanningValidation.require(value.header.inputs.contains { $0.path == artifact.path && $0.sha256 == artifact.sha256 }, "shotPlanning.bundleReference")
-        }
-        try value.header.requireCurrentInputs(dataRoot: dataRoot)
-        for shot in value.shots {
-            for source in [shot.source, shot.camera.sceneReference, shot.camera.spatialState, shot.camera.spatialDerivation].compactMap({ $0 }) {
-                _ = try ProjectLocalFile.requireHash(source.sha256, at: source.path, dataRoot: dataRoot)
-            }
         }
         return value
     }

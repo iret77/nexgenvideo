@@ -11,6 +11,8 @@ from review_child_owner_evidence import require, read, local
 
 REQUIRED = {'write_shotlist', 'prepare_production_assets', 'get_render_review_inputs',
             'write_script', 'write_shot_planning_draft', 'write_storyboard_bundle'}
+# The host proposes the Render Review; the agent has no writer for it.
+ABSENT = 'write_render_review'
 BOUNDS = {'minimum', 'maximum', 'minItems', 'maxItems', 'minLength', 'maxLength'}
 
 
@@ -48,7 +50,7 @@ def validate(directory, expected_scale=1.5):
     offset = 0
     for number, (session, tool) in enumerate(zip(sessions, expected_tools)):
         definitions = {item['name']: item['inputSchema'] for item in session['tools']}
-        require(REQUIRED <= definitions.keys(), 'host session inventory differs')
+        require(REQUIRED <= definitions.keys() and ABSENT not in definitions, 'host session inventory differs')
         config = session['mcpConfig']['mcpServers']['nexgen']
         require(config['headers'] == {'X-NexGen-Agent-Session': session['sessionID'], 'X-NexGen-Agent-Runtime': session['runtimeID']},
                 'actual launch configuration lost embedded identity')
@@ -58,7 +60,7 @@ def validate(directory, expected_scale=1.5):
             require(exchange['status'] == 200 and 'error' not in exchange['response']
                     and exchange['sessionID'] == session['sessionID'] and exchange['runtimeID'] == session['runtimeID'], 'MCP discovery identity differs')
         published = {item['name']: item['inputSchema'] for item in inventory['response']['result']['tools']}
-        require(published.keys() == definitions.keys() and REQUIRED <= published.keys(), 'published session inventory differs')
+        require(published.keys() == definitions.keys() and REQUIRED <= published.keys() and ABSENT not in published, 'published session inventory differs')
         for name, schema in definitions.items():
             schema_values(schema, published[name])
         offset += 2

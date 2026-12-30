@@ -16,7 +16,7 @@ class NativeTestPythonWorkflowTests(unittest.TestCase):
             ("python3 scripts/run_macos_tests.py --swift-testing", True),
             ('  python3 "$RUNNER_TEMP/harness/run_macos_tests.py" --cache-path "$CACHE"', True),
             ('"$PYTHON" -I scripts/run_macos_tests.py "$OUTPUT"', True),
-            ("paths = ['scripts/run_macos_tests.py', 'scripts/internal_test_selection.py']", False),
+            ("paths = ['scripts/run_macos_tests.py', 'scripts/test_run_macos_tests.py']", False),
             ("python3 -m unittest discover -s scripts -p 'test_run_macos_tests.py'", False),
             ("/usr/bin/time -l python3 scripts/run_macos_tests.py", True),
             ('timeout 600 "$PYTHON" scripts/run_macos_tests.py', True),

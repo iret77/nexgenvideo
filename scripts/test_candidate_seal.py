@@ -29,6 +29,8 @@ def job(name, identifier, run_id=RUN, labels=('macrunner',), conclusion='success
 
 class Producer:
     earlier = ()
+    sealed = None
+    path = '.github/workflows/release.yml'
 
     def __init__(self, *, tests_run=RUN):
         self.artifacts, self.payloads, self.runs = {}, {}, {}
@@ -59,7 +61,8 @@ class Producer:
         item = self.artifacts[identifier]
         stream = io.BytesIO()
         with zipfile.ZipFile(stream, 'w') as bundle:
-            members = self.binding if item['name'] == 'release-candidate-binding' else {'suite.json': self.suite}
+            members = {'release-candidate-binding': self.binding, 'release-candidate-seal': {'release-candidate-seal.json': self.sealed}}.get(
+                item['name'], {'suite.json': self.suite})
             for name, value in members.items():
                 bundle.writestr(name, json.dumps(value))
         return stream.getvalue()
@@ -79,7 +82,7 @@ class Producer:
         run_id = int(parts[2].split('?')[0])
         earlier = self.earlier if run_id == RUN else ()
         if len(parts) == 3:
-            return {'id': run_id, 'head_sha': SOURCE, 'run_attempt': 1 + len(earlier), 'path': '.github/workflows/release.yml',
+            return {'id': run_id, 'head_sha': SOURCE, 'run_attempt': 1 + len(earlier), 'path': self.path,
                     'event': 'workflow_dispatch', 'repository': {'full_name': seal.REPOSITORY}}
         if parts[3] == 'attempts':
             jobs = [*earlier, self.jobs[run_id]][int(parts[4]) - 1]
@@ -195,6 +198,29 @@ class CandidateSealTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.seal(producer, Path(directory))
                 self.assertFalse((Path(directory) / 'seal').exists())
+
+    def test_an_acceptance_takes_its_image_only_from_a_run_with_a_passed_seal(self):
+        def require(producer, dmg=DMG):
+            with patch.object(seal, 'api', side_effect=producer.api), patch.object(seal, 'download', side_effect=producer.download):
+                return seal.require_sealed(RUN, SOURCE, dmg)
+        with tempfile.TemporaryDirectory() as directory:
+            producer = Producer()
+            producer.sealed = self.seal(producer, Path(directory))
+        producer.add(RUN, 'release-candidate-seal', 12, 4)
+        self.assertEqual(require(producer), producer.sealed)
+        self.assertEqual(require(producer, ''), producer.sealed)
+        with self.assertRaisesRegex(ValueError, 'another disk image'):
+            require(producer, 'c' * 64)
+        for conclusion in ('failure', 'skipped', None):
+            with self.subTest(conclusion), patch.dict(producer.jobs[RUN][2], conclusion=conclusion), self.assertRaises(ValueError):
+                require(producer)
+        producer.jobs[RUN].pop(2)
+        with self.assertRaisesRegex(ValueError, 'candidate-seal'):
+            require(producer)
+        producer.path = '.github/workflows/ci-batch.yml'
+        self.assertIsNone(require(producer, ''))
+        with self.assertRaisesRegex(ValueError, 'only come from a release run'):
+            require(producer)
 
     def test_record_verification_rejects_other_runs_and_unsealed_tests(self):
         with tempfile.TemporaryDirectory() as directory:

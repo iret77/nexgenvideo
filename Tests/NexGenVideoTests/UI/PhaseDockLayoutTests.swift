@@ -147,6 +147,49 @@ struct PhaseDockLayoutTests {
         #expect(line(.resolve(phase: phase, current: incomplete, settled: incomplete, saving: false), incomplete) != nil)
     }
 
+    /// The smallest window with both sidebars open leaves the dock this width.
+    @Test func aPostponedApprovalKeepsBothActionsWholeBesideALongSetupReason() throws {
+        let width = AppTheme.Layout.previewMinWidth, scale = AppTheme.Typography.largestScale
+        let ready = PhaseDockReadiness(phase: phase, mutation: .ready, approval: .ready)
+        let layout = PhaseDockLayout.resolve(phase: phase, current: ready, settled: ready, saving: false)
+        let project = try JSONDecoder().decode(ProjectPhase.self,
+            from: Data(#"{"phase":"\#(phase)","approved":false,"state":"pending"}"#.utf8))
+        let status = PipelinePhasePresentation.resolve(phase: project, isCurrent: true, isRunning: false,
+            checking: layout.checking, waiting: layout.waiting, ready: true, artifact: ready.artifact)
+        func dock(postponed: Bool, reason: String?) -> NSView {
+            let host = NSHostingView(rootView: PhaseDockCurrentPhaseView(phase: phase, status: status, layout: layout,
+                    approveEnabled: true, controlsReady: true, showsDiagnostics: .constant(false), postponed: postponed, sendBlockReason: reason)
+                .padding(AppTheme.Spacing.md)
+                .environment(\.interfaceScale, scale)
+                .environment(\.pipelineAcceptanceProbes, true)
+                .frame(width: width)
+                .fixedSize(horizontal: false, vertical: true))
+            host.setFrameSize(.init(width: width, height: AppTheme.Window.projectMin.height))
+            host.layoutSubtreeIfNeeded()
+            host.setFrameSize(host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            return host
+        }
+        func frame(_ name: String, in host: NSView) throws -> CGRect {
+            let view = try #require(find(name, in: host), "\(name)")
+            return view.convert(view.bounds, to: host)
+        }
+        let reason = "Codex could not open this project's working copy in the current sandbox. Choose Claude in Settings or set Codex up again, then return to this project."
+        let plain = dock(postponed: false, reason: nil), blocked = dock(postponed: true, reason: reason)
+        let actions = ["pipeline.overview.approve.\(phase)", "production.changes"]
+        let line = try frame("pipeline.overview.dock.line", in: blocked)
+        let placed = try actions.map { try frame($0, in: blocked) }
+        for (action, rect) in zip(actions, placed) {
+            let natural = try frame(action, in: plain)
+            #expect(abs(rect.width - natural.width) < 0.5 && abs(rect.height - natural.height) < 0.5, "\(action): \(rect) vs \(natural)")
+            #expect(blocked.bounds.insetBy(dx: -0.5, dy: -0.5).contains(rect), "\(action): \(rect) outside \(blocked.bounds)")
+            #expect(!rect.intersects(line), "\(action) covers the postponed message")
+        }
+        #expect(!placed[0].intersects(placed[1]))
+        #expect(blocked.bounds.height > plain.bounds.height)
+        #expect(blocked.bounds.height < AppTheme.Window.projectMin.height)
+    }
+
     private var artifactMessage: String { PipelineReadinessPresentation.message(for: .artifact, phase: phase) }
 
     private var longestIncompleteMessage: String {

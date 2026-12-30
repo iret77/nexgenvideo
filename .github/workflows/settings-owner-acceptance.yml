@@ -118,7 +118,7 @@ jobs:
                    dict(id="settings125", scale=1.25),
                    dict(id="settings150", scale=1.5)]
           # Minutes: the inner native limit plus teardown, setup and the restore. The restore fetches the 1.68 GB runtime and
-          # the 1.94 GB bpy corresponding source; it took up to 1200 s on macrunner (Build 173), so its limit only catches a hang.
+          # the 1.94 GB bpy corresponding source; one needed about 1200 s on macrunner (Build 173), so its limit only catches a hang.
           native_minutes, restart_minutes, restore_minutes, setup_minutes = 8, 4, 45, 8
           for case in cases:
               case["native_minutes"] = native_minutes
@@ -235,7 +235,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$HOME"
           bash scripts/relaunch_selftest.sh "$RUNNER_TEMP/settings-runtime/NexGenVideo.app" "$NGV_BASELINE_BUNDLE" \
-            "$RUNNER_TEMP/settings-runtime/plugins/musicvideo.ngvpack" 2>&1 | tee "$RUNNER_TEMP/settings-evidence/restart.log"
+            "$RUNNER_TEMP/settings-runtime/plugins/musicvideo.ngvpack" settings 2>&1 | tee "$RUNNER_TEMP/settings-evidence/restart.log"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

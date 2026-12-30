@@ -89,7 +89,7 @@ enum ModelChoiceOwnerAcceptance {
                 throw GateBlocked("The rendered shortlist is not four rows beginning with the recommendation.")
             }
             let before = try await savedPreferences(context)
-            try (before ?? Data()).write(to: output.appendingPathComponent("preferences-before.json"))
+            try before.write(to: output.appendingPathComponent("preferences-before.json"))
             try await driver.reveal("agent.model.row." + recommended, in: window)
             try driver.capture("shortlist", target: window)
             try await driver.click("agent.model.all", in: window, enabled: false)

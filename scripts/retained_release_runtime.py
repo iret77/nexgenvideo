@@ -9,7 +9,8 @@ import sys
 import tempfile
 import zipfile
 
-from reuse_bpy_binary_evidence import api, download
+from retained_app_test_products import download
+from reuse_bpy_binary_evidence import api
 from verify_diagnostic_candidate import verify_signed_workspace
 from workspace_native_ci import extract_transfer, runtime_receipt
 
@@ -129,6 +130,11 @@ def runtime_destination(directory):
     return workspace if job == 'analyze' else temporary
 
 
+def phase(name):
+    # The job log stamps every line, so the slow part of a restore shows without extra timing code.
+    print('Runtime restore phase: ' + name, flush=True)
+
+
 def restore(artifact, proof, directory):
     if sys.platform != 'darwin' or os.environ.get('GITHUB_ACTIONS') != 'true':
         raise ValueError('Restore signed release runtime only on macrunner in GitHub Actions')
@@ -144,7 +150,9 @@ def restore(artifact, proof, directory):
     transfer = directory.parent / (directory.name + '-retained-transfer')
     transfer.mkdir(parents=True, exist_ok=False)
     archive = transfer / 'original.zip'
+    phase('download')
     download(artifact, archive)
+    phase('extraction and receipt check')
     payload = transfer / 'payload'
     payload.mkdir()
     extract_transfer(archive, payload, {'workspace-ui.tar.gz', 'workspace-ui-input.json', 'bpy-source-receipt.json'})
@@ -160,9 +168,11 @@ def restore(artifact, proof, directory):
     if json.dumps(proof, sort_keys=True) != bound_proof:
         raise ValueError('Current runtime producer binding changed during acquisition')
     source_directory_identity(directory, base, anchor)
+    phase('app and pack unpacking')
     subprocess.run(['tar', '-xzf', str(payload / 'workspace-ui.tar.gz'), '-C', str(directory)],
                    check=True, stdin=subprocess.DEVNULL, timeout=180)
     source_directory_identity(directory, base, anchor)
+    phase('signature, notarization and hash check')
     identity = validate_app(directory, proof['productSourceSHA'], receipt, proof=proof)
     proof.update(archiveSHA256=receipt['archiveSHA256'], appTreeSHA256=identity['treeSHA256'],
                  executableSHA256=identity['executableSHA256'],

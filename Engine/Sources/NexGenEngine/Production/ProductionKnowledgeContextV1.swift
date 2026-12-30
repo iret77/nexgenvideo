@@ -424,6 +424,15 @@ public struct ProductionKnowledgeContextAssemblerV1: Sendable {
         _ query: ProductionKnowledgeAssemblyQueryV1,
         preferredLibraryOrder: [CreativeKnowledgeLibraryIDV1]
     ) throws -> ProductionKnowledgeAssemblyV1 {
+        try assemble(query, preferredLibraryOrder: preferredLibraryOrder, excludingEntryIDs: [])
+    }
+
+    /// Excluded entries are neither assembled nor offered as additional guidance.
+    public func assemble(
+        _ query: ProductionKnowledgeAssemblyQueryV1,
+        preferredLibraryOrder: [CreativeKnowledgeLibraryIDV1],
+        excludingEntryIDs excludedEntryIDs: Set<String>
+    ) throws -> ProductionKnowledgeAssemblyV1 {
         guard query.budget.maximumUTF8Bytes > 0,
               query.budget.maximumEstimatedTokens > 0 else {
             throw ProductionKnowledgeErrorV1.invalidValue(
@@ -513,7 +522,7 @@ public struct ProductionKnowledgeContextAssemblerV1: Sendable {
                 intents: query.intentTags,
                 profiles: query.activeProfileIDs,
                 requiresIntentMatch: true
-            ) {
+            ) && !excludedEntryIDs.contains(entry.id.rawValue) {
                 let id = "\(library.id.rawValue)/\(entry.id.rawValue)"
                 optionalChunks.append((
                     libraryID: library.id,

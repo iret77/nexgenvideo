@@ -493,6 +493,21 @@ public enum ContinuityLedgerValidatorV1 {
         value.shownEntityID + (canon.holder(of: value).map { " held by \($0)" } ?? "")
     }
 
+    /// The props of the Bible whose declared states lack the initial one, whether or not a row shows them.
+    public static func initialStateDeficits(canon: ContinuityCanonV1) -> [ContinuityDeficitV1] {
+        (canon.bible?.props ?? []).map(\.id).filter { lacksInitialState($0, canon: canon) }.map { id in
+            .init(code: .unknownState, targetID: id, entityID: id, detail: missingInitialState(id))
+        }
+    }
+
+    private static func lacksInitialState(_ propID: String, canon: ContinuityCanonV1) -> Bool {
+        canon.declaresStates(propID) && canon.states[propID] == nil
+    }
+
+    private static func missingInitialState(_ propID: String) -> String {
+        "the initial state of \(propID) is missing in entity_states. Declare \(propID) itself as a state with description and condition."
+    }
+
     private static func canonDeficits(_ value: ContinuityRowV1.Appearance, targetID: String, canon: ContinuityCanonV1) -> [ContinuityDeficitV1] {
         func deficit(_ code: ContinuityDeficitV1.Code, _ detail: String) -> ContinuityDeficitV1 {
             .init(code: code, targetID: targetID, entityID: value.entityID, detail: targetID + ": " + detail)
@@ -510,8 +525,8 @@ public enum ContinuityLedgerValidatorV1 {
         } else if canon.declaresStates(value.entityID) {
             out.append(deficit(.stateNotNamed, "\(value.entityID) has several states in the Bible. Name the exact state it shows."))
         }
-        if value.kind == .prop, canon.declaresStates(value.entityID), canon.states[value.entityID] == nil {
-            out.append(deficit(.unknownState, "the initial state of \(value.entityID) is missing in entity_states. Declare \(value.entityID) itself as a state with description and condition."))
+        if value.kind == .prop, lacksInitialState(value.entityID, canon: canon) {
+            out.append(deficit(.unknownState, missingInitialState(value.entityID)))
         }
         if canon.anchor(of: value) == nil {
             out.append(canon.requiresStateSheet(value)
@@ -547,8 +562,13 @@ public enum ContinuityLedgerValidatorV1 {
                 detail: "\(row.targetID): \(id) changes from \(before.shownEntityID) to \(after.shownEntityID) \(place) without a causing beat (changes, at \(boundary.rawValue))."))
         }
         if holderChanged {
+            let from = canon.holder(of: before), to = canon.holder(of: after)
+            let change = from.map(canon.families.root) == to.map(canon.families.root)
+                ? "\(id) changes from \(canon.holding(of: before)?.rawValue ?? "not held") to \(canon.holding(of: after)?.rawValue ?? "not held")"
+                    + (to.map { " with the same holder \($0)" } ?? "")
+                : "the holder of \(id) changes from \(from ?? "nobody") to \(to ?? "nobody")"
             out.append(.init(code: .holderChangeWithoutCause, targetID: row.targetID, entityID: id,
-                detail: "\(row.targetID): the holder of \(id) changes from \(canon.holder(of: before) ?? "nobody") to \(canon.holder(of: after) ?? "nobody") \(place) without a causing beat (changes, at \(boundary.rawValue))."))
+                detail: "\(row.targetID): \(change) \(place) without a causing beat (changes, at \(boundary.rawValue))."))
         }
         return out
     }

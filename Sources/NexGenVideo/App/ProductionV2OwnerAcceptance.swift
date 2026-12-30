@@ -225,6 +225,8 @@ enum ProductionV2OwnerAcceptance {
             context = try await TreatmentVariantAcceptance.run(context: started, driver: driver, reopening: reopeningAtVariants)
         }
         try await ProductionPlanningAcceptanceFixture.writeTreatment(in: context)
+        // The story variants record the prompt technique themselves; no video prompt compiles without it.
+        if reopeningAtVariants == nil { try await OwnerFlowData.recordPromptTechnique(in: context) }
         try await ProductionV2PlanningAcceptance.approve("treatment", artifact: PipelineLayout.treatmentCurrentFile,
             next: "script", context: context, driver: driver)
         try await ProductionPlanningAcceptanceFixture.writeScript(in: context)

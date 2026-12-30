@@ -110,6 +110,17 @@ class EmbeddedProductionToolsEvidenceTests(unittest.TestCase):
                 path.write_text(json.dumps(value))
                 with self.assertRaises(ValueError): validate(root)
 
+    def test_render_review_writer_is_refused_even_in_both_inventories(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory); fixture(root)
+            writer = {'name': 'write_render_review', 'inputSchema': {'type': 'object'}}
+            sessions = json.loads((root / 'sessions.json').read_text())
+            exchanges = json.loads((root / 'mcp-exchanges.json').read_text())
+            sessions[0]['tools'].append(writer); exchanges[1]['response']['result']['tools'].append(writer)
+            (root / 'sessions.json').write_text(json.dumps(sessions))
+            (root / 'mcp-exchanges.json').write_text(json.dumps(exchanges))
+            with self.assertRaisesRegex(ValueError, 'inventory differs'): validate(root)
+
     def test_one_case_at_150_percent_is_in_the_combined_plan(self):
         plan = selection('all')['matrix']['include']
         expected = [{'id': 'embeddedtools-150', 'case': 'embeddedtools', 'scale': 1.5}]

@@ -112,6 +112,16 @@ struct ProductionFrameSpendTests {
         #expect(single.turnDisposition == .suspendTurn, "\(ToolHarness.textOf(single))")
         #expect(service.pendingSpendApproval?.requiresConfirmation == true)
         #expect(service.autoApprovingSpendPhase == nil)
+        #expect(!ToolHarness.textOf(single).contains("Open checks"))
+        service.declineSpend()
+        // A raw prompt has no compile answer, so its open checks come with the request.
+        var rawRequest = freeRequest
+        rawRequest["compileToken"] = nil
+        rawRequest["rawPrompt"] = true
+        rawRequest["prompt"] = "A plain color test card"
+        let raw = await context.executor.execute(name: "generate_image", args: rawRequest)
+        #expect(raw.turnDisposition == .suspendTurn, "\(ToolHarness.textOf(raw))")
+        #expect(ToolHarness.textOf(raw).contains("Open checks on the raw prompt"))
         service.declineSpend()
         #expect(submissions == 0)
 

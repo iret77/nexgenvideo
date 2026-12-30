@@ -233,10 +233,10 @@ enum PipelineProductionPromptCompiler {
                         preservationScopeIDs: item.preservationScopeIDs))
                 } else {
                     let physical: AssetPhysicalModalityV1 = strategy == .frameContinuation ? .image : .video
+                    let jobID = strategy == .frameContinuation ? CoreReferenceSemanticJobIDV1.predecessorLastFrame : CoreReferenceSemanticJobIDV1.sourceVideo
                     counts[physical, default: 0] += 1
                     promptReferences.append(.init(planIndex: promptReferences.count, modalityIndex: counts[physical] ?? 1,
-                        modality: modality(physical), role: strategy == .frameContinuation ? .startFrame : .sourceVideo,
-                        semanticJobID: strategy == .frameContinuation ? CoreReferenceSemanticJobIDV1.predecessorLastFrame : CoreReferenceSemanticJobIDV1.sourceVideo,
+                        modality: modality(physical), role: referenceRole(semanticJobID: jobID, asset: nil, bible: bible), semanticJobID: jobID,
                         assetID: "planned-predecessor-" + chain.predecessorShotID))
                 }
             }
@@ -333,9 +333,9 @@ enum PipelineProductionPromptCompiler {
         switch value { case .image: .image; case .video: .video; case .audio: .audio; case .geometry: .geometry }
     }
 
-    /// The one answer to what a reference is for in a video prompt.
-    static func referenceRole(semanticJobID: String, asset: AssetGraphNodeV1, bible: Bible?) -> VideoPromptReferenceRoleV1 {
-        if asset.provenance.kindID == PlanningSpatialAssetV1.provenanceKindID { return .other }
+    /// The one answer to what a reference is for in a video prompt. A predecessor not rendered yet has no asset.
+    static func referenceRole(semanticJobID: String, asset: AssetGraphNodeV1?, bible: Bible?) -> VideoPromptReferenceRoleV1 {
+        if asset?.provenance.kindID == PlanningSpatialAssetV1.provenanceKindID { return .other }
         switch ProductionIdentifierNormalizerV1.canonical(semanticJobID) {
         case CoreReferenceSemanticJobIDV1.firstFrame, CoreReferenceSemanticJobIDV1.predecessorLastFrame: return .startFrame
         case CoreReferenceSemanticJobIDV1.lastFrame: return .endFrame
@@ -347,7 +347,7 @@ enum PipelineProductionPromptCompiler {
         case CoreReferenceSemanticJobIDV1.voiceReference: return .voice
         default: break
         }
-        switch asset.entityID.flatMap({ bible?.lookupId($0) }) {
+        switch asset?.entityID.flatMap({ bible?.lookupId($0) }) {
         case .character, .ensemble: return .character
         case .location: return .location
         case .prop: return .prop

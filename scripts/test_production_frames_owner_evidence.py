@@ -128,7 +128,7 @@ def fixture(directory, forged_frame_package=False, forged_sketch_package=False):
     completed["executions"][0].update(state="complete", transactionID="transaction", providerRequestID="request",
                                       outputAssetIDs=[generated[ids[0]]["assetID"]])
     frame_package = json.loads((directory / "frame-evidence" / (ids[0] + "-package.json")).read_bytes())
-    batch = {"id": "batch", "payload": {"items": [{"id": "item", "package": frame_package}]}}
+    batch = {"id": "batch", "payload": {"items": [{"id": "item", "purpose": "Start frame", "package": frame_package}]}}
     request_bodies = [encoded({"file_name": "frame-input-0.png"}), reference_bytes,
                       encoded({"prompt": "unit compiled frame 0", "image_urls": ["https://media.invalid/frame-input-0.png"]})]
     request_methods = ["POST", "PUT", "POST"]
@@ -156,6 +156,9 @@ def fixture(directory, forged_frame_package=False, forged_sketch_package=False):
     interactions.insert(first_generated + 3, {"kind": "verified-state", "label": "approved batch explicitly continued", "evidence": {
         "batchID": "batch", "candidateID": ids[0], "assetID": generated[ids[0]]["assetID"],
         "outputSHA256": generated[ids[0]]["imageSHA256"], "liveProvider": False}})
+    interactions.insert(first_generated + 4, {"kind": "verified-state", "label": "batch picture by keyboard", "evidence": {
+        "assetID": generated[ids[0]]["assetID"], "spokenLabel": "Show Start frame large", "openedWith": ["click", "return", "space"],
+        "focusReturned": True, "tabAndBack": True}})
     for label in ["batch-paused-host-busy", "batch-paused-host-idle"]:
         filename = "unit-" + label + ".png"
         write(filename, b"\x89PNG\r\n\x1a\n" + b"parser-only screenshot" * 100)

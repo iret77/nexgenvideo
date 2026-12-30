@@ -29,7 +29,8 @@ user's setups and in open projects' approved routes, never for every runtime mod
 ## Claude transport proof
 
 The supported backend path is a separate Claude Code process. It does not reuse
-`ClaudeCodeLaunch.arguments` or alter the normal chat process.
+`ClaudeCodeLaunch.arguments` or alter the normal chat process. While the agent uses an API key,
+Settings names Claude Code as the requirement and research cannot start.
 It uses the installed CLI's signed-in keychain session; OAuth/API-key environment fallback and every
 generation-provider credential are removed from the child environment.
 

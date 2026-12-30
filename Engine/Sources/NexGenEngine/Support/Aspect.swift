@@ -69,13 +69,29 @@ public enum Aspect {
 
     /// Every shot orders the Brief's format, in its model's own spelling; `requested` may only repeat it.
     public static func order(_ requested: String?, brief format: String, offered: [String]) -> Order {
+        order(requested, brief: format, typed: nil, offered: offered)
+    }
+
+    /// `typed` is what the user wrote for the format "other"; a pixel size there may be rounded like a model's.
+    public static func order(_ requested: String?, brief format: String, typed: String?, offered: [String]) -> Order {
         // "auto" lets the model choose, so it is no offer of the Brief's format.
         let known = offered.filter { parseFreeform($0) != nil }
-        let match = known.first { parseFreeform($0) == parseFreeform(format) } ?? known.first { isFormat($0, format) }
+        let size = typed.flatMap(pixelRatio)
+        func isFormat(_ text: String) -> Bool {
+            if Self.isFormat(text, format) { return true }
+            guard let size, let sides = freeformSides(text) else { return false }
+            return pixels(size, match: sides.width / sides.height)
+        }
+        func distance(_ text: String) -> Double {
+            guard let size, let sides = freeformSides(text) else { return 0 }
+            return abs(log(sides.width / sides.height / size))
+        }
+        let match = known.first { parseFreeform($0) == parseFreeform(format) }
+            ?? known.filter(isFormat).min { distance($0) < distance($1) }
         if match == nil, !known.isEmpty {
             return .refused("The Brief asks for \(format); the chosen model makes \(known.joined(separator: ", ")).")
         }
-        if let requested, !isFormat(requested, format) {
+        if let requested, !isFormat(requested) {
             return .refused("The shot orders \(requested); the Brief asks for \(format).")
         }
         return .ratio(match ?? requested)
@@ -85,9 +101,14 @@ public enum Aspect {
     private static func isFormat(_ text: String, _ format: String) -> Bool {
         guard let ratio = parseFreeform(text), let wanted = parseFreeform(format) else { return false }
         if ratio == wanted { return true }
-        guard let (width, height) = freeformSides(text), min(width, height) >= smallestPixelSide,
-              let target = ratioStringToFloat(wanted) else { return false }
-        return pixels(width / height, match: target)
+        guard let actual = pixelRatio(text), let target = ratioStringToFloat(wanted) else { return false }
+        return pixels(actual, match: target)
+    }
+
+    /// The ratio of a pixel size; nil for a plain ratio.
+    private static func pixelRatio(_ text: String) -> Double? {
+        guard let (width, height) = freeformSides(text), min(width, height) >= smallestPixelSide else { return nil }
+        return width / height
     }
 
     /// Smaller sides are terms of a ratio, as in `239:100`.

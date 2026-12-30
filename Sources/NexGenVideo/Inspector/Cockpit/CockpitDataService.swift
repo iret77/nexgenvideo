@@ -159,8 +159,8 @@ enum CockpitDataService {
         nativeRun(kind: kind, projectDir: projectDir, declaration: declaration)
     }
 
-    /// In-process native read for a kind NativeCockpitReader serves. Projectless kinds (contract,
-    /// router) answer without a data root; state/brief/treatment resolve `<projectDir>/pipeline`
+    /// In-process native read for a kind NativeCockpitReader serves. The projectless kind (contract)
+    /// answers without a data root; state/brief/treatment resolve `<projectDir>/pipeline`
     /// first and report `.notInitialized` (the calm "no pipeline yet" state) when it isn't a project.
     private static func nativeRun(kind: String, projectDir: URL, declaration: ProjectPackGate.MutationDeclaration? = nil) -> Result<Data, CockpitError> {
         do {
@@ -182,8 +182,6 @@ enum CockpitDataService {
             switch kind {
             case "contract":
                 return .success(try NativeCockpitReader.contractJSON(activePack: workflow?.packID, workflow: workflow))
-            case "router":
-                return .success(try NativeCockpitReader.routerJSON(dataRoot: NativeCockpitReader.dataRoot(of: projectDir)))
             default:
                 guard let root = NativeCockpitReader.dataRoot(of: projectDir) else {
                     return .failure(.notInitialized)

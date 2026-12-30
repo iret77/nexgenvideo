@@ -9,12 +9,14 @@ import Testing
 @Suite("MCP bearer renewal after HTTP 401", .serialized)
 struct MCPBearerRenewalTests {
     /// A modern-protocol MCP server that accepts only `Bearer renewed` and answers anything else
-    /// with HTTP 401.
+    /// with HTTP 401. A test can revoke that token by accepting another one.
     private final class RejectingURLProtocol: URLProtocol, @unchecked Sendable {
         private static let lock = NSLock()
         nonisolated(unsafe) private static var authorizations: [String] = []
+        nonisolated(unsafe) private static var accepted = "renewed"
 
-        static func reset() { lock.withLock { authorizations = [] } }
+        static func reset() { lock.withLock { authorizations = []; accepted = "renewed" } }
+        static func accept(_ token: String) { lock.withLock { accepted = token } }
         static func sentAuthorizations() -> [String] { lock.withLock { authorizations } }
 
         override class func canInit(with request: URLRequest) -> Bool { true }
@@ -22,8 +24,11 @@ struct MCPBearerRenewalTests {
 
         override func startLoading() {
             let authorization = request.value(forHTTPHeaderField: "Authorization") ?? "<none>"
-            Self.lock.withLock { Self.authorizations.append(authorization) }
-            guard authorization == "Bearer renewed" else {
+            let accepted = Self.lock.withLock {
+                Self.authorizations.append(authorization)
+                return Self.accepted
+            }
+            guard authorization == "Bearer \(accepted)" else {
                 respond(status: 401, body: Data(), headers: ["WWW-Authenticate": #"Bearer error="invalid_token""#])
                 return
             }
@@ -149,6 +154,25 @@ struct MCPBearerRenewalTests {
         await client.disconnect()
     }
 
+    @Test("two independent requests that are each rejected are each renewed")
+    func laterRequestRenewsAgain() async throws {
+        RejectingURLProtocol.reset()
+        let session = stubSession()
+        defer { session.invalidateAndCancel() }
+        let recorder = RenewalRecorder()
+        let client = makeClient(session: session) { rejected in
+            await recorder.record(rejected)
+            return rejected == "expired" ? "renewed" : "renewed-again"
+        }
+
+        _ = try await client.discoverTools()
+        RejectingURLProtocol.accept("renewed-again")
+        let payloads = try await client.callTool(name: "generate", arguments: ["prompt": .string("A harbor")])
+        #expect(payloads.contains("generation-42"))
+        #expect(await recorder.rejected == ["expired", "renewed"])
+        await client.disconnect()
+    }
+
     @Test("a renewed token the server rejects again ends the request without a second refresh")
     func renewedTokenRejectedAgainStops() async throws {
         RejectingURLProtocol.reset()
@@ -192,6 +216,11 @@ struct MCPBearerRenewalTests {
             statusCode: 401, headers: [:], endpoint: endpoint, operationKey: "tools/call", session: .shared)
         #expect(!second)
         #expect(await recorder.rejected == ["expired"])
+
+        try await credential.prepareAuthorization(for: endpoint, session: .shared)
+        _ = try await credential.handleChallenge(
+            statusCode: 401, headers: [:], endpoint: endpoint, operationKey: "tools/call", session: .shared)
+        #expect(await recorder.rejected == ["expired", "renewed"])
 
         let unavailable = MCPBearerCredential(token: "expired") { _ in nil }
         let handled = try await unavailable.handleChallenge(

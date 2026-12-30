@@ -451,19 +451,38 @@ FRESH_STAGES = ['fresh-profile', 'home', 'settings', 'catalog-card', 'installed-
                 'new-musicvideo-project', 'track-intake']
 
 
+def musicvideo_pack():
+    return read_json(REPOSITORY / 'plugins/musicvideo.json')
+
+
+def pack_version(value):
+    require(isinstance(value, str) and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', value), 'Unsupported pack or app version')
+    return tuple(map(int, value.split('.')))
+
+
+def newest_compatible(plugins):
+    """The Musicvideo entries of the highest version this app accepts."""
+    app = pack_version(plistlib.loads((REPOSITORY / 'Sources/NexGenVideo/Resources/Info.plist').read_bytes())['CFBundleShortVersionString'])
+    entries = [row for row in plugins if row.get('id') == 'musicvideo' and pack_version(row.get('minAppVersion')) <= app]
+    require(entries, 'The catalog has no Musicvideo pack for this app')
+    newest = max(pack_version(row.get('version')) for row in entries)
+    return [row for row in entries if pack_version(row['version']) == newest]
+
+
 def fresh_catalog(raw, expected_catalog, expected_pack):
     require(re.fullmatch('[a-f0-9]{64}', expected_catalog or '')
             and re.fullmatch('[a-f0-9]{64}', expected_pack or '')
             and hashlib.sha256(raw).hexdigest() == expected_catalog, 'The normal catalog differs from its reviewed bytes')
     catalog = json.loads(raw)
     require(catalog.get('schema') == 'plugins/v2' and isinstance(catalog.get('plugins'), list), 'Unsupported normal catalog')
-    matches = [item for item in catalog['plugins'] if item.get('id') == 'musicvideo' and item.get('version') == '0.7.8']
-    require(len(matches) == 1, 'Missing or ambiguous Musicvideo 0.7.8 catalog entry')
+    pack = musicvideo_pack()
+    matches = newest_compatible(catalog['plugins'])
+    require(len(matches) == 1 and matches[0]['version'] == pack['version'],
+            f"Musicvideo {pack['version']} is not the catalog's one newest entry for this app")
     entry = matches[0]
-    app_version = plistlib.loads((REPOSITORY / 'Sources/NexGenVideo/Resources/Info.plist').read_bytes())['CFBundleShortVersionString']
-    require(entry.get('minAppVersion') == app_version and entry.get('projectSchema') == 'musicvideo/3.0.0'
+    require(entry['minAppVersion'] == pack['minAppVersion'] and entry.get('projectSchema') == pack['projectSchema']
             and entry.get('sha256') == expected_pack
-            and entry.get('url') == 'https://github.com/iret77/nexgenvideo/releases/download/plugins/musicvideo-0.7.8.ngvpack.zip',
+            and entry.get('url') == f"https://github.com/iret77/nexgenvideo/releases/download/plugins/musicvideo-{pack['version']}.ngvpack.zip",
             'The normal catalog selects a different signed pack')
     return entry
 
@@ -506,10 +525,9 @@ def local_catalog(raw, expected_catalog, expected_pack, *, mounted):
             and hashlib.sha256(raw).hexdigest() == expected_catalog, 'Local-DMG catalog or original ZIP lineage differs')
     value = json.loads(raw)
     require(value.get('schema') == 'plugins/v2' and isinstance(value.get('plugins'), list), 'Unsupported actual stable catalog')
-    versions = [row.get('version') for row in value['plugins'] if row.get('id') == 'musicvideo']
-    require(versions and all(isinstance(version, str) and re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version)
-            and tuple(map(int, version.split('.'))) < (0, 7, 7) for version in versions),
-            'This case requires a catalog whose Musicvideo packs are all older than the local 0.7.8')
+    published, local = newest_compatible(value['plugins'])[0]['version'], musicvideo_pack()['version']
+    require(pack_version(published) < pack_version(local),
+            f'This case requires a local pack newer than the catalog: local {local}, catalog {published}')
     return value
 
 
@@ -523,6 +541,7 @@ def fetch_public_bytes(url, maximum):
 
 
 def validate_fresh_stages(evidence):
+    pack = musicvideo_pack()
     journey = read_json(evidence / 'journey.json')
     require(journey.get('schema') == 'nexgenvideo/external-fresh-musicvideo/1'
             and [row.get('stage') for row in journey.get('stages', [])] == FRESH_STAGES,
@@ -541,12 +560,12 @@ def validate_fresh_stages(evidence):
     require(settings.get('scaleLabel') == SCALES['1.5'] and SCALES['1.5'] in settings.get('selectedValue', ''),
             'The normal installation did not use the actual150% setting')
     for row in (journey['stages'][4], journey['stages'][5]):
-        require(row.get('packID') == 'musicvideo' and row.get('version') == '0.7.8'
-                and row.get('schema') == 'musicvideo/3.0.0', 'The normal path bound another pack')
+        require(row.get('packID') == 'musicvideo' and row.get('version') == pack['version']
+                and row.get('schema') == pack['projectSchema'], 'The normal path bound another pack')
     for name in ('bootstrap-binding.json', 'fresh-binding.json'):
         binding = read_json(evidence / name)
-        require(binding.get('activePlugin') == 'musicvideo' and binding.get('activePluginVersion') == '0.7.8'
-                and binding.get('activePluginProjectSchema') == 'musicvideo/3.0.0', 'Persisted format binding differs')
+        require(binding.get('activePlugin') == 'musicvideo' and binding.get('activePluginVersion') == pack['version']
+                and binding.get('activePluginProjectSchema') == pack['projectSchema'], 'Persisted format binding differs')
     track = journey['stages'][-1]
     require(track.get('chooseEnabled') is True and track.get('attachEnabled') is False
             and track.get('trackUploaded') is False, 'Required Track intake was bypassed')
@@ -561,6 +580,7 @@ def assigned_audio(entries):
 
 
 def validate_local_stages(evidence):
+    pack = musicvideo_pack()
     journey = read_json(evidence / 'journey.json')
     require(journey.get('schema') == 'nexgenvideo/external-local-musicvideo/1'
             and [row.get('stage') for row in journey.get('stages', [])] == LOCAL_STAGES,
@@ -582,12 +602,12 @@ def validate_local_stages(evidence):
     require(settings.get('scaleLabel') == SCALES['1.5'] and SCALES['1.5'] in settings.get('selectedValue', ''),
             'The normal installation did not use the actual150% setting')
     for row in (journey['stages'][4], journey['stages'][5]):
-        require(row.get('packID') == 'musicvideo' and row.get('version') == '0.7.8'
-                and row.get('schema') == 'musicvideo/3.0.0', 'The normal path bound another pack')
+        require(row.get('packID') == 'musicvideo' and row.get('version') == pack['version']
+                and row.get('schema') == pack['projectSchema'], 'The normal path bound another pack')
     for name in ('fresh-binding.json',):
         binding = read_json(evidence / name)
-        require(binding.get('activePlugin') == 'musicvideo' and binding.get('activePluginVersion') == '0.7.8'
-                and binding.get('activePluginProjectSchema') == 'musicvideo/3.0.0', 'Persisted format binding differs')
+        require(binding.get('activePlugin') == 'musicvideo' and binding.get('activePluginVersion') == pack['version']
+                and binding.get('activePluginProjectSchema') == pack['projectSchema'], 'Persisted format binding differs')
     track = journey['stages'][-1]
     require(track.get('chooseEnabled') is True and track.get('attachEnabled') is False
             and track.get('trackUploaded') is False and track.get('lyricsCardVisible') is False,
@@ -717,7 +737,7 @@ def run_fresh_musicvideo(args):
         raw = fetch_public_bytes(entry['url'], 512 * 1024 * 1024)
         require(hashlib.sha256(raw).hexdigest() == args.expected_pack_sha256, 'Published pack archive changed')
         (evidence / 'published-pack.zip').write_bytes(raw)
-        bundle = Path(config['home']) / 'Library/Application Support/NexGenVideo/Plugins/musicvideo/0.7.8.ngvpack'
+        bundle = Path(config['home']) / f"Library/Application Support/NexGenVideo/Plugins/musicvideo/{musicvideo_pack()['version']}.ngvpack"
         pack_tree = verify_downloaded_pack(raw, bundle)
         shutil.copytree(bundle, evidence / 'installed-pack', symlinks=True)
         require(verify_downloaded_pack(raw, evidence / 'installed-pack') == pack_tree, 'Installed pack evidence changed while copying')
@@ -783,7 +803,7 @@ def run_local_musicvideo(args):
         local_catalog(after, args.expected_catalog_sha256, args.expected_pack_sha256, mounted=mounted)
         require(after == before, 'Normal catalog changed during installation')
         (evidence / 'catalog-after.json').write_bytes(after)
-        bundle = Path(config['home']) / 'Library/Application Support/NexGenVideo/Plugins/musicvideo/0.7.8.ngvpack'
+        bundle = Path(config['home']) / f"Library/Application Support/NexGenVideo/Plugins/musicvideo/{musicvideo_pack()['version']}.ngvpack"
         require(identity.get('externalPack', {}).get('origin') == 'mounted-dmg'
                 and identity['externalPack'].get('dmgSHA256') == args.dmg_sha256
                 and identity['externalPack'].get('treeSHA256') == expected_tree,

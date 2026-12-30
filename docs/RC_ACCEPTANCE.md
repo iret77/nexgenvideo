@@ -2,7 +2,7 @@
 
 Status: implementation in progress; no RC acceptance or new DMG.
 
-The source candidate is version 0.8.1 with Music Video 0.7.8. This is a version
+The source candidate is version 0.8.1 with Music Video 0.7.9. This is a version
 alignment for the pending batch, not a published release or acceptance result.
 It covers 121 execution combinations and 121 functional groups, all Pending.
 The native review-child owner fixture is prepared to produce, once executed,
@@ -30,7 +30,8 @@ appcast and release-metadata writes. It retains release-configuration tests,
 Developer ID signing, notarization, distributable bpy, real external-pack loading,
 installed-DMG checks and diagnostic/bpy/external native acceptance.
 
-The candidate artifact retains the DMG, notarized pack ZIPs and entries, badges,
+The image first uploads under an `-unsealed` name; only a passed candidate seal gives it the
+candidate artifact's name. The candidate artifact retains the DMG, notarized pack ZIPs and entries, badges,
 bpy receipt and corresponding-source manifest, plus a source/run/attempt and
 exact-byte hash receipt. The receipt references the pinned public corresponding-source
 archive by name, size and SHA-256 instead of copying it. Artifact upload precedes the

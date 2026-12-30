@@ -40,7 +40,7 @@ struct SpatialShotClaySheet: View {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
                     Text("Render the confirmed camera and object poses across the whole shot. This local video shows geometry and motion for planning and generation.")
                         .foregroundStyle(AppTheme.Text.secondaryColor)
-                    if let duration { Text("Planned duration: \(duration) s").monospacedDigit() }
+                    if let duration { Text("Planned duration: \(duration)").monospacedDigit() }
                     if loading {
                         ProgressView("Reading shot state…").reviewAcceptanceProbe("shot-planning.clay.loading", state: true)
                     }
@@ -116,7 +116,7 @@ struct SpatialShotClaySheet: View {
                             .first { $0.role == "core.shot-clay-video" }
                     }
                 }
-                return (shot.camera.spatialState, video, ProductionTimeEntry.seconds(timing.durationTicks, timebase: board.timing.timebase), shot.camera.spatialDerivation)
+                return (shot.camera.spatialState, video, PackSurfaceFormat.position(board.timing.timebase.seconds(for: timing.durationTicks)), shot.camera.spatialDerivation)
             }
             guard !Task.isCancelled, !readLifetime.isCancelled, readRequest == request, editor.workingRoot == home,
                   editor.openWorkingCopyGeneration == generation else { return }

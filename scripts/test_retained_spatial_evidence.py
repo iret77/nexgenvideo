@@ -320,6 +320,15 @@ class RetainedSpatialEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stable reference ID"):
             validate(self.root)
 
+    def test_every_revision_keeps_the_stable_continuity_reference_id(self):
+        for name in ("before", "missing-removed", "tampered-removed", "cleared", "reattached"):
+            with self.subTest(name):
+                self.change_canonical(name, lambda value: value["header"]["inputs"][-1].update(id="continuity-other"))
+                with self.assertRaisesRegex(ValueError, "stable reference ID"):
+                    validate(self.root)
+                self.change_canonical(name, lambda value: value["header"]["inputs"][-1].update(id="continuity-shotPlanning"))
+        validate(self.root)
+
     def test_undo_cannot_change_other_source_inputs(self):
         self.change_canonical("tampered-undo", lambda value: value["header"]["inputs"][0].update(sha256="c" * 64))
         with self.assertRaisesRegex(ValueError, "exact source inputs"):

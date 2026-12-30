@@ -119,7 +119,8 @@ struct WorkflowProgressPresentationTests {
     @Test("A clean analysis names no problem; a degraded one names exactly one, most serious first")
     func analysisProblemOnlyForDegradedResults() {
         #expect(AnalysisHeaderProblem.resolve(hasBeatGrid: true, canonicalStructure: true, needsReview: false, reducedEvidence: false) == nil)
-        #expect(AnalysisHeaderProblem.resolve(hasBeatGrid: false, canonicalStructure: false, needsReview: true, reducedEvidence: true) == .noBeatGrid)
+        #expect(AnalysisHeaderProblem.resolve(hasBeatGrid: false, canonicalStructure: false, needsReview: true, reducedEvidence: true) == .noBeatGridOrSections)
+        #expect(AnalysisHeaderProblem.resolve(hasBeatGrid: false, canonicalStructure: true, needsReview: true, reducedEvidence: true) == .noBeatGrid)
         #expect(AnalysisHeaderProblem.resolve(hasBeatGrid: true, canonicalStructure: false, needsReview: false, reducedEvidence: true) == .unresolvedStructure)
         #expect(AnalysisHeaderProblem.resolve(hasBeatGrid: true, canonicalStructure: true, needsReview: true, reducedEvidence: false) == .uncertainBoundaries)
         #expect(AnalysisHeaderProblem.resolve(hasBeatGrid: true, canonicalStructure: true, needsReview: false, reducedEvidence: true) == .reducedEvidence)

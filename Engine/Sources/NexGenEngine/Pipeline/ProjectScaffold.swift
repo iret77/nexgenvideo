@@ -9,6 +9,22 @@ public enum ProjectScaffold {
         case alreadyAProject(URL)
     }
 
+    /// Files only a production writes. Exports and stray files beside them are no production.
+    private static let productionFiles = [
+        PipelineLayout.projectFile, PipelineLayout.gatesFile, PipelineLayout.briefFile, PipelineLayout.bibleFile,
+        ScriptV1.currentPath, StoryboardV2.currentPath, ShotPlanningDraftV1.currentPath,
+        ProductionPlanProjectionV1.versionPath(1),
+    ]
+
+    /// Whether `base` holds production files, readable or not. A symbolic link in their place counts too.
+    public static func holdsProductionFiles(in base: URL) -> Bool {
+        let fm = FileManager.default
+        return productionFiles.contains {
+            let path = base.appendingPathComponent($0).path
+            return fm.fileExists(atPath: path) || (try? fm.destinationOfSymbolicLink(atPath: path)) != nil
+        }
+    }
+
     /// Create each subdir under `base` and drop a `.gitkeep` in it. Port of
     /// `layout.py::_make_dirs`.
     private static func makeDirs(_ base: URL, _ subdirs: [String]) throws {
@@ -33,11 +49,8 @@ public enum ProjectScaffold {
         let home = home.standardizedFileURL
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         let dataRoot = home.appendingPathComponent(DataRootResolver.pipelineDirname)
-        // An unreadable project.yaml is still a project; its files are never overwritten.
-        let holdsProjectFiles = [PipelineLayout.projectFile, PipelineLayout.gatesFile].contains {
-            FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent($0).path)
-        }
-        if holdsProjectFiles || DataRootResolver.dataRoot(of: home) != nil {
+        // Unreadable or incomplete production files are still a project; they are never overwritten.
+        if holdsProductionFiles(in: dataRoot) || DataRootResolver.dataRoot(of: home) != nil {
             throw ScaffoldError.alreadyAProject(home)
         }
 

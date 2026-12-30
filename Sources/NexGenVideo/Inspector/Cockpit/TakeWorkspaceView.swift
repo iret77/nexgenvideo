@@ -106,8 +106,8 @@ struct TakeWorkspaceView: View {
                     DisclosureSection("Submitted direction and image references") {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                             PromptTextBlock(text: snapshot.take.generationInput.prompt, subject: snapshot.take.id)
-                            ForEach(Array(snapshot.referenceImages.enumerated()), id: \.offset) { index, reference in
-                                let images = ProductionImage.takeReferences(snapshot)
+                            let images = ProductionImage.takeReferences(snapshot)
+                            ForEach(images.indices, id: \.self) { index in
                                 ProductionImageThumbnail(image: images[index], images: images, backLabel: "Take review",
                                     tileHeight: AppTheme.ComponentSize.toolImagePreviewMaxHeight,
                                     probe: "take.reference.open.\(index)")
@@ -136,6 +136,10 @@ struct TakeWorkspaceView: View {
         .reviewAcceptanceProbe("take.workspace")
         .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") { await load() }
         .task(id: "\(editor.workingRoot?.path ?? ""):\(selectedID):\(attempt)") { await select() }
+        .task(id: player.map { ObjectIdentifier($0) }) { await openPlayer() }
+        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification).receive(on: DispatchQueue.main)) {
+            if let item = $0.object as? AVPlayerItem { playerFailed(item) }
+        }
         .onDisappear { player?.pause() }
     }
 
@@ -260,5 +264,22 @@ struct TakeWorkspaceView: View {
             guard !Task.isCancelled, selectedID == id, editor.workingRoot == home else { return }
             unavailableID = id; failure = error.localizedDescription
         }
+    }
+
+    /// A file can pass its check and still not open; the player reports that only after it was handed over.
+    private func openPlayer() async {
+        guard let item = player?.currentItem else { return }
+        while item.status == .unknown {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        }
+        if item.status == .failed { playerFailed(item) }
+    }
+
+    private func playerFailed(_ item: AVPlayerItem) {
+        guard let player, player.currentItem === item, let id = snapshot?.take.id, selectedID == id else { return }
+        player.pause()
+        self.player = nil; snapshot = nil
+        unavailableID = id
+        failure = item.error?.localizedDescription ?? String(localized: "This take cannot be played.")
     }
 }

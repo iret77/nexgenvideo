@@ -51,4 +51,20 @@ struct FileDigestReadinessCacheTests {
         _ = try cache.digest(of: first, read: read)
         #expect(reads == 4)
     }
+
+    @Test(arguments: [(true, 1), (false, 2)])
+    func filesOutsideLocalVolumesAreReadEveryTime(local: Bool, expected: Int) throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data("take".utf8).write(to: url)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let cache = FileDigestReadinessCache(isLocal: { _ in local })
+        var reads = 0
+        for _ in 0..<2 {
+            _ = try cache.digest(of: url) { handle in
+                reads += 1
+                return FileDigest.sha256(of: try handle.readToEnd() ?? Data())
+            }
+        }
+        #expect(reads == expected)
+    }
 }

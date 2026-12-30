@@ -72,6 +72,16 @@ struct ProductionReferencePlanningTests {
             try BibleAnchorCoverageV1.requireCovered(bible: bible(lamp: [:]), draft: draft)
         }
         try BibleAnchorCoverageV1.requireCovered(bible: bible(lamp: ["front": "lamp.png"]), draft: draft)
+        let torn = shotPlanning([("shot-1", [("lamp_broken", .prop)])])
+        func broken(_ sheets: [String: String]) throws -> Bible {
+            try Bible(project: "fixture", generated: "2026-12-21", generator: "test", props: [
+                Prop(id: "lamp_broken", name: "Broken lamp", visualPrompt: "l", referenceImages: ["lamp.png"], sheets: sheets)])
+        }
+        let states = [BibleEntityStateV1(stateID: "lamp_broken", entityID: "lamp", description: "The lamp in pieces", condition: "broken")]
+        #expect(BibleAnchorCoverageV1.gaps(bible: try broken([:]), draft: torn, states: states)
+            == [.init(subject: "lamp_broken", name: "Broken lamp", kind: .state, isInBible: true)])
+        #expect(BibleAnchorCoverageV1.gaps(bible: try broken(["front": "broken.png"]), draft: torn, states: states).isEmpty)
+        #expect(BibleAnchorCoverageV1.gaps(bible: try broken([:]), draft: torn, states: []).isEmpty)
         let similar = shotPlanning([("shot-1", [("old_lamp", .prop), ("the old lamp on the table", .prop)])])
         let lamps = try Bible(project: "fixture", generated: "2026-12-21", generator: "test", props: [
             Prop(id: "lamp", name: "Lamp", visualPrompt: "l", sheets: ["front": "lamp.png"]),

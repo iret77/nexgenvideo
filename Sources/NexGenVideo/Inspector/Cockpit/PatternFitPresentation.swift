@@ -47,7 +47,7 @@ enum PatternFitPresentation {
         switch axis {
         case "affect": String(localized: "mood")
         case "perceived_bpm": String(localized: "tempo")
-        case "onset_density_hz": String(localized: "note density")
+        case "onset_density_hz": String(localized: "onset density")
         case "vfx_complexity": String(localized: "VFX complexity")
         case "budget_tier": String(localized: "budget")
         default: axis.replacingOccurrences(of: "_", with: " ")

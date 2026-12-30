@@ -208,6 +208,16 @@ struct GenerationExecutionAuthorityStore: Sendable {
             .sorted { $0.journal.approvedAt < $1.journal.approvedAt }
     }
 
+    /// Only the records that hold a refused item; the others are not decoded.
+    func refusedRecords(projectKey: String) throws -> [Record] {
+        let folder = try projectFolder(projectKey)
+        guard FileManager.default.fileExists(atPath: folder.path) else { return [] }
+        return try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { !$0.lastPathComponent.hasPrefix(".") }
+            .filter { try GenerationBatchJournal.mentionsRefusal(Data(contentsOf: $0.appendingPathComponent("record.json"))) }
+            .map { try state(projectKey: projectKey, batchID: $0.lastPathComponent) }
+    }
+
     func update(expected: Record, journal: GenerationBatchJournal,
                 adding spendEvents: [GenerationSpendEvent] = []) throws -> Record {
         let lock = try lockRecord(projectKey: expected.projectKey, batchID: expected.batch.id)

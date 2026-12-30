@@ -1,4 +1,5 @@
 """Read retained GitHub artifacts with their exact producer identity."""
+import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -11,6 +12,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from pinned_download import DigestMismatch, download_file
 from verify_diagnostic_candidate import on_mac_runner
 
 
@@ -80,13 +82,19 @@ def verify_artifact(artifact, producer, job, artifact_id, digest, name):
             and instant(artifact["expires_at"]) > datetime.now(timezone.utc), "Retained artifact attempt or expiry differs")
 
 
-def download(artifact, destination):
+STALL_SECONDS = 180
+ARTIFACT_LIMIT = 8 * 1024**3
+
+
+def artifact_response(artifact, offset, timeout):
+    """A fresh signed redirect for every attempt; the storage host never sees the token."""
     opener = urllib.request.build_opener(NoRedirect())
     try:
         response = opener.open(github_request(f"actions/artifacts/{artifact['id']}/zip"), timeout=40)
     except urllib.error.HTTPError as response:
         with response:
-            require(response.code == 302, "GitHub artifact redirect did not succeed")
+            if response.code != 302:
+                raise
             location = response.headers.get("Location", "")
     else:
         response.close()
@@ -94,15 +102,34 @@ def download(artifact, destination):
     target = urllib.parse.urlsplit(location)
     require(target.scheme == "https" and target.hostname and not target.username and not target.password,
             "GitHub artifact redirect is not a secure download")
-    try:
-        with opener.open(urllib.request.Request(location), timeout=180) as response, destination.open("xb") as output:
-            require(response.status == 200, "Artifact download did not succeed")
-            received = 0
-            for block in iter(lambda: response.read(1024 * 1024), b""):
-                received += len(block)
-                require(received <= artifact["size_in_bytes"], "Artifact download exceeds its bound")
-                output.write(block)
-    except (urllib.error.URLError, OSError):
-        raise ValueError("Artifact download failed; signed URL is withheld") from None
-    require(destination.stat().st_size == artifact["size_in_bytes"]
-            and checksum(destination) == artifact["digest"].removeprefix("sha256:"), "Downloaded artifact bytes differ")
+    headers = {"Accept-Encoding": "identity", **({"Range": f"bytes={offset}-"} if offset else {})}
+    return opener.open(urllib.request.Request(location, headers=headers), timeout=timeout)
+
+
+def download(artifact, destination):
+    for attempt in range(2):
+        try:
+            download_file(lambda offset, timeout: artifact_response(artifact, offset, timeout), Path(destination),
+                          artifact["size_in_bytes"], artifact["digest"], ARTIFACT_LIMIT, stall_seconds=STALL_SECONDS)
+            return
+        except DigestMismatch:
+            if attempt:
+                raise
+            print("The artifact arrived with other bytes; it is downloaded once more", file=sys.stderr, flush=True)
+            Path(destination).unlink()
+
+
+def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("artifact_id", type=int)
+    parser.add_argument("sha256")
+    parser.add_argument("destination", type=Path)
+    arguments = parser.parse_args()
+    artifact = api(f"actions/artifacts/{arguments.artifact_id}")
+    require(artifact.get("id") == arguments.artifact_id and artifact.get("digest") == "sha256:" + arguments.sha256,
+            "GitHub names other bytes for this artifact")
+    download(artifact, arguments.destination)
+
+
+if __name__ == "__main__":
+    main()

@@ -6,7 +6,8 @@ first-parent history or the exact head of a pull request merged into it). It eit
 head commit, or it requalified such a run's evidence with its own validators; then the origin run's app and driver
 count, and the product may not differ between the two commits. The gate recomputes the product fingerprint from
 git and never accepts a recorded value alone. Before the build, --allow-running lets the image start beside runs on
-products the full gate can accept that are not red so far; the candidate seal waits for them and applies that gate.
+products the full gate can accept that are not red so far, unless a completed run already decides against it; the
+candidate seal waits for them and applies that gate.
 
 A green section of an earlier product stays valid when ui_section_scope.json, reviewed for exactly this pair of
 products, names every changed product path and none of the entries for these paths names the section."""
@@ -343,6 +344,20 @@ def evaluate(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT, sect
             'refusedRuns': refused}
 
 
+def settled_faults(run_ids, pending, candidate, github=None, cwd=product_fingerprint.ROOT, sections=None, review=None):
+    """What the completed runs already decide against the image, whatever the pending runs still bring."""
+    github = github or GitHub()
+    completed = [run_id for run_id in run_ids if run_id not in pending]
+    if not completed:
+        return []
+    report = evaluate(completed, candidate, github, cwd, sections, review)
+    latest = max(github.run(run_id)['run_number'] for run_id in pending)
+    # Only a newer run can still replace the verdict on a section; one without any result may yet come.
+    final = [item for item in report['sections'] if item['state'] in ('red', 'mismatch')
+             and github.run(item['runID'])['run_number'] > latest]
+    return describe({'refusedRuns': report['refusedRuns'], 'sections': final})
+
+
 def describe(report):
     lines = []
     for item in report['refusedRuns']:
@@ -368,6 +383,11 @@ def main(argv=None):
     arguments = parser.parse_args(argv)
     runs = parse_runs(arguments.runs)
     if arguments.allow_running and (pending := running(runs, arguments.candidate)):
+        if faults := settled_faults(runs, pending, arguments.candidate):
+            for line in faults:
+                print('::error title=Image UI gate::' + line)
+            print('Image UI gate: refused')
+            return 1
         print('Image UI gate: the candidate seal decides once these runs complete: ' + ', '.join(map(str, pending)))
         return 0
     if arguments.wait_minutes:

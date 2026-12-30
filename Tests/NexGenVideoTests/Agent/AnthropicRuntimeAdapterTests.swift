@@ -398,6 +398,32 @@ struct AnthropicRuntimeAdapterTests {
         #expect(!fits(first.reply, first.models), "always taking the first model is not a pick by fit")
     }
 
+    @Test("each announced call reports its start only once the call before it has answered")
+    func announcedCallsStartInOrder() async throws {
+        let client = ScriptedAnthropicClient(scripts: [
+            [
+                .event(.toolUseComplete(id: "a", name: "host_tool", inputJSON: "{}")),
+                .event(.toolUseComplete(id: "b", name: "host_tool", inputJSON: "{}")),
+                .event(.messageStop(stopReason: .toolUse)),
+            ],
+            [.event(.textDelta("Done.")), .event(.messageStop(stopReason: .endTurn))],
+        ])
+        let adapter = AnthropicRuntimeAdapter(client: client)
+        let sessionID = UUID()
+        try adapter.start(testSessionRequest(sessionID: sessionID, executeTool: { _, _, _ in .ok("done") }))
+        let current = AgentRuntimeMessage(role: .user, content: [.text("Run both")])
+        let events = await collectAnthropicEvents(try adapter.send(.init(
+            sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current)))
+        let order = events.compactMap { envelope -> String? in
+            switch envelope.event {
+            case .toolStarted(let id): "start \(id)"
+            case .toolResult(let id, _, _): "result \(id)"
+            default: nil
+            }
+        }
+        #expect(order == ["start a", "result a", "start b", "result b"])
+    }
+
     @Test("host decision suspends the turn and later calls are not executed")
     func suspensionStopsProviderLoopAndSkipsLaterExecution() async throws {
         let client = ScriptedAnthropicClient(scripts: [[
@@ -429,6 +455,7 @@ struct AnthropicRuntimeAdapterTests {
         let payloads = events.map(\.event)
 
         #expect(executed == ["show_dialog"])
+        #expect(!payloads.contains(.toolStarted(id: "late")))
         #expect(client.recordedCalls.count == 1)
         #expect(payloads.contains(.toolResult(
             id: "dialog",
@@ -787,9 +814,21 @@ struct AnthropicRuntimeAdapterTests {
         "Messages[1].content[0]: tool_search_tool_regex call has no result",
     ])
     func refusedStoredSearchStepKeepsTheModel(reason: String) async throws {
+        let use = try AnthropicServerToolBlock(json: [
+            "type": "server_tool_use", "id": "srvtoolu_1", "name": AnthropicToolSearch.toolName,
+            "input": ["pattern": "host"],
+        ])
+        let found = try AnthropicServerToolBlock(json: [
+            "type": "tool_search_tool_result", "tool_use_id": "srvtoolu_1",
+            "content": [
+                "type": "tool_search_tool_search_result",
+                "tool_references": [["type": "tool_reference", "tool_name": "host_tool"]],
+            ],
+        ])
         let client = ScriptedAnthropicClient(scripts: [
             [.failure(.httpError(status: 400, body: reason))],
             [.event(.textDelta("Done.")), .event(.messageStop(stopReason: .endTurn))],
+            [.event(.textDelta("Again.")), .event(.messageStop(stopReason: .endTurn))],
         ], supportsToolSearch: true)
         let adapter = AnthropicRuntimeAdapter(client: client)
         let sessionID = UUID()
@@ -797,13 +836,23 @@ struct AnthropicRuntimeAdapterTests {
             sessionID: sessionID,
             hostContext: testHostContext(toolNames: ["get_project_state", "host_tool"])
         ))
-        let current = AgentRuntimeMessage(role: .user, content: [.text("Find it")])
+        let first = AgentRuntimeMessage(role: .user, content: [.text("Find it")])
+        let reply = AgentRuntimeMessage(role: .assistant, content: [.serverTool(use), .serverTool(found), .text("Found.")])
+        let current = AgentRuntimeMessage(role: .user, content: [.text("Again")])
         let events = await collectAnthropicEvents(try adapter.send(.init(
-            sessionID: sessionID, turnID: UUID(), messages: [current], currentMessage: current, toolSearch: true
+            sessionID: sessionID, turnID: UUID(), messages: [first, reply, current], currentMessage: current, toolSearch: true
         )))
         #expect(anthropicTerminals(events) == [.completed(.endTurn)])
         #expect(client.recordedCalls.map(\.toolSearch) == [true, false])
         #expect(client.supportsToolSearch)
+        let sent = client.recordedCalls.map { call in call.messages[1].content.compactMap { $0["type"] as? String } }
+        #expect(sent == [["server_tool_use", "tool_search_tool_result", "text"], ["text"]])
+
+        let next = AgentRuntimeMessage(role: .user, content: [.text("Once more")])
+        _ = await collectAnthropicEvents(try adapter.send(.init(
+            sessionID: sessionID, turnID: UUID(), messages: [next], currentMessage: next, toolSearch: true
+        )))
+        #expect(client.recordedCalls.map(\.toolSearch) == [true, false, true])
     }
 
     @Test("a rejection between preparing the history and sending it drops the thinking signed with search")

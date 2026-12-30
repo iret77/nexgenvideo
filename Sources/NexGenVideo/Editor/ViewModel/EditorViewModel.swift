@@ -434,10 +434,14 @@ final class EditorViewModel {
         activeWorkingCopyKey.map { WorkingCopyCommit.isUnsettled(ProjectWorkingCopy.home($0)) } ?? false
     }
 
+    /// A newer app wrote files into the open working copy, found when they were read again.
+    @ObservationIgnored private var newerWorkingCopy: URL?
+
     var workingCopyWriteBlockReason: String? {
         if recoveryDiscardTask != nil { return "Wait for the saved project to finish reloading before saving." }
         if needsSavedProjectReload { return "The saved project could not be reloaded. Retry reload or close and reopen the project before saving." }
         if workingCopyChangeIsUnsettled { return "The last change couldn't be written. Check the disk, then try again." }
+        if let newerWorkingCopy, newerWorkingCopy == workingRoot { return ProjectWorkingCopy.PersistError.newerProjectFiles.message }
         return nil
     }
 
@@ -885,6 +889,10 @@ final class EditorViewModel {
               let url = projectURL, let key = openWorkingCopyKey, let generation = openWorkingCopyGeneration,
               !productionStarting, productionStartupTask == nil, !hasProductionPipeline,
               !agentService.isStreaming, !agentService.isComposerBlocked else { return }
+        guard !ExportQueue.shared.jobs(ownerKey: key).contains(where: { !$0.status.isTerminal }) else {
+            mediaPanelToast = MediaPanelToast(message: "Finish the current export first. The workflow cannot change while delivery is running.")
+            return
+        }
         let home = ProjectWorkingCopy.home(key)
         let root = home.appendingPathComponent(DataRootResolver.pipelineDirname)
         let declaration = ProjectPackGate.MutationDeclaration(packName: declaredPluginName,
@@ -1523,6 +1531,7 @@ final class EditorViewModel {
         // Release the CTA lock once the scaffolded state is visible.
         if hasProductionPipeline { productionStarting = false }
         guard let dir = workingRoot else {
+            newerWorkingCopy = nil
             bible = nil
             shotlist = nil
             ledger = nil
@@ -1543,9 +1552,16 @@ final class EditorViewModel {
         let declaration = ProjectPackGate.MutationDeclaration(packName: declaredPluginName,
             binding: declaredPluginBinding, productionContract: declaredProductionContract)
         async let contractResult = CockpitDataService.contract(projectDir: dir, declaration: declaration)
-        async let stateRefresh = refreshProjectState()
-        let (b, s, l, br, ct, stateRead) = await (bibleResult, shotlistResult, ledgerResult, briefResult, contractResult, stateRefresh)
+        async let newerFiles = Task.detached(priority: .userInitiated) { ProjectWorkingCopy.holdsNewerFiles(dir) }.value
+        let (b, s, l, br, ct) = await (bibleResult, shotlistResult, ledgerResult, briefResult, contractResult)
+        let isNewer = await newerFiles
+        // Read last: panels adopt this state with the new revision, so nothing may change unseen while the others load.
+        let stateRead = await refreshProjectState()
         guard token == engineArtifactsLoadToken, workingRoot == dir else { return }
+        if isNewer, newerWorkingCopy != dir {
+            mediaPanelToast = MediaPanelToast(message: ProjectWorkingCopy.PersistError.newerProjectFiles.message)
+        }
+        newerWorkingCopy = isNewer ? dir : nil
         bible = (try? b.get()) ?? nil
         shotlist = (try? s.get()) ?? nil
         ledger = (try? l.get()) ?? nil

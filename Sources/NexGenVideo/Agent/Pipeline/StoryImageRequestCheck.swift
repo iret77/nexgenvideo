@@ -32,12 +32,30 @@ struct StoryImageRequestInput: Sendable, Equatable {
         guard expected.count <= maximumExpectedLength else {
             throw ToolError("expected: use one sentence of at most \(maximumExpectedLength) characters.")
         }
+        guard isOneSentence(expected) else {
+            throw ToolError("expected: write one sentence. Join what belongs to the same image with a comma, and request a second object as its own image.")
+        }
         let subject = args["referenceSubject"] as? [String: Any] ?? [:]
         return Self(expected: expected, shotID: text("referenceShotID", in: args), obligationID: text("obligationID", in: args),
             kind: text("kind", in: subject).flatMap(Kind.init(rawValue:)), name: text("name", in: subject), view: text("view", in: subject),
             stateID: text("stateID", in: subject), look: text("look", in: args),
             hiddenLettering: args["hiddenLettering"] as? [String] ?? [],
             referencePaths: args["referenceProjectPaths"] as? [String] ?? [])
+    }
+
+    /// The end of a sentence and the start of another; a title, an initial or a number before the period ends none.
+    static func isOneSentence(_ text: String) -> Bool {
+        let abbreviations: Set<String> = ["dr", "mr", "mrs", "ms", "prof", "st", "jr", "sr", "no", "nr", "vs", "ca", "approx", "fig", "hr", "fr", "ing",
+            "sgt", "capt", "lt", "col", "gen", "rev", "hon", "mt", "ave", "etc", "bzw", "inkl"]
+        guard let end = try? NSRegularExpression(pattern: #"(\S*?)([.!?…]+)["”’»)]*\s+["“‘«(]*(?=[\p{Lu}\p{Lt}\p{Lo}\p{Nd}])"#) else { return true }
+        // What the image shows in writing is no sentence of this line.
+        let text = text.replacingOccurrences(of: #"“[^”]*”|„[^“”]*[“”]|«[^»]*»|"[^"]*""#, with: "“”", options: .regularExpression)
+        return end.matches(in: text, range: NSRange(text.startIndex..., in: text)).allSatisfy { match in
+            guard let mark = Range(match.range(at: 2), in: text), let before = Range(match.range(at: 1), in: text) else { return false }
+            guard text[mark] == "." else { return false }
+            let word = text[before].drop { !$0.isLetter && !$0.isNumber }
+            return word.count == 1 || word.allSatisfy(\.isNumber) || word.contains(".") || abbreviations.contains(word.lowercased())
+        }
     }
 }
 

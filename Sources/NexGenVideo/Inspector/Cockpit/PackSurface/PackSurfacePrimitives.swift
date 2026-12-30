@@ -3,10 +3,11 @@ import SwiftUI
 // The host's fixed vocabulary of cockpit-surface primitives (docs/ui/pack-surfaces.html). A pack
 // declares WHICH surface kind it wants; the host renders it from these. All values via AppTheme.
 
-/// Section band / swatch colors, cycled by section index so adjacent sections stay distinct.
+/// Section band / swatch colors, cycled by section index so adjacent sections stay distinct. None of them is or
+/// resembles a status color: on these surfaces amber means "your turn" and red a problem.
 enum PackSurfacePalette {
-    private static let colors: [Color] = [
-        AppTheme.Accent.timecodeColor, AppTheme.Status.successColor, AppTheme.Status.warningColor, AppTheme.Accent.pack,
+    static let colors: [Color] = [
+        Color(AppTheme.TrackColor.video), AppTheme.Accent.pack, AppTheme.Accent.primary, Color(AppTheme.TrackColor.image),
     ]
     static func section(_ index: Int) -> Color {
         colors[((index % colors.count) + colors.count) % colors.count]

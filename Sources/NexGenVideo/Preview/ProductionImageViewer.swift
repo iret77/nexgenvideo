@@ -36,6 +36,16 @@ struct ProductionImagePresentation: Identifiable, Equatable {
         home == editor.workingRoot && generation == editor.openWorkingCopyGeneration
     }
 
+    /// After a reload the open gallery follows its replaced files; it closes when its images no longer exist under the same names.
+    /// A gallery of other images stays untouched.
+    func following(_ current: [ProductionImage], group: String) -> ProductionImagePresentation? {
+        guard images.contains(where: { $0.group == group }), images != current else { return self }
+        guard images.map(\.id) == current.map(\.id), images.map(\.title) == current.map(\.title) else { return nil }
+        var followed = self
+        followed.images = current
+        return followed
+    }
+
     /// An item selected beside the open viewer stays inspected when it closes; paging inside the viewer returns to the opening image.
     static func keepsInspection(opening: InspectedObject?, selected: InspectedObject?, inspected: InspectedObject?) -> Bool {
         selected != opening && inspected == selected
@@ -138,7 +148,9 @@ struct ProductionImageThumbnail: View {
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.productionImagePresenter) private var present
     @FocusState private var focused: Bool
+    @FocusState private var enlargeFocused: Bool
     @State private var focusIdentity = UUID()
+    @State private var enlargeIdentity = UUID()
 
     var body: some View {
         Button(action: open) {
@@ -162,14 +174,16 @@ struct ProductionImageThumbnail: View {
         .onChange(of: editor.requestedImageThumbnailFocus) { _, value in
             if value == focusIdentity { focused = true; editor.requestedImageThumbnailFocus = nil }
         }
-        .onHover { inside in if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() } }
+        .pointerStyle(.link)
         .accessibilityLabel(tile?.accessibilityLabel ?? String(localized: "Show \(image.title) large"))
         .accessibilityHint(tile == nil ? "" : String(localized: "Opens the image viewer"))
         .help(tile?.help ?? String(localized: "Show \(image.title) large"))
         .reviewAcceptanceProbe(probe ?? "production.image.open.\(image.id)", text: image.path)
         .overlay(alignment: .topTrailing) {
             if let enlargeProbe {
-                ImageViewerButton(control: .enlarge, action: open)
+                ImageViewerButton(control: .enlarge, action: enlarge)
+                    .focused($enlargeFocused)
+                    .modifier(ImageViewerFocusReturn(focused: enlargeFocused, identity: enlargeIdentity) { enlargeFocused = true })
                     .background(RoundedRectangle(cornerRadius: AppTheme.Radius.sm).fill(AppTheme.Background.raisedColor))
                     .reviewAcceptanceProbe(enlargeProbe)
                     .padding(AppTheme.Spacing.sm)
@@ -187,6 +201,17 @@ struct ProductionImageThumbnail: View {
 
     private func open() {
         focused = true; editor.focusedImageThumbnail = focusIdentity
+        showLarge()
+    }
+
+    /// The keyboard focus returns to the control that opened the viewer.
+    private func enlarge() {
+        guard enlargeFocused else { return open() }
+        editor.focusedImageThumbnail = enlargeIdentity
+        showLarge()
+    }
+
+    private func showLarge() {
         let gallery = images.isEmpty ? [image] : images
         if let present { present(gallery, image.id, backLabel) }
         else if opensViewer {
@@ -222,6 +247,13 @@ enum ImageViewerControl: CaseIterable {
     }
 }
 
+/// A glyph shows and speaks one name; both come from here, so neither can be lost alone.
+private struct GlyphName: ViewModifier {
+    let name: String
+
+    func body(content: Content) -> some View { content.help(name).accessibilityLabel(name) }
+}
+
 struct ImageViewerButton: View {
     let control: ImageViewerControl
     let action: () -> Void
@@ -231,8 +263,7 @@ struct ImageViewerButton: View {
             Image(systemName: control.systemImage).interfaceFont(size: AppTheme.Typography.ui)
         }
         .buttonStyle(ToolbarIconButtonStyle())
-        .help(control.title)
-        .accessibilityLabel(control.title)
+        .modifier(GlyphName(name: control.title))
     }
 }
 
@@ -240,7 +271,7 @@ struct ProductionImageViewer: View {
     let presentation: ProductionImagePresentation
     let close: () -> Void
     @Environment(EditorViewModel.self) private var editor
-    @State private var selectedID = ""
+    @State private var selectedID: String
     @State private var zoom: CGFloat = 1
     @State private var offset = CGSize.zero
     @State private var dragOrigin = CGSize.zero
@@ -252,6 +283,12 @@ struct ProductionImageViewer: View {
     @GestureState private var magnification: CGFloat = 1
     @FocusState private var focused: Bool
 
+    init(presentation: ProductionImagePresentation, close: @escaping () -> Void) {
+        self.presentation = presentation
+        self.close = close
+        _selectedID = State(initialValue: presentation.selectedID)
+    }
+
     private var index: Int { presentation.images.firstIndex { $0.id == selectedID } ?? 0 }
     private var image: ProductionImage { presentation.images[index] }
     private var comparison: [ProductionImage] { presentation.images.filter { $0.group == image.group } }
@@ -261,14 +298,16 @@ struct ProductionImageViewer: View {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: AppTheme.Spacing.sm) {
                     back; identity
-                    WrapLayout(spacing: AppTheme.Spacing.sm) { navigation }.buttonStyle(.capsule(.secondary))
+                    WrapLayout(spacing: AppTheme.Spacing.sm) { navigation }
                 }
                 // Back shares the control rows so a narrow pane above the dock keeps height for the image.
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                    WrapLayout(spacing: AppTheme.Spacing.sm) { back; navigation }.buttonStyle(.capsule(.secondary))
-                    identity
+                    WrapLayout(spacing: AppTheme.Spacing.sm) { back; navigation }
+                    // VoiceOver names the picture before its controls, as in the wide header.
+                    identity.accessibilitySortPriority(1)
                 }
             }
+            .buttonStyle(.capsule(.secondary))
             .padding(AppTheme.Spacing.md)
             AppDivider()
             GeometryReader { geometry in
@@ -299,7 +338,7 @@ struct ProductionImageViewer: View {
         .onKeyPress(.escape) { close(); return .handled }
         .onKeyPress(.leftArrow) { step(-1); return .handled }
         .onKeyPress(.rightArrow) { step(1); return .handled }
-        .onAppear { selectedID = presentation.selectedID; focused = true }
+        .onAppear { focused = true }
         .onChange(of: selectedID) { _, _ in
             zoom = 1; offset = .zero; pixels = .zero; comparing = false
             editor.followProductionImage(image)
@@ -317,7 +356,6 @@ struct ProductionImageViewer: View {
 
     private var back: some View {
         Button("Back to \(presentation.backLabel)", systemImage: "arrow.left", action: close)
-            .buttonStyle(.capsule(.secondary))
             .keyboardShortcut(.cancelAction)
             .reviewAcceptanceProbe("production.image.back")
     }

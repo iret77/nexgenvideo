@@ -132,8 +132,23 @@ struct PhaseDecisionLedger: Codable, Equatable, Sendable {
         return (section.kind.options ?? []).filter { labels.contains($0.label) }.map(\.id).sorted()
     }
 
-    private static func normalized(_ text: String) -> String {
-        String(text.unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }).lowercased()
+    private static func normalized(_ text: String) -> String { identity(text) }
+
+    /// What makes two wordings the same question: letters and digits, plus whatever stands between two digits, because
+    /// "1.5 s" and "15 s" ask about different things.
+    static func identity(_ text: String) -> String {
+        var result = String.UnicodeScalarView(), gap = String.UnicodeScalarView()
+        for scalar in text.unicodeScalars {
+            guard CharacterSet.alphanumerics.contains(scalar) else { gap.append(scalar); continue }
+            if !gap.isEmpty, let last = result.last, CharacterSet.decimalDigits.contains(last), CharacterSet.decimalDigits.contains(scalar) {
+                let mark = String(gap).trimmingCharacters(in: .whitespacesAndNewlines)
+                let written = mark.isEmpty ? " " : mark == "," ? "." : mark == "\u{2013}" ? "-" : mark
+                result.append(contentsOf: written.unicodeScalars)
+            }
+            gap = String.UnicodeScalarView()
+            result.append(scalar)
+        }
+        return String(result).lowercased()
     }
 
     private static func optionIDs(_ section: AgentDialog.Section) -> [String] {

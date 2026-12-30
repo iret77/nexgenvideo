@@ -52,6 +52,8 @@ final class GenerationBatchPreparation {
     var story: StoryImageRequestV1?
     /// Confirmed for this preparation only; the batch confirms it again before the user reviews it.
     var bible: ApprovedBibleCheck?
+    /// Open checks on the raw prompts among the entries.
+    var readingTasks: [String] = []
 }
 
 @MainActor
@@ -65,6 +67,8 @@ final class GenerationBatchCoordinator {
             if oldValue != error { acknowledgedActivityError = nil }
         }
     }
+    /// What every batch of the project is judged against, shared by all views of its batches.
+    @ObservationIgnored let projectState = GenerationBatchFacts.ProjectStateCache()
     private(set) var approving = false
     /// Set while a batch is approved under the user's phase approval, so the dock shows no card.
     private(set) var autoApprovingPhase: String?

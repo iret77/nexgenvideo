@@ -121,11 +121,12 @@ enum EditAction: Equatable {
             if asset.isGenerating {
                 return .disabled(reason: "Generation in progress")
             }
+            // A production result goes to the agent, which can propose another model.
             guard let modelId = asset.generationInput?.model, ModelRegistry.exists(id: modelId) else {
-                return .disabled(reason: "Model no longer available")
+                return project.isProductionResult(asset) ? .available : .disabled(reason: "Model no longer available")
             }
             guard isModelRunnable?(modelId) ?? (isModelEnabled(modelId) && GenerationProvider.canRun(modelId: modelId)) else {
-                return .disabled(reason: "Enable an available provider and this model before rerunning")
+                return project.isProductionResult(asset) ? .available : .disabled(reason: "Enable an available provider and this model before rerunning")
             }
             return .available
         }

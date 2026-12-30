@@ -368,58 +368,93 @@ enum PipelineShotPlanningPromotionStore {
         draft: ShotPlanningDraftV1, graph: AssetGraphV1, bible: Bible, dataRoot: URL) throws {
         let musicvideo = projection.executionPlan.extensionReferences.contains { $0.id == MusicvideoProductionExtensionV2.artifactID }
             ? try MusicvideoProductionExtensionStoreV2.requireCurrent(projection: projection, dataRoot: dataRoot) : nil
-        let identitySubjects = ProductionReferenceIdentityPolicyV1.subjectEntityIDs(bible: bible)
         for (shot, intent) in zip(projection.shots, draft.shots) {
-            guard shot.blocking.allSatisfy({ bible.lookupId($0.entityID) != nil }) else { throw changed() }
-            if shot.generationRequirement == nil {
-                try requireSpatialDemands(intent: intent, shot: shot, demands: [], graph: graph, dataRoot: dataRoot)
-                continue
-            }
-            guard let requirement = shot.generationRequirement else { throw changed() }
-            guard requirement.maximumCost == nil, let timing = projection.timing(for: shot.id) else { throw changed() }
-            let template = try inputTemplate(for: shot.id, promotion: promotion, dataRoot: dataRoot)
-            guard template.projectID == projection.header.projectID, template.shotID == shot.id else { throw changed() }
-            try ProductionInputTemplateValidatorV1.validate(template, requirement: requirement,
-                chainedFromPredecessor: intent.chainKind == .frameContinuation)
-            if intent.chainKind == .nativeExtension {
-                guard requirement.sourceVideoAssetID == PipelineProductionPlanWriter.predecessorVideoRecipe(shotID: shot.id) else { throw changed() }
-            } else if shot.sourceMode == .aiEnhanced {
-                guard requirement.sourceVideoAssetID == projection.source(for: shot.id)?.id else { throw changed() }
-            } else if requirement.sourceVideoAssetID != nil { throw changed() }
-            let demands = try plannedDemands(for: shot.id, promotion: promotion, dataRoot: dataRoot)
-            guard demands.projectID == projection.header.projectID, demands.shotID == shot.id else { throw changed() }
-            try AssetGraphValidatorV1.validate(demands, against: graph, assetGraphPath: promotion.assetGraph.path)
-            try PipelineProductionPlanWriter.validateRealDemands(demands.demands, requirement: requirement, graph: graph)
-            try ProductionReferenceIdentityPolicyV1.requireIdentityReferences(demands: demands.demands,
-                requirement: requirement, graph: graph, subjects: identitySubjects)
-            try requireSpatialDemands(intent: intent, shot: shot, demands: demands.demands, graph: graph, dataRoot: dataRoot)
-            let sourceDuration: Double?
-            if intent.chainKind == .nativeExtension, let predecessor = intent.predecessorShotID,
-               let plannedPredecessor = projection.timing(for: predecessor) {
-                sourceDuration = projection.timebase.seconds(for: plannedPredecessor.nativeDurationTicks ?? plannedPredecessor.durationTicks)
-            } else if let range = projection.sourceInputRanges.first(where: { $0.shotID == shot.id }) {
-                sourceDuration = range.timebase.seconds(for: range.durationTicks)
-            } else { sourceDuration = nil }
-            let complete = PipelineProductionPlanWriter.plannedDemands(real: demands, template: template, intent: intent,
-                timing: timing, timebase: projection.timebase, requirement: requirement, sourceDurationSeconds: sourceDuration,
-                audioDurationSeconds: musicvideo?.performanceSegments.first(where: { $0.draft.shotIDs.contains(shot.id) }).map {
-                    Double($0.draft.sourceEndSample - $0.draft.sourceStartSample) / Double($0.draft.sampleRate)
-                })
-            if ShotDeliveryModeResolverV1.resolve(shot) == .timelineAnimatedStill {
-                guard template.coreInputs == ProductionCoreInputModesV1(), requirement.duration == nil,
-                      timing.nativeDurationTicks == nil, timing.sourceInTicks == 0 else { throw changed() }
-                continue
-            }
-            let stored = try route(for: shot.id, promotion: promotion, dataRoot: dataRoot)
-            let candidate = ProductionRouteCandidateV1(capabilities: stored.capabilitySnapshot.capabilities,
-                providerActivated: true, liveAvailable: true, qualityScore: stored.qualityScore, preferenceScore: stored.preferenceScore,
-                qualityTargetIDs: stored.capabilitySnapshot.qualityTargetIDs,
-                satisfiedProductionProfileRequirementIDs: stored.capabilitySnapshot.satisfiedProductionProfileRequirementIDs,
-                inputSlots: stored.capabilitySnapshot.inputSlots, estimatedCost: stored.estimatedCost,
-                estimatedLatencySeconds: stored.estimatedLatencySeconds)
-            guard case .matched(let expected, _) = try ProductionRequirementResolverV1.plannedRoute(requirement: requirement,
-                demandSet: complete, assetGraph: graph, candidate: candidate), expected == stored else { throw changed() }
+            try requirePlannedInputs(shot: shot, intent: intent, projection: projection, promotion: promotion, graph: graph,
+                bible: bible, musicvideo: musicvideo, dataRoot: dataRoot)
         }
+    }
+
+    /// The stored promotion and the shots whose stored model or inputs no longer follow from the plan. For display only:
+    /// `requireCurrent` decides whether the plan can be used.
+    nonisolated static func shownPromotion(projection: ProductionPlanProjectionV1, draft: ShotPlanningDraftV1,
+                                           dataRoot: URL) throws -> (promotion: ShotPlanningPromotionV1, staleShotIDs: Set<String>) {
+        let value = try PlanningWriterIO.read(ShotPlanningPromotionV1.self, at: ShotPlanningPromotionV1.currentPath, dataRoot: dataRoot)
+        let version = try PlanningWriterIO.read(ShotPlanningPromotionV1.self,
+            at: ShotPlanningPromotionV1.versionPath(value.header.revision), dataRoot: dataRoot)
+        guard value == version, value.header.revision == projection.header.revision else { throw changed() }
+        guard let bible = try loadBible(dataRoot: dataRoot) else { throw GateBlocked("The production Bible is missing.") }
+        let graph = try plannedGraph(promotion: value, dataRoot: dataRoot)
+        var musicvideo: MusicvideoProductionExtensionV2?
+        if projection.executionPlan.extensionReferences.contains(where: { $0.id == MusicvideoProductionExtensionV2.artifactID }) {
+            // Without the song plan no shot's inputs can be compared.
+            guard let current = try? MusicvideoProductionExtensionStoreV2.requireCurrent(projection: projection, dataRoot: dataRoot) else {
+                return (value, [])
+            }
+            musicvideo = current
+        }
+        var stale = Set<String>()
+        for (shot, intent) in zip(projection.shots, draft.shots) {
+            do {
+                try requirePlannedInputs(shot: shot, intent: intent, projection: projection, promotion: value, graph: graph,
+                    bible: bible, musicvideo: musicvideo, dataRoot: dataRoot)
+            } catch { stale.insert(shot.id) }
+        }
+        return (value, stale)
+    }
+
+    nonisolated private static func requirePlannedInputs(shot: ExecutionShotV1, intent: ShotPlanningDraftV1.ShotIntent,
+        projection: ProductionPlanProjectionV1, promotion: ShotPlanningPromotionV1, graph: AssetGraphV1, bible: Bible,
+        musicvideo: MusicvideoProductionExtensionV2?, dataRoot: URL) throws {
+        let identitySubjects = ProductionReferenceIdentityPolicyV1.subjectEntityIDs(bible: bible)
+        guard shot.blocking.allSatisfy({ bible.lookupId($0.entityID) != nil }) else { throw changed() }
+        if shot.generationRequirement == nil {
+            try requireSpatialDemands(intent: intent, shot: shot, demands: [], graph: graph, dataRoot: dataRoot)
+            return
+        }
+        guard let requirement = shot.generationRequirement else { throw changed() }
+        guard requirement.maximumCost == nil, let timing = projection.timing(for: shot.id) else { throw changed() }
+        let template = try inputTemplate(for: shot.id, promotion: promotion, dataRoot: dataRoot)
+        guard template.projectID == projection.header.projectID, template.shotID == shot.id else { throw changed() }
+        try ProductionInputTemplateValidatorV1.validate(template, requirement: requirement,
+            chainedFromPredecessor: intent.chainKind == .frameContinuation)
+        if intent.chainKind == .nativeExtension {
+            guard requirement.sourceVideoAssetID == PipelineProductionPlanWriter.predecessorVideoRecipe(shotID: shot.id) else { throw changed() }
+        } else if shot.sourceMode == .aiEnhanced {
+            guard requirement.sourceVideoAssetID == projection.source(for: shot.id)?.id else { throw changed() }
+        } else if requirement.sourceVideoAssetID != nil { throw changed() }
+        let demands = try plannedDemands(for: shot.id, promotion: promotion, dataRoot: dataRoot)
+        guard demands.projectID == projection.header.projectID, demands.shotID == shot.id else { throw changed() }
+        try AssetGraphValidatorV1.validate(demands, against: graph, assetGraphPath: promotion.assetGraph.path)
+        try PipelineProductionPlanWriter.validateRealDemands(demands.demands, requirement: requirement, graph: graph)
+        try ProductionReferenceIdentityPolicyV1.requireIdentityReferences(demands: demands.demands,
+            requirement: requirement, graph: graph, subjects: identitySubjects)
+        try requireSpatialDemands(intent: intent, shot: shot, demands: demands.demands, graph: graph, dataRoot: dataRoot)
+        let sourceDuration: Double?
+        if intent.chainKind == .nativeExtension, let predecessor = intent.predecessorShotID,
+           let plannedPredecessor = projection.timing(for: predecessor) {
+            sourceDuration = projection.timebase.seconds(for: plannedPredecessor.nativeDurationTicks ?? plannedPredecessor.durationTicks)
+        } else if let range = projection.sourceInputRanges.first(where: { $0.shotID == shot.id }) {
+            sourceDuration = range.timebase.seconds(for: range.durationTicks)
+        } else { sourceDuration = nil }
+        let complete = PipelineProductionPlanWriter.plannedDemands(real: demands, template: template, intent: intent,
+            timing: timing, timebase: projection.timebase, requirement: requirement, sourceDurationSeconds: sourceDuration,
+            audioDurationSeconds: musicvideo?.performanceSegments.first(where: { $0.draft.shotIDs.contains(shot.id) }).map {
+                Double($0.draft.sourceEndSample - $0.draft.sourceStartSample) / Double($0.draft.sampleRate)
+            })
+        if ShotDeliveryModeResolverV1.resolve(shot) == .timelineAnimatedStill {
+            guard template.coreInputs == ProductionCoreInputModesV1(), requirement.duration == nil,
+                  timing.nativeDurationTicks == nil, timing.sourceInTicks == 0 else { throw changed() }
+            return
+        }
+        let stored = try route(for: shot.id, promotion: promotion, dataRoot: dataRoot)
+        let candidate = ProductionRouteCandidateV1(capabilities: stored.capabilitySnapshot.capabilities,
+            providerActivated: true, liveAvailable: true, qualityScore: stored.qualityScore, preferenceScore: stored.preferenceScore,
+            qualityTargetIDs: stored.capabilitySnapshot.qualityTargetIDs,
+            satisfiedProductionProfileRequirementIDs: stored.capabilitySnapshot.satisfiedProductionProfileRequirementIDs,
+            inputSlots: stored.capabilitySnapshot.inputSlots, estimatedCost: stored.estimatedCost,
+            estimatedLatencySeconds: stored.estimatedLatencySeconds)
+        guard case .matched(let expected, _) = try ProductionRequirementResolverV1.plannedRoute(requirement: requirement,
+            demandSet: complete, assetGraph: graph, candidate: candidate), expected == stored else { throw changed() }
     }
 
     nonisolated static func plannedGraph(promotion: ShotPlanningPromotionV1, dataRoot: URL) throws -> AssetGraphV1 {

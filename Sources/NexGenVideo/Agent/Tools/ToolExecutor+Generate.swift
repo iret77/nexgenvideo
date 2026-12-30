@@ -654,7 +654,7 @@ extension ToolExecutor {
         }
     }
 
-    private static func completedGenerationResult(
+    static func completedGenerationResult(
         text: String,
         asset: MediaAsset?
     ) async throws -> ToolResult {
@@ -664,10 +664,10 @@ extension ToolExecutor {
             let encodedResult = await Task.detached(priority: .utility) {
                 ImageEncoder.encode(url: url)
             }.value
+            // The image is made and saved; only its preview for the chat is missing, so the run did not fail.
             guard let encoded = encodedResult else {
-                throw ToolError(
-                    "The image was generated and saved as '\(asset.name)', but NexGenVideo could not decode it for the agent transcript. Open it from Media before continuing."
-                )
+                return ToolResult(content: [.text(text + "\nThe image was generated and saved as '\(asset.name)', but NexGenVideo could not decode it for the agent transcript. Open it from Media before continuing.")],
+                    isError: false)
             }
             content.append(.image(
                 base64: encoded.data.base64EncodedString(),
@@ -713,10 +713,11 @@ extension ToolExecutor {
         }
         try add(one("videoSourceMediaRef"), "source_video", "Video source")
         let files = sources.map { (role: $0.role, id: $0.id, url: $0.asset.url, range: $0.range) }
+        let fps = editor.timeline.fps
         var references = try await Task.detached(priority: .utility) {
             try files.map {
                 Reference(role: $0.role, id: $0.id, sha256: try FileDigest.sha256(of: $0.url),
-                    startFrame: $0.range?.lowerBound, endFrame: $0.range?.upperBound)
+                    startFrame: $0.range?.lowerBound, endFrame: $0.range?.upperBound, fps: $0.range == nil ? nil : fps)
             }
         }.value
         if args.string("shotId") == "none", let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
@@ -734,7 +735,7 @@ extension ToolExecutor {
         if args.string("videoSourceMediaRef") == nil,
            let start = args.int("videoSourceStartFrame"), let end = args.int("videoSourceEndFrame") {
             references.append(Reference(role: Reference.timelineRole, id: "timeline",
-                sha256: FileDigest.sha256(of: try GenerationPackageV1.canonicalData(editor.timeline)), startFrame: start, endFrame: end))
+                sha256: FileDigest.sha256(of: try GenerationPackageV1.canonicalData(editor.timeline)), startFrame: start, endFrame: end, fps: fps))
         }
         if let planned = try await imageObligation(args, editor: editor) {
             references.append(Reference(role: "obligation", id: planned.value.id, sha256: try planned.sha256()))
@@ -754,7 +755,8 @@ extension ToolExecutor {
         modelCatalog: ModelCatalog = .shared
     ) async throws -> (
         precompiled: (text: String, token: String, binding: PromptBinding)?,
-        raw: Bool
+        raw: Bool,
+        readingTasks: [String]
     ) {
         let shotId = try args.requireString("shotId")
         if args.bool("rawPrompt") == true {
@@ -764,8 +766,9 @@ extension ToolExecutor {
                 )
             }
             // Refused before the spend card; the controller checks the same request again before pricing.
-            try FinishedPromptGate.require(prompt, modality: modality, modelID: modelId, source: .agent(text: nil))
-            return (nil, true)
+            let tasks = try FinishedPromptGate.require(prompt, modality: modality, modelID: modelId, source: .agent(text: nil))
+            GenerationBatchPreparation.current?.readingTasks += tasks
+            return (nil, true, tasks)
         }
         if prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard shotId == "none" else {
@@ -777,7 +780,7 @@ extension ToolExecutor {
                 throw ToolError("Lyrics and style instructions need a compiled prompt. Pass them with the intent to compile_prompt, "
                     + "then generate with its compiledPrompt and compileToken.")
             }
-            return (nil, false)
+            return (nil, false, [])
         }
         let remembered = args.string("compileToken").flatMap { PromptCompiler.rememberedBinding(token: $0, text: prompt, modelId: modelId) }
         let currentBinding = try await PromptCompiler.currentBinding(
@@ -805,7 +808,7 @@ extension ToolExecutor {
             text: prompt,
             token: token,
             binding: binding
-        ), false)
+        ), false, [])
     }
 
     // MARK: - Cost-Guard (M7) — the user's final word on paid agent renders
@@ -1351,7 +1354,7 @@ extension ToolExecutor {
                     + "is not part of the ProductionRequirement."
             )
         }
-        let (precompiled, raw) = try await Self.agentPrompt(
+        let (precompiled, raw, readingTasks) = try await Self.agentPrompt(
             args,
             prompt: prompt,
             modality: .video,
@@ -1584,7 +1587,7 @@ extension ToolExecutor {
                         "Edit completed. Asset ID: \($0). Model: \(finalModel.displayName), source: \(finalSourceAsset.name)"
                     })
             }
-        )
+        ).adding(readingTasks: readingTasks)
     }
 
     private func generateVideoText(
@@ -1616,7 +1619,7 @@ extension ToolExecutor {
             ?? (productionRouting == nil ? offeringCapabilities.aspectRatios.first : nil) ?? ""
         let resolution = args.string("resolution")
             ?? offeringCapabilities.resolutions?.first
-        let (precompiled, raw) = try await Self.agentPrompt(
+        let (precompiled, raw, readingTasks) = try await Self.agentPrompt(
             args,
             prompt: prompt,
             modality: .video,
@@ -1892,7 +1895,7 @@ extension ToolExecutor {
                         "Generation completed. Asset ID: \($0). Model: \(finalModel.displayName), duration: \(finalDuration.displayLabel), aspect: \(finalAspectRatio)\(refSummary)"
                     })
             }
-        )
+        ).adding(readingTasks: readingTasks)
     }
 
     private func generateImage(
@@ -1952,7 +1955,7 @@ extension ToolExecutor {
         let outputCompression = args.int("outputCompression")
         let edit = try await args["retake"] != nil && args.string("shotId") == "none" && sketch == nil
             ? retakeRequest(args, type: .image, shotID: nil, story: storyRequest, editor: editor).edit : nil
-        let (precompiled, raw) = try await Self.agentPrompt(
+        let (precompiled, raw, readingTasks) = try await Self.agentPrompt(
             args,
             prompt: prompt,
             modality: .image,
@@ -2060,7 +2063,7 @@ extension ToolExecutor {
                     hasMask: mask != nil
                 )
             }
-            let displayName = binding.liveModel(in: self.modelCatalog.image)?.displayName ?? binding.briefValue
+            let displayName = binding.modelName(in: self.modelCatalog.image)
             return SpendModelRequirementInput(
                 modelId: binding.catalogModelID,
                 modelName: displayName,
@@ -2294,7 +2297,7 @@ extension ToolExecutor {
 
                 return try await submit(refs)
             }
-        )
+        ).adding(readingTasks: readingTasks)
     }
 
     /// Whether the host adds reference images to this shot's frame, which makes the request an edit.
@@ -2889,7 +2892,7 @@ extension ToolExecutor {
         else { voiceStability = try Self.voiceStability(args, model: model) }
         let name = args.string("name")
         let folderId = try resolveFolderId(args, editor: editor)
-        let (precompiled, raw) = try await Self.agentPrompt(
+        let (precompiled, raw, _) = try await Self.agentPrompt(
             args,
             prompt: prompt,
             modality: .audio,

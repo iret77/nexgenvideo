@@ -108,6 +108,19 @@ final class FileDialogTests: XCTestCase {
             let movie = Step.open(directory.appendingPathComponent("Moving shapes with tone.mov"))
             // Mixed owner flows capture only the second shot's sketch natively; the first shot's sketches are generated after the Bible.
             return [movie, .cancel, movie]
+        case "animatedstill", "framecontinuation", "nativeextension":
+            let kind = fixture.scenario == "animatedstill" ? "contract" : "source"
+            let movie = Step.open(base.appendingPathComponent("scale-\(scale)-\(kind)-\(fixture.scenario)/Source modes moving video.mov"))
+            return [movie, .cancel, movie]
+        case "aienhanced":
+            // Both shots import the footage first; the first one then becomes AI-enhanced.
+            let movie = Step.open(base.appendingPathComponent("scale-\(scale)-source-aienhanced/Source modes moving video.mov"))
+            return [movie, .cancel, movie, .cancel, movie, .cancel, movie]
+        case "medialibrary":
+            let incoming = base.appendingPathComponent("media-library-\(scale)/Incoming")
+            return [.cancel, .directory(incoming), .cancel, .open(incoming.appendingPathComponent("Brief.txt")),
+                    .directory(base.appendingPathComponent("media-relink-\(scale)-ambiguous")),
+                    .open(incoming.appendingPathComponent("Original.mov")), .directory(incoming)]
         case let name where ["corefilmreview.", "filmreview.", "performance."].contains(where: name.hasPrefix):
             let parts = name.split(separator: ".", maxSplits: 1).map(String.init)
             let flow = parts[0], section = parts[1]

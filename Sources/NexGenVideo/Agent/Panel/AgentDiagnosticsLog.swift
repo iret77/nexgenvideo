@@ -26,6 +26,18 @@ extension DiagnosticsProjection.Problem {
 }
 
 extension DiagnosticsProjection {
+    /// The song-analysis steps without a full result, with the recorded reason.
+    static func analysisFacts(_ stages: [AnalysisSurfaceData.StageDiagnostic]) -> [AgentResultSummary.Fact] {
+        stages.map { stage in
+            let status = switch stage.status {
+            case "failed": String(localized: "Failed")
+            case "unavailable": String(localized: "Not available")
+            default: String(localized: "Partial")
+            }
+            return .plain(stage.displayName, stage.detail.isEmpty ? status : "\(status): \(stage.detail)")
+        }
+    }
+
     /// One entry per result, its open points before its passed checks.
     func results(in messages: [AgentMessage]) -> [Result] {
         let notes = Dictionary(notes.map { ($0.id, $0.summary) }) { first, _ in first }

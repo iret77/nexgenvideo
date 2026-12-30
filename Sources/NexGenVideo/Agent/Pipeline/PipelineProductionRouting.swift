@@ -1023,21 +1023,32 @@ enum PipelineProductionRouting {
         modelID: String,
         requirement: ProductionRequirementV1
     ) -> Bool {
+        providerAdapterDeficit(referencePlan: referencePlan, route: route, target: target, modelID: modelID,
+            requirement: requirement) == nil
+    }
+
+    /// Why the provider cannot take this request, in its own terms; nil when it can.
+    nonisolated static func providerAdapterDeficit(referencePlan: ReferencePlanV2, route: ProductionRouteV1,
+        target: ResolvedGenerationTarget, modelID: String, requirement: ProductionRequirementV1) -> String? {
         guard referencePlan.route.offering == route.offering,
               referencePlan.route.requirementSHA256 == route.requirementSHA256,
               referencePlan.route.capabilitiesSHA256 == route.capabilitiesSHA256,
               referencePlan.route.routeSHA256 == route.routeSHA256,
-              target.modelId == modelID,
-              route.offering.catalogModelID == modelID,
-              target.provider.rawValue == route.offering.providerID,
-              target.endpoint == route.offering.endpointID,
-              inputPolicyMatchesRoute(target: target, route: route) else {
-            return false
+              targetMatchesRoute(target, route: route, modelID: modelID) else {
+            return offeringChanged
         }
-        return providerAdapterSupports(inputs: referencePlan.bindings.map(AdapterInput.init),
+        return adapterDeficit(inputs: referencePlan.bindings.map(AdapterInput.init),
             combinedVideoSeconds: referencePlan.budget.combinedVideoSeconds,
             combinedAudioSeconds: referencePlan.budget.combinedAudioSeconds,
             route: route, target: target, modelID: modelID, requirement: requirement)
+    }
+
+    nonisolated private static var offeringChanged: String { "what the provider offers for this model changed after it was chosen" }
+
+    nonisolated private static func targetMatchesRoute(_ target: ResolvedGenerationTarget, route: ProductionRouteV1, modelID: String) -> Bool {
+        target.modelId == modelID && route.offering.catalogModelID == modelID
+            && target.provider.rawValue == route.offering.providerID && target.endpoint == route.offering.endpointID
+            && inputPolicyMatchesRoute(target: target, route: route)
     }
 
     private struct AdapterInput: Sendable {
@@ -1060,11 +1071,14 @@ enum PipelineProductionRouting {
 
     nonisolated static func plannedProviderAdapterSupports(demands: [ReferenceDemandV1], route: ProductionRouteV1,
         target: ResolvedGenerationTarget, modelID: String, requirement: ProductionRequirementV1) -> Bool {
-        guard target.modelId == modelID, route.offering.catalogModelID == modelID,
-              target.provider.rawValue == route.offering.providerID, target.endpoint == route.offering.endpointID,
-              inputPolicyMatchesRoute(target: target, route: route) else { return false }
+        plannedProviderAdapterDeficit(demands: demands, route: route, target: target, modelID: modelID, requirement: requirement) == nil
+    }
+
+    nonisolated static func plannedProviderAdapterDeficit(demands: [ReferenceDemandV1], route: ProductionRouteV1,
+        target: ResolvedGenerationTarget, modelID: String, requirement: ProductionRequirementV1) -> String? {
+        guard targetMatchesRoute(target, route: route, modelID: modelID) else { return offeringChanged }
         let declaredSlots = route.capabilitySnapshot.inputSlots
-        guard Set(declaredSlots.map(\.id)).count == declaredSlots.count else { return false }
+        guard Set(declaredSlots.map(\.id)).count == declaredSlots.count else { return unclearInputs }
         let slots = Dictionary(uniqueKeysWithValues: declaredSlots.map { ($0.id, $0) })
         let inputs = demands.enumerated().sorted {
             let lhs = ProductionInputSlotAliasV1.slot($0.element.inputSlotID, in: slots)?.requestOrder ?? Int.max
@@ -1081,21 +1095,11 @@ enum PipelineProductionRouting {
             }
             return total.isFinite ? total : nil
         }
-        return providerAdapterSupports(inputs: inputs, combinedVideoSeconds: combined(.video), combinedAudioSeconds: combined(.audio),
+        return adapterDeficit(inputs: inputs, combinedVideoSeconds: combined(.video), combinedAudioSeconds: combined(.audio),
             route: route, target: target, modelID: modelID, requirement: requirement)
     }
 
-    nonisolated static func providerAdapterDeficit(referencePlan: ReferencePlanV2, route: ProductionRouteV1,
-        target: ResolvedGenerationTarget, modelID: String, requirement: ProductionRequirementV1) -> String? {
-        falSchemaDeficit(inputs: referencePlan.bindings.map(AdapterInput.init), route: route, target: target,
-            modelID: modelID, requirement: requirement)
-    }
-
-    nonisolated static func plannedProviderAdapterDeficit(demands: [ReferenceDemandV1], route: ProductionRouteV1,
-        target: ResolvedGenerationTarget, modelID: String, requirement: ProductionRequirementV1) -> String? {
-        falSchemaDeficit(inputs: demands.map(AdapterInput.init), route: route, target: target,
-            modelID: modelID, requirement: requirement)
-    }
+    nonisolated private static var unclearInputs: String { "the provider's published inputs for this model are ambiguous" }
 
     nonisolated private static func falSchemaDeficit(inputs: [AdapterInput], route: ProductionRouteV1,
         target: ResolvedGenerationTarget, modelID: String, requirement: ProductionRequirementV1) -> String? {
@@ -1134,131 +1138,83 @@ enum PipelineProductionRouting {
         return counts
     }
 
-    nonisolated private static func providerAdapterSupports(inputs: [AdapterInput], combinedVideoSeconds: Double?,
+    nonisolated private static func adapterDeficit(inputs: [AdapterInput], combinedVideoSeconds: Double?,
         combinedAudioSeconds: Double?, route: ProductionRouteV1, target: ResolvedGenerationTarget,
-        modelID: String, requirement: ProductionRequirementV1) -> Bool {
-        guard let capabilities = target.binding?.resolvedVideoCapabilities else { return false }
+        modelID: String, requirement: ProductionRequirementV1) -> String? {
+        guard let capabilities = target.binding?.resolvedVideoCapabilities else { return "the provider states no video settings for this model" }
+        guard route.offering.modality == .video else { return nil }
         let inputPolicy = capabilities.inputPolicy
-        guard route.offering.modality == .video else { return true }
         let counts = inputCounts(inputs)
-        let sourceCount = counts.source
-        let startCount = counts.start
-        let endCount = counts.end
-        let imageCount = counts.image
-        let videoCount = counts.video
-        let audioCount = counts.audio
-        let geometryCount = counts.geometry
-        guard exactOfferingSupports(
-            combinedVideoSeconds: combinedVideoSeconds, combinedAudioSeconds: combinedAudioSeconds,
-            requirement: requirement,
-            capabilities: capabilities,
-            sourceCount: sourceCount,
-            startCount: startCount,
-            endCount: endCount,
-            imageCount: imageCount,
-            videoCount: videoCount,
-            audioCount: audioCount,
-            geometryCount: geometryCount
-        ) else {
-            return false
+        // fal's own schema names the exact field, so its reason comes first.
+        if let reason = falSchemaDeficit(inputs: inputs, route: route, target: target, modelID: modelID, requirement: requirement) {
+            return reason
+        }
+        if let reason = exactOfferingDeficit(combinedVideoSeconds: combinedVideoSeconds, combinedAudioSeconds: combinedAudioSeconds,
+            requirement: requirement, capabilities: capabilities, counts: counts) {
+            return reason
         }
         if target.transport == .mcp {
-            return mcpAdapterSupports(
-                inputs: inputs,
-                route: route,
-                target: target,
-                requirement: requirement,
-                sourceCount: sourceCount,
-                startCount: startCount,
-                endCount: endCount,
-                imageCount: imageCount,
-                videoCount: videoCount,
-                audioCount: audioCount,
-                geometryCount: geometryCount
-            )
+            return mcpAdapterDeficit(inputs: inputs, route: route, target: target, requirement: requirement, counts: counts)
         }
+        let provider = target.provider.displayName
         switch target.provider {
         case .runway:
-            guard let model = RunwayModelRegistry.model(for: target.endpoint) else {
-                return false
+            guard let model = RunwayModelRegistry.model(for: target.endpoint) else { return "\(provider) does not offer this model" }
+            if let resolution = requirement.resolution { return "\(provider) takes no resolution setting, and this shot asks for \(resolution)" }
+            if requirement.requiresOutputAudio, inputPolicy.sourceOperation != .extendForward {
+                return "\(provider) returns no sound with this model, and this shot asks for it"
             }
-            guard requirement.resolution == nil,
-                  !requirement.requiresOutputAudio || inputPolicy.sourceOperation == .extendForward else {
-                return false
+            let others = counts.start + counts.end + counts.image + counts.video + counts.audio + counts.geometry
+            if inputPolicy.sourceOperation == .extendForward, !["seedance2_5", "seedance2_6"].contains(model.apiModel) {
+                return "\(provider) cannot extend a video with this model"
             }
-            if inputPolicy.sourceOperation == .extendForward {
-                guard ["seedance2_5", "seedance2_6"].contains(model.apiModel) else { return false }
-                return sourceCount == 1 && startCount == 0 && endCount == 0
-                    && imageCount == 0 && videoCount == 0 && audioCount == 0 && geometryCount == 0
+            if inputPolicy.sourceOperation == .extendForward || inputPolicy.requiresSourceVideo {
+                return counts.source == 1 && others == 0 ? nil : "\(provider) takes exactly one source video and no other input with this model"
             }
-            if inputPolicy.requiresSourceVideo {
-                return sourceCount == 1
-                    && startCount == 0
-                    && endCount == 0
-                    && imageCount == 0
-                    && videoCount == 0
-                    && audioCount == 0
-                    && geometryCount == 0
-            }
-            return sourceCount == 0
-                && endCount == 0
-                && videoCount == 0
-                && audioCount == 0
-                && geometryCount == 0
-                && startCount + imageCount == 1
+            return counts.source == 0 && counts.start + counts.image == 1 && others == 1
+                ? nil : "\(provider) takes exactly one image as start frame or reference and no other input with this model"
         case .fal:
-            guard let model = FalModelRegistry.model(for: modelID)
-                    ?? FalModelRegistry.model(for: target.endpoint) else {
-                return false
+            guard let model = FalModelRegistry.model(for: modelID) ?? FalModelRegistry.model(for: target.endpoint) else {
+                return "\(provider) does not offer this model"
             }
-            if let dialect = model.schemaDialect {
-                return dialect.endpointID == target.endpoint
-                    && PipelineFalSchemaRouting.routeDeficit(
-                        dialect,
-                        inputs: counts,
-                        inputPolicy: inputPolicy,
-                        requirement: requirement
-                    ) == nil
-            }
-            guard !inputPolicy.requiresSourceVideo,
-                  sourceCount == 0,
-                  startCount <= 1,
-                  endCount <= 1,
-                  geometryCount == 0,
-                  requirement.aspectRatio == nil
-                    || model.videoSendsAspectRatio
-                    || startCount == 1,
-                  requirement.resolution == nil || model.videoSendsResolution,
-                  !requirement.requiresOutputAudio || model.videoGeneratesAudio else {
-                return false
-            }
-            if startCount > 0 || endCount > 0 {
-                guard model.videoFirstLastFrames else { return false }
-            }
-            if videoCount > 0 || audioCount > 0 {
-                guard model.videoReferenceArrays else { return false }
-            }
-            if imageCount > 0 {
-                if model.videoReferenceArrays {
-                    if model.videoImageRef || (model.videoFirstLastFrames && startCount == 0) {
-                        return false
-                    }
-                } else if model.videoImageRef {
-                    guard imageCount == 1, startCount == 0, endCount == 0 else {
-                        return false
-                    }
-                } else if model.videoFirstLastFrames {
-                    guard imageCount == 1, startCount == 0 else { return false }
-                } else {
-                    return false
-                }
-            }
-            return true
-        case .higgsfield, .openart, .ace:
-            return false
-        case .google, .marble, .elevenlabs:
-            return false
+            return model.schemaDialect == nil
+                ? falRegistryDeficit(model, inputPolicy: inputPolicy, counts: counts, requirement: requirement) : nil
+        case .higgsfield, .openart, .ace, .google, .marble, .elevenlabs:
+            return "\(provider) makes no planned videos over this connection"
         }
+    }
+
+    /// Limits of a curated fal model, which has no schema of its own.
+    nonisolated private static func falRegistryDeficit(_ model: FalModel, inputPolicy: ProviderProductionInputPolicyV1,
+        counts: ProviderAdapterInputCounts, requirement: ProductionRequirementV1) -> String? {
+        if inputPolicy.requiresSourceVideo || counts.source > 0 { return "fal.ai takes no source video with this model" }
+        if counts.geometry > 0 { return "fal.ai takes no 3D geometry with this model" }
+        if counts.start > 1 { return "fal.ai takes only one start frame with this model" }
+        if counts.end > 1 { return "fal.ai takes only one end frame with this model" }
+        if let aspect = requirement.aspectRatio, !model.videoSendsAspectRatio, counts.start != 1 {
+            return "fal.ai takes no aspect ratio with this model, and this shot asks for \(aspect)"
+        }
+        if let resolution = requirement.resolution, !model.videoSendsResolution {
+            return "fal.ai takes no resolution setting with this model, and this shot asks for \(resolution)"
+        }
+        if requirement.requiresOutputAudio, !model.videoGeneratesAudio {
+            return "fal.ai returns no sound with this model, and this shot asks for it"
+        }
+        if counts.start > 0 || counts.end > 0, !model.videoFirstLastFrames { return "fal.ai takes no start or end frame with this model" }
+        if counts.video > 0 || counts.audio > 0, !model.videoReferenceArrays { return "fal.ai takes no video or audio reference with this model" }
+        guard counts.image > 0 else { return nil }
+        if model.videoReferenceArrays {
+            return model.videoImageRef || (model.videoFirstLastFrames && counts.start == 0)
+                ? "fal.ai cannot tell image references from the start frame with this model" : nil
+        }
+        if model.videoImageRef {
+            return counts.image == 1 && counts.start == 0 && counts.end == 0
+                ? nil : "fal.ai takes only one image and no other frame with this model"
+        }
+        if model.videoFirstLastFrames {
+            return counts.image == 1 && counts.start == 0 ? nil : "fal.ai takes only one start image with this model"
+        }
+        return "fal.ai takes no image reference with this model"
     }
 
     nonisolated private static func exactOfferingSupports(
@@ -1273,95 +1229,59 @@ enum PipelineProductionRouting {
         audioCount: Int,
         geometryCount: Int
     ) -> Bool {
-        exactOfferingSupports(combinedVideoSeconds: referencePlan.budget.combinedVideoSeconds,
-            combinedAudioSeconds: referencePlan.budget.combinedAudioSeconds, requirement: requirement,
-            capabilities: capabilities, sourceCount: sourceCount, startCount: startCount, endCount: endCount,
-            imageCount: imageCount, videoCount: videoCount, audioCount: audioCount, geometryCount: geometryCount)
+        exactOfferingDeficit(combinedVideoSeconds: referencePlan.budget.combinedVideoSeconds,
+            combinedAudioSeconds: referencePlan.budget.combinedAudioSeconds, requirement: requirement, capabilities: capabilities,
+            counts: .init(source: sourceCount, start: startCount, end: endCount, image: imageCount, video: videoCount,
+                audio: audioCount, geometry: geometryCount)) == nil
     }
 
-    nonisolated private static func exactOfferingSupports(
-        combinedVideoSeconds: Double?,
-        combinedAudioSeconds: Double?,
-        requirement: ProductionRequirementV1,
-        capabilities: ResolvedVideoOfferingCapabilitiesV1,
-        sourceCount: Int,
-        startCount: Int,
-        endCount: Int,
-        imageCount: Int,
-        videoCount: Int,
-        audioCount: Int,
-        geometryCount: Int
-    ) -> Bool {
-        let supportsAspectRatio = requirement.aspectRatio.map {
-            capabilities.aspectRatios.isEmpty
-                || capabilities.aspectRatios.contains($0)
-        } ?? true
-        let supportsResolution = requirement.resolution.map {
-            capabilities.resolutions?.contains($0) ?? true
-        } ?? true
-        guard capabilities.contractViolation == nil,
-              exactDurationSupports(
-                  requirement.duration,
-                  capabilities: capabilities.durationCapabilities
-              ),
-              supportsAspectRatio,
-              supportsResolution,
-              !requirement.requiresOutputAudio || capabilities.supportsNativeAudio,
-              sourceCount <= 1,
-              startCount <= 1,
-              endCount <= 1,
-              geometryCount == 0,
-              sourceCount == (capabilities.inputPolicy.requiresSourceVideo ? 1 : 0),
-              startCount == (requirement.requiresFirstFrame ? 1 : 0),
-              endCount == (requirement.requiresLastFrame ? 1 : 0),
-              (requirement.sourceVideoAssetID != nil) == (sourceCount == 1),
-              startCount == 0 || capabilities.supportsFirstFrame,
-              endCount == 0 || capabilities.supportsLastFrame else {
-            return false
+    nonisolated private static func exactOfferingDeficit(combinedVideoSeconds: Double?, combinedAudioSeconds: Double?,
+        requirement: ProductionRequirementV1, capabilities: ResolvedVideoOfferingCapabilitiesV1,
+        counts: ProviderAdapterInputCounts) -> String? {
+        let policy = capabilities.inputPolicy
+        guard capabilities.contractViolation == nil else { return "the provider's stated settings for this model contradict each other" }
+        guard exactDurationSupports(requirement.duration, capabilities: capabilities.durationCapabilities) else {
+            return "the model does not make videos of this shot's length"
         }
-        if capabilities.inputPolicy.requiresSourceVideo,
-           startCount + endCount + videoCount + audioCount > 0 {
-            return false
+        if let aspect = requirement.aspectRatio, !capabilities.aspectRatios.isEmpty, !capabilities.aspectRatios.contains(aspect) {
+            return "the model has no aspect ratio \(aspect), only \(capabilities.aspectRatios.joined(separator: ", "))"
         }
-        let ordinaryCount = imageCount + videoCount + audioCount
-        if capabilities.framesAndReferencesExclusive,
-           startCount + endCount > 0,
-           ordinaryCount > 0 {
-            return false
+        if let resolution = requirement.resolution, let offered = capabilities.resolutions, !offered.contains(resolution) {
+            return "the model has no resolution \(resolution)" + (offered.isEmpty ? "" : ", only \(offered.joined(separator: ", "))")
         }
-        if capabilities.requiresReferenceImage,
-           startCount + imageCount == 0 {
-            return false
+        if requirement.requiresOutputAudio, !capabilities.supportsNativeAudio { return "the model returns no sound, and this shot asks for it" }
+        guard counts.geometry == 0 else { return "the model takes no 3D geometry" }
+        guard counts.source == (policy.requiresSourceVideo ? 1 : 0), (requirement.sourceVideoAssetID != nil) == (counts.source == 1) else {
+            return policy.requiresSourceVideo ? "the model needs exactly one source video" : "the model takes no source video"
         }
-        let imageLimit = capabilities.maxReferenceImages(
-            hasVideoReference: videoCount > 0
-        )
-        let imageBudget = imageCount
-            + (capabilities.inputPolicy.framesCountTowardImageReferenceLimit
-                ? startCount + endCount : 0)
-        guard imageBudget <= imageLimit,
-              videoCount <= capabilities.maxReferenceVideos,
-              audioCount <= capabilities.maxReferenceAudios else {
-            return false
+        guard counts.start == (requirement.requiresFirstFrame ? 1 : 0) else { return "the planned start frame is missing or not the only one" }
+        guard counts.end == (requirement.requiresLastFrame ? 1 : 0) else { return "the planned end frame is missing or not the only one" }
+        if counts.start > 0, !capabilities.supportsFirstFrame { return "the model takes no start frame" }
+        if counts.end > 0, !capabilities.supportsLastFrame { return "the model takes no end frame" }
+        let frames = counts.start + counts.end, ordinary = counts.image + counts.video + counts.audio
+        if policy.requiresSourceVideo, frames + counts.video + counts.audio > 0 {
+            return "the model takes no frames, videos or audio beside its source video"
         }
-        let totalBudget = ordinaryCount
-            + (capabilities.inputPolicy.framesCountTowardTotalReferenceLimit
-                ? startCount + endCount : 0)
-        if let maximum = capabilities.maxTotalReferences,
-           totalBudget > maximum {
-            return false
+        if capabilities.framesAndReferencesExclusive, frames > 0, ordinary > 0 {
+            return "the model takes either start and end frames or references, not both"
         }
-        if let maximum = capabilities.maxCombinedVideoReferenceSeconds {
-            guard videoCount == 0
-                    || combinedVideoSeconds.map({ $0 <= maximum }) == true
-            else { return false }
+        if capabilities.requiresReferenceImage, counts.start + counts.image == 0 { return "the model needs an image" }
+        let imageLimit = capabilities.maxReferenceImages(hasVideoReference: counts.video > 0)
+        guard counts.image + (policy.framesCountTowardImageReferenceLimit ? frames : 0) <= imageLimit else {
+            return "the model takes at most \(imageLimit) image references here"
         }
-        if let maximum = capabilities.maxCombinedAudioReferenceSeconds {
-            guard audioCount == 0
-                    || combinedAudioSeconds.map({ $0 <= maximum }) == true
-            else { return false }
+        guard counts.video <= capabilities.maxReferenceVideos else { return "the model takes at most \(capabilities.maxReferenceVideos) video references" }
+        guard counts.audio <= capabilities.maxReferenceAudios else { return "the model takes at most \(capabilities.maxReferenceAudios) audio references" }
+        if let maximum = capabilities.maxTotalReferences, ordinary + (policy.framesCountTowardTotalReferenceLimit ? frames : 0) > maximum {
+            return "the model takes at most \(maximum) references in total"
         }
-        return true
+        if let maximum = capabilities.maxCombinedVideoReferenceSeconds, counts.video > 0, combinedVideoSeconds.map({ $0 <= maximum }) != true {
+            return "the video references together may last at most \(maximum.formatted()) seconds"
+        }
+        if let maximum = capabilities.maxCombinedAudioReferenceSeconds, counts.audio > 0, combinedAudioSeconds.map({ $0 <= maximum }) != true {
+            return "the audio references together may last at most \(maximum.formatted()) seconds"
+        }
+        return nil
     }
 
     nonisolated private static func exactDurationSupports(
@@ -1389,19 +1309,15 @@ enum PipelineProductionRouting {
         return capabilities.discrete.isEmpty && capabilities.range == nil
     }
 
-    nonisolated private static func mcpAdapterSupports(
+    nonisolated private static func mcpAdapterDeficit(
         inputs: [AdapterInput],
         route: ProductionRouteV1,
         target: ResolvedGenerationTarget,
         requirement: ProductionRequirementV1,
-        sourceCount: Int,
-        startCount: Int,
-        endCount: Int,
-        imageCount: Int,
-        videoCount: Int,
-        audioCount: Int,
-        geometryCount: Int
-    ) -> Bool {
+        counts: ProviderAdapterInputCounts
+    ) -> String? {
+        let sourceCount = counts.source, startCount = counts.start, endCount = counts.end
+        let imageCount = counts.image, videoCount = counts.video, audioCount = counts.audio, geometryCount = counts.geometry
         guard let binding = target.binding,
               let capabilities = binding.resolvedVideoCapabilities,
               binding.transport == .mcp,
@@ -1409,20 +1325,18 @@ enum PipelineProductionRouting {
               binding.providerRef == route.offering.endpointID,
               !binding.providerRef.trimmingCharacters(
                   in: .whitespacesAndNewlines
-              ).isEmpty,
-              mcpOutputFieldsAreSchemaBacked(
-                  requirement,
-                  route: route,
-                  endpointID: target.endpoint,
-                  capabilities: capabilities
-              ) else {
-            return false
+              ).isEmpty else {
+            return offeringChanged
         }
+        if let reason = mcpOutputFieldDeficit(requirement, route: route, endpointID: target.endpoint, capabilities: capabilities) {
+            return reason
+        }
+        let provider = target.provider.displayName
         let inputPolicy = capabilities.inputPolicy
         let plannedMediaCount = sourceCount + startCount + endCount
             + imageCount + videoCount + audioCount + geometryCount
         guard binding.mcpMediaRoles != nil || plannedMediaCount == 0 else {
-            return false
+            return "\(provider) states no reference inputs for this model"
         }
         let declaredRoles = binding.mcpMediaRoles ?? []
         let roles = Set(declaredRoles.map {
@@ -1434,11 +1348,11 @@ enum PipelineProductionRouting {
               }),
               roles.count == declaredRoles.count,
               !roles.contains("") else {
-            return false
+            return unclearInputs
         }
         let declaredSlots = route.capabilitySnapshot.inputSlots
         guard Set(declaredSlots.map(\.id)).count == declaredSlots.count else {
-            return false
+            return unclearInputs
         }
         let slots = Dictionary(
             uniqueKeysWithValues: declaredSlots.map { ($0.id, $0) }
@@ -1452,11 +1366,11 @@ enum PipelineProductionRouting {
                   )).contains(
                       ProductionIdentifierNormalizerV1.canonical(planned.modeID)
                   ) else {
-                return false
+                return "\(provider) has no input for the planned \(planned.modality.rawValue) reference with this model"
             }
             requestOrder.append(slot.requestOrder)
         }
-        guard requestOrder == requestOrder.sorted() else { return false }
+        guard requestOrder == requestOrder.sorted() else { return "the references are not in the order \(provider) expects" }
         let genericImage = roles.contains("image")
             || roles.contains("image_references")
         let startImage = roles.contains("start_image")
@@ -1465,27 +1379,20 @@ enum PipelineProductionRouting {
             || roles.contains("video_references")
         let genericAudio = roles.contains("audio")
             || roles.contains("audio_references")
-        guard sourceCount <= 1,
-              sourceCount == (inputPolicy.requiresSourceVideo ? 1 : 0),
-              startCount <= 1,
-              endCount <= 1,
-              geometryCount == 0,
-              sourceCount == 0 || genericVideo,
-              startCount == 0 || startImage || genericImage,
-              endCount == 0 || endImage || genericImage,
-              imageCount == 0 || genericImage,
-              videoCount == 0 || genericVideo,
-              audioCount == 0 || genericAudio else {
-            return false
+        guard sourceCount == (inputPolicy.requiresSourceVideo ? 1 : 0), sourceCount == 0 || genericVideo else {
+            return "\(provider) has no matching source-video input for this model"
         }
-        if sourceCount > 0, videoCount > 0 { return false }
-        if startCount > 0, imageCount > 0, !startImage { return false }
-        if endCount > 0, imageCount > 0, !endImage { return false }
-        if startCount > 0, endCount > 0,
-           !startImage || !endImage {
-            return false
-        }
-        return true
+        guard startCount <= 1, startCount == 0 || startImage || genericImage else { return "\(provider) has no start-frame input for this model" }
+        guard endCount <= 1, endCount == 0 || endImage || genericImage else { return "\(provider) has no end-frame input for this model" }
+        guard geometryCount == 0 else { return "\(provider) takes no 3D geometry with this model" }
+        guard imageCount == 0 || genericImage else { return "\(provider) has no image-reference input for this model" }
+        guard videoCount == 0 || genericVideo else { return "\(provider) has no video-reference input for this model" }
+        guard audioCount == 0 || genericAudio else { return "\(provider) has no audio-reference input for this model" }
+        if sourceCount > 0, videoCount > 0 { return "\(provider) cannot tell the source video from the video references" }
+        if startCount > 0, imageCount > 0, !startImage { return "\(provider) cannot tell the start frame from the image references" }
+        if endCount > 0, imageCount > 0, !endImage { return "\(provider) cannot tell the end frame from the image references" }
+        if startCount > 0, endCount > 0, !startImage || !endImage { return "\(provider) cannot tell the start frame from the end frame" }
+        return nil
     }
 
     nonisolated private static func inputPolicyMatchesRoute(
@@ -1517,12 +1424,13 @@ enum PipelineProductionRouting {
         )
     }
 
-    nonisolated private static func mcpOutputFieldsAreSchemaBacked(
+    nonisolated private static func mcpOutputFieldDeficit(
         _ requirement: ProductionRequirementV1,
         route: ProductionRouteV1,
         endpointID: String,
         capabilities: ResolvedVideoOfferingCapabilitiesV1
-    ) -> Bool {
+    ) -> String? {
+        func unproven(_ setting: String) -> String { "the provider does not state which \(setting) this model takes" }
         let fields = route.capabilitySnapshot.capabilities.effective.fields
         func isEndpointEvidence(_ evidence: [CapabilityEvidenceV1]) -> Bool {
             evidence.contains { $0.kind == .providerSchema }
@@ -1535,38 +1443,38 @@ enum PipelineProductionRouting {
             let executableAutomatic = duration.allowsAutomatic && executable.supportsAuto
             let snapshotAutomatic = duration.allowsAutomatic
                 && fields.booleans[CapabilityFieldIDV1.durationAutomatic]?.value == true
-            guard executableAutomatic == snapshotAutomatic else { return false }
+            guard executableAutomatic == snapshotAutomatic else { return unproven("durations") }
             let executableDiscrete = !executable.discrete.isEmpty
                 && exactDurationSupports(duration, capabilities: .init(discrete: executable.discrete))
             if !executableAutomatic {
                 let snapshotDiscrete = fields.integerLists[CapabilityFieldIDV1.durationValues]?.value.isEmpty == false
-                guard executableDiscrete == snapshotDiscrete else { return false }
+                guard executableDiscrete == snapshotDiscrete else { return unproven("durations") }
             }
             if duration.allowsAutomatic,
                let automatic = fields.booleans[CapabilityFieldIDV1.durationAutomatic], automatic.value {
-                guard isEndpointEvidence(automatic.evidence), isEndpointOrigin(automatic.origin) else { return false }
+                guard isEndpointEvidence(automatic.evidence), isEndpointOrigin(automatic.origin) else { return unproven("durations") }
             } else if let values = fields.integerLists[CapabilityFieldIDV1.durationValues], !values.value.isEmpty {
-                guard isEndpointEvidence(values.evidence), isEndpointOrigin(values.origin) else { return false }
+                guard isEndpointEvidence(values.evidence), isEndpointOrigin(values.origin) else { return unproven("durations") }
             } else {
                 guard executable.range != nil,
                       let minimum = fields.decimals[CapabilityFieldIDV1.durationMinimum],
                       let maximum = fields.decimals[CapabilityFieldIDV1.durationMaximum],
                       isEndpointEvidence(minimum.evidence), isEndpointOrigin(minimum.origin),
-                      isEndpointEvidence(maximum.evidence), isEndpointOrigin(maximum.origin) else { return false }
+                      isEndpointEvidence(maximum.evidence), isEndpointOrigin(maximum.origin) else { return unproven("durations") }
             }
         }
         if requirement.aspectRatio != nil {
             guard let field = fields.strings[CapabilityFieldIDV1.aspectRatios],
                   isEndpointEvidence(field.evidence),
                   isEndpointOrigin(field.origin) else {
-                return false
+                return unproven("aspect ratios")
             }
         }
         if requirement.resolution != nil {
             guard let field = fields.strings[CapabilityFieldIDV1.resolutions],
                   isEndpointEvidence(field.evidence),
                   isEndpointOrigin(field.origin) else {
-                return false
+                return unproven("resolutions")
             }
         }
         if requirement.requiresOutputAudio {
@@ -1574,10 +1482,10 @@ enum PipelineProductionRouting {
                   field.value,
                   isEndpointEvidence(field.evidence),
                   isEndpointOrigin(field.origin) else {
-                return false
+                return "the provider does not state that this model returns sound"
             }
         }
-        return true
+        return nil
     }
 
 }

@@ -95,6 +95,29 @@ class StringAndCommentTests(unittest.TestCase):
         self.assertIn('b()', code)
 
 
+class DriverReachTests(unittest.TestCase):
+    def reach(self, driver):
+        with tempfile.TemporaryDirectory() as directory:
+            for name, text in {SWITCHED_DRIVER: driver, DRIVER: 'enum PlanningFlowAcceptance { static func locate() {} }\n',
+                               'Sources/NexGenVideo/Editor/View.swift': 'func body() { if WorkspaceUIAcceptance.isRequested {} }\n'}.items():
+                path = Path(directory) / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+            return set(fingerprint.driver_reach(Path(directory))[0])
+
+    def test_a_driver_called_by_a_product_reached_member_is_reached_too(self):
+        for body in ('static var isRequested: Bool { PlanningFlowAcceptance.locate(); return true }',
+                     'static var isRequested: Bool { switched }\n    static let switched = probe()\n'
+                     '    static func probe() -> Bool {\n        PlanningFlowAcceptance.locate()\n        return true\n    }'):
+            with self.subTest(body=body):
+                self.assertEqual(self.reach('enum WorkspaceUIAcceptance {\n    ' + body + '\n}\n'), {SWITCHED_DRIVER, DRIVER})
+
+    def test_a_driver_called_only_behind_the_switch_is_not_reached(self):
+        self.assertEqual(self.reach('enum WorkspaceUIAcceptance {\n    static var isRequested: Bool { false }\n'
+                                    '    static func runIfRequested() { let probe = 1; PlanningFlowAcceptance.locate() }\n}\n'),
+                         {SWITCHED_DRIVER})
+
+
 class RepositoryInventoryTests(unittest.TestCase):
     """Guards the inventory against the actual repository: each turns red when product code or bundling grows."""
 

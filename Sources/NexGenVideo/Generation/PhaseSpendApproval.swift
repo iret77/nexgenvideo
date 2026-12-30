@@ -33,8 +33,9 @@ struct PhaseSpendApproval: Equatable, Sendable {
 
 extension PhaseSpendApproval {
     /// "3 runs · 14 images · estimated €0.56". The amount adds up the approved prices, not what providers billed; a total that is not known for every run is left out.
-    @MainActor static func summary(_ runs: [Run], batches: [GenerationBatchStore.Snapshot] = []) -> String {
-        let runs = runs.map { $0.counting(batches) }
+    /// `stored` names the media in the library that hold a finished result.
+    @MainActor static func summary(_ runs: [Run], batches: [GenerationBatchStore.Snapshot] = [], stored: Set<String> = []) -> String {
+        let runs = runs.map { $0.counting(batches, stored: stored) }
         var parts = [runs.count == 1 ? String(localized: "1 run") : String(localized: "\(runs.count) runs")]
         let images = runs.compactMap(\.images)
         if images.count == runs.count {
@@ -48,14 +49,16 @@ extension PhaseSpendApproval {
 }
 
 extension PhaseSpendApproval.Run {
-    /// A batch run without the requests that were never sent. One that stopped after it was sent makes no image, and its cost is not known.
-    func counting(_ batches: [GenerationBatchStore.Snapshot]) -> Self {
+    /// A batch run without the requests that were never sent. One that stopped after it was sent counts only the images it
+    /// stored before, and its cost is not known.
+    func counting(_ batches: [GenerationBatchStore.Snapshot], stored: Set<String> = []) -> Self {
         guard let batchID, let snapshot = batches.first(where: { $0.batch.id == batchID }) else { return self }
         var images = 0, cost: Double? = 0
         for (item, execution) in zip(snapshot.batch.payload.items, snapshot.journal.executions) {
             switch execution.state {
             case .canceled: continue
             case .failed, .blocked:
+                if item.package.imageCount > 0 { images += execution.placeholders.count(where: { stored.contains($0.id) }) }
                 if execution.transactionID != nil { cost = nil }
             case .queued, .submitting, .running, .complete:
                 images += item.package.imageCount

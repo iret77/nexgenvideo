@@ -40,7 +40,7 @@ enum CurrentMusicvideoFixture {
 
     static var binding: ProjectPackBinding {
         get throws {
-            try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.8", projectSchema: "musicvideo/3.0.0"))
+            try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.9", projectSchema: "musicvideo/3.0.0"))
         }
     }
 
@@ -50,7 +50,7 @@ enum CurrentMusicvideoFixture {
                 try HardStepManifest.decode(Data(contentsOf: root.appendingPathComponent(HardStepManifest.resourceName))), root)
     }
 
-    static func resolve(resourceRoot: URL? = nil) throws -> ResolvedPhaseContract {
+    static func resolve(resourceRoot: URL? = nil, projectSchema: String? = nil) throws -> ResolvedPhaseContract {
         let pack = MusicvideoPack(), files = try resources()
         let registry = EngineRegistry()
         pack.register(registry)
@@ -58,7 +58,7 @@ enum CurrentMusicvideoFixture {
             manifest: files.manifest,
             packVersion: pack.version,
             engineContract: EngineContract.current,
-            projectSchema: binding.projectSchema,
+            projectSchema: projectSchema ?? binding.projectSchema,
             resourceRoot: resourceRoot ?? files.root,
             hardSteps: files.hardSteps,
             registry: registry
@@ -275,14 +275,15 @@ enum CurrentMusicvideoFixture {
         makeExecutor: (EditorViewModel) -> ToolExecutor = { ToolExecutor(editor: $0) },
         presentation: ProductionPlanningAcceptanceFixture.Presentation = .nativeWindow,
         beforeTreatmentApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context) async throws -> Void)? = nil,
-        directorStyle: String? = nil
+        directorStyle: String? = nil,
+        agentService: AgentService? = nil
     ) async throws -> ProductionPlanningAcceptanceFixture.Context {
         try await MusicvideoStartupAcceptance.makeScript(analysis: .seeded(seedAnalysis),
             activate: { try CurrentMusicvideoFixture.activate(at: $0) }, finalResolution: finalResolution,
             stopBeforeBrief: stopBeforeBrief, beforeDesignWrite: beforeDesignWrite, lightingAnchor: lightingAnchor,
             makeExecutor: makeExecutor, presentation: presentation,
             beforeTreatmentApproval: beforeTreatmentApproval,
-            directorStyle: directorStyle)
+            directorStyle: directorStyle, agentService: agentService)
     }
     @MainActor
     static func makeStoryboard() async throws -> ProductionPlanningAcceptanceFixture.Context {

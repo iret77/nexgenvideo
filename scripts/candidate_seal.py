@@ -130,12 +130,18 @@ def seal(output):
         record['tests'] = sealed_tests(run, jobs, manifest['identity'])
     else:
         tests_run, tests_jobs = (run, jobs) if evidence['runID'] == run_id else release_run(evidence['runID'], product)
-        tester = job_named(tests_jobs, 'release-tests', tests_run['id'], product, ('macrunner',))
-        steps = {step.get('name'): step.get('conclusion') for step in tester.get('steps', [])}
-        require(steps.get(TEST_STEP) == 'success', 'Native Release tests did not pass')
-        result, origin = acquire(tests_run, tester, TESTS_RESULT, {'suite.json'})
-        record['tests'] = {'schema': 'fresh-release-tests/v1', 'suite': fresh_suite(result['suite.json'], product),
-                           'origin': dict(origin, runID=tests_run['id'])}
+        ran = [job.get('conclusion') for job in tests_jobs if job.get('name') == 'release-tests']
+        if evidence['runID'] != run_id and ran == ['skipped']:
+            # The signing run took its tests from another run and bound them at its gate.
+            from internal_release_tests import recorded_tests
+            record['tests'] = recorded_tests(tests_run, tests_jobs, manifest['identity'])
+        else:
+            tester = job_named(tests_jobs, 'release-tests', tests_run['id'], product, ('macrunner',))
+            steps = {step.get('name'): step.get('conclusion') for step in tester.get('steps', [])}
+            require(steps.get(TEST_STEP) == 'success', 'Native Release tests did not pass')
+            result, origin = acquire(tests_run, tester, TESTS_RESULT, {'suite.json'})
+            record['tests'] = {'schema': 'fresh-release-tests/v1', 'suite': fresh_suite(result['suite.json'], product),
+                               'origin': dict(origin, runID=tests_run['id'])}
     record['product'] = product_evidence(files, manifest, producer)
     verify_record(record, harness, run_id, attempt)
     output.mkdir(parents=True, exist_ok=False)
@@ -158,7 +164,7 @@ def verify_record(record, harness, run_id, attempt):
                 and record['product']['notaryMode'] == record['notaryMode']
                 and SHA.fullmatch(tests['binding']['sha256']) and tests['binding']['artifactID'] > 0,
                 'Internal candidate lacks its verified product or test binding')
-        internal_release_tests.verify_binding(tests, harness, run_id, record['identity'])
+        internal_release_tests.verify_binding(tests, harness, record['signedManifestRunID'], record['identity'])
     else:
         require(tests['schema'] == 'fresh-release-tests/v1' and 'product' in record
                 and fresh_suite(tests.get('suite'), record['sourceSHA']) is not None
@@ -167,10 +173,34 @@ def verify_record(record, harness, run_id, attempt):
     return record
 
 
+def require_sealed(run_id, source, dmg_sha256=''):
+    """An acceptance that takes its app from another run may use a release run only once its seal passed."""
+    path = api(f'actions/runs/{run_id}').get('path')
+    if path != '.github/workflows/release.yml':
+        require(not dmg_sha256, 'A disk image can only come from a release run')
+        print(f'Run {run_id} built this app without a release image; there is no seal to check.')
+        return None
+    run, jobs = release_run(run_id, source)
+    job = job_named(jobs, 'candidate-seal', run_id, source, SEAL_LABELS)
+    files, _ = acquire(run, job, 'release-candidate-seal', {'release-candidate-seal.json'})
+    record = verify_record(files['release-candidate-seal.json'], source, run_id, job['run_attempt'])
+    require(not dmg_sha256 or record['dmgSHA256'] == dmg_sha256, 'The seal of this run names another disk image')
+    print(f'Run {run_id} sealed the disk image ' + record['dmgSHA256'])
+    return record
+
+
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument('--output', required=True, type=Path)
-    seal(parser.parse_args().output)
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument('--output', type=Path)
+    action.add_argument('--require-sealed', type=int, metavar='RUN')
+    parser.add_argument('--source')
+    parser.add_argument('--dmg-sha256', default='')
+    arguments = parser.parse_args()
+    if arguments.output:
+        seal(arguments.output)
+    else:
+        require_sealed(arguments.require_sealed, arguments.source, arguments.dmg_sha256)
 
 
 if __name__ == '__main__':

@@ -239,7 +239,8 @@ struct AgentResultStates {
     init(results: [AgentLastResult], decisionOpen: Bool, workRunning: Bool) {
         let shown = results.filter { $0.summary != nil || $0.prose != nil }
         newestID = shown.last?.message.id
-        self.decisionOpen = decisionOpen
+        // A later question or cost approval is not the decision an earlier result waits for.
+        self.decisionOpen = decisionOpen && shown.last?.ownApprovalIsOpen != false
         self.workRunning = workRunning
         var outcomes: [String: (result: UUID, outcome: AgentResultSummary.Outcome?)] = [:]
         for result in shown {
@@ -291,7 +292,7 @@ enum AgentActivityComposer: Equatable {
 }
 
 /// Count line of a running generation batch, named for what it makes, e.g. "Sketching moment 7 of 24".
-/// Canceled requests are no longer part of the work; the request in progress is the first one still open.
+/// Canceled requests are no longer part of the work; the current request is the running one, else the first one still open.
 struct AgentBatchProgress: Equatable {
     let finished: Int
     let total: Int
@@ -303,7 +304,8 @@ struct AgentBatchProgress: Equatable {
         let kept = states.indices.filter { states[$0] != .canceled }
         guard !kept.isEmpty else { return nil }
         let finishedStates: Set<GenerationBatchJournal.State> = [.complete, .failed, .blocked]
-        let open = kept.firstIndex { !finishedStates.contains(states[$0]) }
+        let open = kept.firstIndex { states[$0] == .submitting || states[$0] == .running }
+            ?? kept.firstIndex { !finishedStates.contains(states[$0]) }
         finished = kept.filter { finishedStates.contains(states[$0]) }.count
         total = kept.count
         current = open.map { $0 + 1 } ?? total

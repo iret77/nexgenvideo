@@ -279,10 +279,10 @@ extension ToolExecutor {
 
     private static func userTexts(_ message: AgentMessage) -> [StoryUserTexts.Message] {
         if let presentation = message.userPresentation {
-            let answers = (presentation.choiceRecord?.selections ?? []).compactMap { selection in
-                selection.userText.map {
-                    StoryUserTexts.Message(id: message.id, text: $0, isCardAnswer: StoryDecisionPlan.isAnswer(selection))
-                }
+            let answers = (presentation.choiceRecord?.selections ?? []).compactMap { selection -> StoryUserTexts.Message? in
+                guard StoryDecisionPlan.isAnswer(selection) else { return selection.userText.map { .init(id: message.id, text: $0) } }
+                // A chosen option is no wording of the user's, but it marks when they answered.
+                return .init(id: message.id, text: selection.userText ?? "", isCardAnswer: true, about: selection.label)
             }
             return presentation.typedText.map { [StoryUserTexts.Message(id: message.id, text: $0)] + answers } ?? answers
         }

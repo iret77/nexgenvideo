@@ -203,8 +203,10 @@
       A complete Apple hierarchy may enrich those sections on macOS 27. Lyric text supplies labels;
       timing comes only from structural detectors or reliably aligned on-device word timestamps
       snapped to the measured bar grid.</li>
-    <li>Non-success <code>stage_diagnostics</code> are visible in one compact warning block. An empty
-      optional result is never silently presented as successful analysis.</li>
+    <li>Failed <code>stage_diagnostics</code> are visible in one compact problem block. Steps with a
+      partial result or not included in this version are listed in the Diagnostics log, never as a
+      problem on the page.</li>
+    <li>Section colors never use or resemble a status color: amber means "your turn", red a problem.</li>
   </ul>
 
   <h2>Placement rules</h2>

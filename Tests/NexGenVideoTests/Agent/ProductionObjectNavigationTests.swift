@@ -52,6 +52,23 @@ struct ProductionObjectNavigationTests {
         #expect(try await Task.detached { try ProductionObjectNavigation.read(captured) }.value == initial)
     }
 
+    @Test func onlyMediaOfAnUnreadableCutReportsItsLinksAsMissing() async throws {
+        let fixture = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession)
+        defer { fixture.document.close() }
+        let home = try #require(fixture.editor.workingRoot), root = try #require(DataRootResolver.dataRoot(of: home))
+        let receipt = root.appendingPathComponent(PipelineProductionAssemblyWriter.receiptPath)
+        let placed = try #require(PlanningWriterIO.read(PipelineProductionAssemblyWriter.Receipt.self,
+            at: PipelineProductionAssemblyWriter.receiptPath, dataRoot: root).media.first)
+        #expect(ProductionObjectNavigation.cutConcerns(mediaID: placed.mediaID, home: home))
+        #expect(!ProductionObjectNavigation.cutConcerns(mediaID: "placed-nowhere", home: home))
+        let bytes = try Data(contentsOf: receipt)
+        defer { try? bytes.write(to: receipt, options: .atomic) }
+        try Data("damaged".utf8).write(to: receipt, options: .atomic)
+        #expect(ProductionObjectNavigation.cutConcerns(mediaID: "placed-nowhere", home: home))
+        try FileManager.default.removeItem(at: receipt)
+        #expect(!ProductionObjectNavigation.cutConcerns(mediaID: placed.mediaID, home: home))
+    }
+
     @Test func normalizedCompletedInputUsesTheImmutablePackageIdentity() async throws {
         let editor = EditorViewModel(agentService: AgentService(refreshBackendStatusOnInit: false))
         let (_, package) = try await GenerationPackageFixture.prepare(editor: editor)

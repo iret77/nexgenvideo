@@ -55,6 +55,13 @@ struct AgentChoiceRecord: Codable, Equatable, Sendable {
     var phase: String? = nil
     var scope: String? = nil
     var generatedImageDecision: GeneratedImageDecision? = nil
+    /// Set by controls whose answer belongs to no question; older records have none.
+    var decisionContextVersion: Int? = nil
+
+    /// False for a record of a build that kept neither the question nor its card.
+    var recordsItsQuestion: Bool {
+        decisionContextVersion != nil || dialogTitle != nil || selections.contains { $0.questionKey != nil || $0.subject != nil }
+    }
 
     /// What the user reads about this record in the chat and as a chat title.
     var summary: String {
@@ -253,7 +260,8 @@ struct AgentControlTurn: Equatable, Sendable {
         let record = selections.isEmpty ? nil : AgentChoiceRecord(
             selections: selections,
             attachmentNames: [],
-            confirmed: false
+            confirmed: false,
+            decisionContextVersion: 1
         )
         self.presentation = AgentUserPresentation(
             choiceRecord: record,
@@ -880,10 +888,13 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
     static let maxOptionsPerSection = 8
     static let maxChoiceDisplayLength = 48
 
+    /// Reads the short label too: that is the one the card shows.
     static func isOtherOption(_ choice: Choice) -> Bool {
-        let label = choice.label.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".…:")))
-        return label.compare(String(localized: "Other"), options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
-            || label.compare("Other", options: [.caseInsensitive]) == .orderedSame
+        [choice.label, choice.shortLabel].contains { text in
+            let label = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".…:")))
+            return label.compare(String(localized: "Other"), options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+                || label.compare("Other", options: [.caseInsensitive]) == .orderedSame
+        }
     }
 
     /// Whether a question is answered by choosing library images, which can go offline after the card was saved.

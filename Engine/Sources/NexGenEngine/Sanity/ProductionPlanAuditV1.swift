@@ -64,8 +64,8 @@ public enum ProductionPlanAuditV1 {
         if profileIDs.contains(.narrativeStorytelling) {
             findings += narrative(projection, shots: shots)
         }
-        findings += PlanPacingChecksV1.tempo(shots, mode: projection.mode, bpm: facts.perceivedBPM)
-        findings += PlanPacingChecksV1.density(shots)
+        let tempo = PlanPacingChecksV1.tempo(shots, mode: projection.mode, bpm: facts.perceivedBPM)
+        findings += tempo + PlanPacingChecksV1.density(shots, named: Set(tempo.compactMap(\.shotId)))
         findings += PlanPictureChecksV1.variation(shots, mode: projection.mode)
         findings += PlanPictureChecksV1.redundancy(shots, mode: projection.mode)
         findings += PlanPictureChecksV1.composition(shots, mode: projection.mode)
@@ -87,8 +87,14 @@ public enum ProductionPlanAuditV1 {
 
     @discardableResult
     public static func save(projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> SanityArtifact {
+        try save(projection: projection, dataRoot: dataRoot, shotListApproved: true)
+    }
+
+    /// Without the current Shot List approval no directed jump cut counts as an exception.
+    @discardableResult
+    public static func save(projection: ProductionPlanProjectionV1, dataRoot: URL, shotListApproved: Bool) throws -> SanityArtifact {
         let inputs = try currentInputs(projection: projection, dataRoot: dataRoot)
-        let report = try run(projection: projection, inputs: inputs)
+        let report = try run(projection: projection, inputs: inputs, shotListApproved: shotListApproved)
         let artifact = SanityArtifact(report: report, inputFingerprint: try ProductionPlanFilesV1.fingerprint(inputs.references))
         try ProductionPlanFilesV1.require(inputs.references, dataRoot: dataRoot)
         try JSONArtifactStore(dataRoot: dataRoot).save(artifact, to: PipelineLayout.sanityReportFile)
@@ -96,8 +102,12 @@ public enum ProductionPlanAuditV1 {
     }
 
     public static func report(projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> SanityReport {
+        try report(projection: projection, dataRoot: dataRoot, shotListApproved: true)
+    }
+
+    public static func report(projection: ProductionPlanProjectionV1, dataRoot: URL, shotListApproved: Bool) throws -> SanityReport {
         let inputs = try currentInputs(projection: projection, dataRoot: dataRoot)
-        let result = try run(projection: projection, inputs: inputs)
+        let result = try run(projection: projection, inputs: inputs, shotListApproved: shotListApproved)
         try ProductionPlanFilesV1.require(inputs.references, dataRoot: dataRoot)
         return result
     }
@@ -131,13 +141,16 @@ public enum ProductionPlanAuditV1 {
         let revision: ProductionKnowledgeRevisionV1
     }
 
-    private static func run(projection: ProductionPlanProjectionV1, inputs: Inputs) throws -> SanityReport {
+    private static func run(projection: ProductionPlanProjectionV1, inputs: Inputs, shotListApproved: Bool = true) throws -> SanityReport {
         let report = try run(projection: projection, timing: inputs.timing, profileIDs: inputs.profiles, routes: inputs.routes,
                              renderability: inputs.renderability, facts: inputs.facts)
         guard inputs.revision.appliesEvidenceDoctrine else { return report }
         // The continuity plan judges the cuts it names an exception or an error for; the framing estimate stays for all others.
         let judged = Set((inputs.continuity.map { plan in
-            plan.boundaries.filter { $0.directedException != nil || SceneContinuityAuditV1.isUnchangedCut($0, plan: plan) }
+            plan.boundaries.filter {
+                shotListApproved && $0.directedException != nil
+                    || SceneContinuityAuditV1.isUnchangedCut($0, plan: plan, shotListApproved: shotListApproved)
+            }
         } ?? []).map { [$0.outgoingShotID, $0.incomingShotID] })
         let framing = report.findings.filter { finding in
             guard finding.code == SanityFindingCodeV1.jumpCutSameFraming.rawValue, let incoming = finding.shotId,
@@ -145,7 +158,8 @@ public enum ProductionPlanAuditV1 {
             return !judged.contains([outgoing, incoming])
         }
         return SanityReport(project: report.project, findings: framing + SceneContinuityAuditV1.findings(
-            projection: projection, plan: inputs.continuity, videoModelByShotID: inputs.videoModelByShotID))
+            projection: projection, plan: inputs.continuity, videoModelByShotID: inputs.videoModelByShotID,
+            shotListApproved: shotListApproved))
     }
 
     private static func currentInputs(projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> Inputs {
@@ -230,33 +244,44 @@ public enum SceneContinuityAuditV1 {
     /// `plan` is nil when the director waived every scene; the video-model check then still runs.
     public static func findings(projection: ProductionPlanProjectionV1, plan: SceneContinuityPlanV1?,
                                 videoModelByShotID: [String: String]) -> [Finding] {
+        findings(projection: projection, plan: plan, videoModelByShotID: videoModelByShotID, shotListApproved: true)
+    }
+
+    static func findings(projection: ProductionPlanProjectionV1, plan: SceneContinuityPlanV1?,
+                         videoModelByShotID: [String: String], shotListApproved: Bool) -> [Finding] {
         let numbers = Dictionary(projection.shots.enumerated().map { ($0.element.id, $0.offset + 1) }, uniquingKeysWith: { first, _ in first })
         func name(_ shotID: String) -> String { "Shot \(numbers[shotID] ?? 0)" }
         var out: [Finding] = []
         if let plan {
-            out += cuts(plan, name: name)
-            for scene in plan.scenes { out += repeatedCoverage(scene, plan: plan, projection: projection, name: name) }
+            out += cuts(plan, shotListApproved: shotListApproved, name: name)
+            for scene in plan.scenes {
+                out += repeatedCoverage(scene, plan: plan, projection: projection, shotListApproved: shotListApproved, name: name)
+            }
         }
         return out + mixedVideoModels(projection, videoModelByShotID: videoModelByShotID)
     }
 
-    private static func cuts(_ plan: SceneContinuityPlanV1, name: (String) -> String) -> [Finding] {
+    private static func cuts(_ plan: SceneContinuityPlanV1, shotListApproved: Bool, name: (String) -> String) -> [Finding] {
         plan.boundaries.compactMap { boundary in
-            guard isUnchangedCut(boundary, plan: plan) else { return nil }
+            guard isUnchangedCut(boundary, plan: plan, shotListApproved: shotListApproved) else { return nil }
             return Finding(.cutWithoutChange, shotId: boundary.incomingShotID, relatedShotIds: [boundary.outgoingShotID], message:
                 "The cut from \(name(boundary.outgoingShotID)) to \(name(boundary.incomingShotID)) changes neither the shot size by a full step nor the camera angle, so it reads as a jump cut. "
-                + "Change the size or the camera position, or record the director's words for a jump cut at exactly this cut.")
+                + (boundary.directedException == nil
+                    ? "Change the size or the camera position, or record the director's words for a jump cut at exactly this cut."
+                    : "The director's words for this jump cut count once the Shot List is approved."))
         }
     }
 
     /// A visible cut with neither a full size step nor a new angle, and without the director's words for it.
-    static func isUnchangedCut(_ boundary: SceneBoundaryV1, plan: SceneContinuityPlanV1) -> Bool {
-        boundary.kind != .continuation && !boundary.changesCameraAngle && boundary.directedException == nil
+    static func isUnchangedCut(_ boundary: SceneBoundaryV1, plan: SceneContinuityPlanV1, shotListApproved: Bool = true) -> Bool {
+        boundary.kind != .continuation && !boundary.changesCameraAngle
+            && (boundary.directedException == nil || !shotListApproved)
             && plan.hasFullSizeStep(at: boundary) == false
     }
 
     private static func repeatedCoverage(_ scene: SceneContinuityV1, plan: SceneContinuityPlanV1,
-                                         projection: ProductionPlanProjectionV1, name: (String) -> String) -> [Finding] {
+                                         projection: ProductionPlanProjectionV1, shotListApproved: Bool,
+                                         name: (String) -> String) -> [Finding] {
         let actions = Dictionary(projection.shots.map { ($0.id, $0.primaryAction) }, uniquingKeysWith: { first, _ in first })
         let chains = Dictionary(projection.chains.map { ($0.shotID, $0.predecessorShotID) }, uniquingKeysWith: { first, _ in first })
         // Chained takes are one uninterrupted view, not a second one.
@@ -270,7 +295,7 @@ public enum SceneContinuityAuditV1 {
             let view = [line.framingSize.rawValue, SceneContinuityPlanValidatorV1.folded(line.cameraPosition),
                         SceneContinuityPlanValidatorV1.folded(actions[line.shotID] ?? "")]
             guard let earlier = latest.updateValue(line.shotID, forKey: view), chainStart(earlier) != chainStart(line.shotID),
-                  plan.boundary(from: earlier, to: line.shotID)?.directedException == nil else { return nil }
+                  !shotListApproved || plan.boundary(from: earlier, to: line.shotID)?.directedException == nil else { return nil }
             return Finding(.repeatedCoverage, shotId: line.shotID, relatedShotIds: [earlier], message:
                 "\(name(line.shotID)) repeats \(name(earlier)): same shot size, camera position and action. "
                 + "Give it a view that shows something new, or remove it.")

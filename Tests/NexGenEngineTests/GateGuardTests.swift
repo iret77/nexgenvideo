@@ -1203,6 +1203,36 @@ struct GateGuardTests {
         try MusicvideoGateChecks.requireRealProductionDesign(dataRoot: root)
     }
 
+    @Test("a lighting anchor counts only inside the output folder", arguments: [
+        "production_design/lighting_anchor.png",
+        "production_design/lighting/0f0e0d0c-0b0a-4908-8706-050403020100/dusk.png",
+    ])
+    func lightingAnchorOutsideOutputFolder(anchor: String) throws {
+        let home = try tempRoot()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = home.appendingPathComponent(DataRootResolver.pipelineDirname, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try YAMLArtifactStore(dataRoot: root).save(ProjectMeta(project: "demo", mode: .section, budgetEur: 50),
+            to: PipelineLayout.projectFile)
+        try YAMLArtifactStore(dataRoot: root).save(try brief(), to: PipelineLayout.briefFile)
+        try Data(#"{"schema":"production-output-namespace/v1","id":"0f0e0d0c-0b0a-4908-8706-050403020100"}"#.utf8)
+            .write(to: root.appendingPathComponent("production-output-namespace.v1.json"))
+        try YAMLArtifactStore(dataRoot: root).save(
+            try ProductionDesign(project: "demo", generated: "2026-07-26T00:00:00Z", generator: "test",
+                visualMedium: .animation2d, visualMediumNotes: "restrained hand-drawn animation", lightingAnchor: anchor),
+            to: "production_design/production_design.yaml"
+        )
+        func place(in folder: URL) throws {
+            let url = folder.appendingPathComponent(anchor)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("image".utf8).write(to: url)
+        }
+        try place(in: home)
+        #expect(throws: GateBlocked.self) { try MusicvideoGateChecks.requireRealProductionDesign(dataRoot: root) }
+        try place(in: root)
+        try MusicvideoGateChecks.requireRealProductionDesign(dataRoot: root)
+    }
+
     @Test("planning gates reject non-image reference files")
     func planningGateRejectsNonImageReference() throws {
         let root = try tempRoot()

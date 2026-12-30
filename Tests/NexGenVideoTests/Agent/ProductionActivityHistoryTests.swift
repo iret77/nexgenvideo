@@ -179,6 +179,57 @@ struct ProductionActivityHistoryTests {
         #expect(answers.first { $0.id == "brief|preview" }?.values == ["Draft"])
         #expect(answers.first { $0.scope == "oneOff" }?.values == ["Model C"])
         #expect(answers.first { $0.scope == "oneOff" }?.canEdit == false)
+        #expect(!video.canEdit, "a question without a control of its own has nowhere to edit it")
+
+        let both = decision([.init(label: "Video model", values: ["Model D"], questionKey: "video", userText: "Only for the chorus")])
+        let changed = try #require(DecisionHistoryProjection(messages: [first, second, both]).answers.first { $0.id == "brief|video" })
+        #expect(changed.values == ["Model D"] && changed.history == ["Model A", "Model B"])
+        #expect(changed.userNotes == ["Only for the chorus"])
+        func model(_ scope: String) throws -> DecisionHistoryProjection.Answer {
+            let chosen = decision([.init(label: "Model", values: ["Model A"], questionKey: "model", subject: GenerationTask.imageEdit.rawValue)], scope: scope)
+            return try #require(DecisionHistoryProjection(messages: [chosen]).answers.first)
+        }
+        #expect(try model("project").canEdit)
+        #expect(try !model("oneOff").canEdit)
+    }
+
+    @Test("Only records of older builds are listed as earlier; a current answer outside a phase is not")
+    func earlierRecords() throws {
+        func answer(_ presentation: AgentUserPresentation) throws -> DecisionHistoryProjection.Answer {
+            try #require(DecisionHistoryProjection(messages: [AgentMessage(role: .user, blocks: [], userPresentation: presentation)]).answers.first)
+        }
+        let control = AgentControlTurn(command: "Edit", selections: [.init(label: "Action", values: ["Regenerate"])]).presentation
+        #expect(try !answer(control).isEarlier)
+        let old = AgentChoiceRecord(selections: [.init(label: "Action", values: ["Regenerate"])], attachmentNames: [], confirmed: false)
+        #expect(try answer(.init(choiceRecord: old, typedText: nil)).isEarlier)
+        for (version, earlier) in [(nil, true), (1, false)] as [(Int?, Bool)] {
+            var material = AgentWorkflowRecord(title: "Lyrics", symbol: "doc", detail: nil, attachmentNames: [], outcome: .attached)
+            material.decisionContextVersion = version
+            #expect(try answer(.init(choiceRecord: nil, typedText: nil, workflowRecord: material)).isEarlier == earlier)
+        }
+    }
+
+    @Test("Text typed in the Inspector stays as typed in the history and the chat")
+    func typedControlTextIsUnchanged() throws {
+        let words = "Rotes Licht wie in Look.png, KAI_7"
+        let turn = AgentControlTurn(command: "Update", selections: [.init(label: "Visual prompt", values: [], userText: words)])
+        #expect(turn.presentation.choiceRecord?.summary == "Visual prompt: " + words)
+        let answer = try #require(DecisionHistoryProjection(messages: [AgentMessage(role: .user, blocks: [], userPresentation: turn.presentation)]).answers.first)
+        #expect(answer.userText == words && answer.values == ["Visual prompt"])
+    }
+
+    @Test("Questions that differ only in a decimal number stay two questions")
+    func decimalQuestionsStayApart() {
+        #expect(PhaseDecisionLedger.identity("Hold for 1.5 s?") != PhaseDecisionLedger.identity("Hold for 15 s?"))
+        #expect(PhaseDecisionLedger.identity("Hold for 1,5 s?") == PhaseDecisionLedger.identity("hold for 1.5 s"))
+        #expect(PhaseDecisionLedger.identity("Shots 1 2") != PhaseDecisionLedger.identity("Shots 12"))
+        #expect(PhaseDecisionLedger.identity("How does it end?") == PhaseDecisionLedger.identity("How does it end"))
+        func message(_ label: String, _ value: String) -> AgentMessage {
+            AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: .init(selections: [.init(label: label, values: [value],
+                questionKey: "hold", subject: "dialog:x")], attachmentNames: [], confirmed: false, dialogTitle: "Timing", phase: "brief"), typedText: nil))
+        }
+        let answers = DecisionHistoryProjection(messages: [message("Hold for 1.5 s?", "Yes"), message("Hold for 15 s?", "No")]).answers
+        #expect(answers.map(\.value) == ["Yes", "No"])
     }
 
     @MainActor
@@ -248,6 +299,18 @@ struct ProductionActivityHistoryTests {
         let legacy = try #require(DecisionHistoryProjection(messages: [written]).answers.first)
         #expect(legacy.phase == nil)
         #expect(legacy.userText == "A quiet ending")
+        #expect(legacy.values == ["Ending"], "the words stand once")
+
+        let twice = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: .init(
+            selections: [.init(label: "Opening", values: [], userText: "Quiet"), .init(label: "Ending", values: [], userText: "Quiet")],
+            attachmentNames: [], confirmed: false), typedText: "Quiet"))
+        let both = try #require(DecisionHistoryProjection(messages: [twice]).answers.first)
+        #expect(both.values == ["Opening", "Ending"] && both.userText == "Quiet\nQuiet")
+
+        let filesOnly = AgentMessage(role: .user, blocks: [], userPresentation: .init(choiceRecord: .init(
+            selections: [], attachmentNames: ["board.png"], confirmed: false), typedText: nil))
+        let files = try #require(DecisionHistoryProjection(messages: [filesOnly]).answers.first)
+        #expect(files.userText == nil && files.values.isEmpty && files.materials.count == 1)
 
         let recorded = decision([.init(label: "Reference", values: ["materials/hero_look.png"], questionKey: "reference"),
             .init(label: "Ending", values: ["keep_original_ending"], questionKey: "ending")])
@@ -342,7 +405,7 @@ struct ProductionActivityHistoryTests {
     @Test("Recorded outcomes and note states survive diagnostic grouping without implying readiness")
     func recordedNotes() {
         let message = AgentMessage(role: .assistant, blocks: [.toolUse(id: "summary", name: "show_result_summary",
-            inputJSON: #"{"title":"Audio interpreted","outcome":"done","facts":[{"kind":"tempo","label":"Tempo","value":"112 BPM","state":"ok"},{"kind":"structure","label":"Sections","value":"1:51 by alignment only","state":"attention"},{"kind":"note","label":"Music understanding","value":"Not available","state":"info"}]}"#)])
+            inputJSON: #"{"title":"Audio interpreted","outcome":"done","facts":[{"kind":"tempo","label":"Tempo","value":"112 BPM","state":"ok"},{"kind":"structure","label":"Sections","value":"1:51 by alignment only","state":"attention","note":"Cuts may miss the section change"},{"kind":"note","label":"Music understanding","value":"Not available","state":"info"}]}"#)])
         let projection = DiagnosticsProjection(messages: [message])
         #expect(projection.notes.first?.summary.outcome == .done)
         #expect(projection.notes.first?.summary.facts.map(\.state) == [.attention, .info])

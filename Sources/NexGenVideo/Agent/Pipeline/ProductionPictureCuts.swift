@@ -83,7 +83,7 @@ struct ProductionCutScope: Sendable, Equatable {
 }
 
 /// The picture the audience sees at each frame, without titles and overlays.
-struct ProductionVisiblePicture {
+struct ProductionVisiblePicture: Sendable, Equatable {
     private struct Run {
         let clip: Clip
         let start: Int
@@ -94,6 +94,7 @@ struct ProductionVisiblePicture {
     private let tracks: [[Clip]]
     private let shots: [String: String]
     private let opaqueImages: Set<String>
+    private let canvas: CGSize
 
     /// `shotID` names the planned shot a clip shows, if any; `isOpaqueImage` is asked only for added images.
     init(timeline: Timeline, shotID: (Clip) -> String?, isOpaqueImage: (Clip) -> Bool) {
@@ -108,6 +109,7 @@ struct ProductionVisiblePicture {
         }
         self.shots = shots
         self.opaqueImages = opaqueImages
+        canvas = CGSize(width: timeline.width, height: timeline.height)
     }
 
     /// Whether an added image hides what lies below it. Up to a tenth of transparency still reads as a full picture.
@@ -149,6 +151,17 @@ struct ProductionVisiblePicture {
             }
         }
         return used
+    }
+
+    /// The planned shots seen at a timeline frame, down to the first layer that hides everything below it.
+    func shotIDs(at frame: Int) -> Set<String> {
+        var shown: Set<String> = []
+        for clips in tracks {
+            guard let clip = clips.first(where: { $0.contains(timelineFrame: frame) }), clip.opacityAt(frame: frame) > 0 else { continue }
+            if let shot = shots[clip.id] { shown.insert(shot) }
+            if hidesLayersBelow(clip, at: frame) { break }
+        }
+        return shown
     }
 
     func cuts(in range: Range<Int>) -> [ProductionPictureCut] {
@@ -212,14 +225,9 @@ struct ProductionVisiblePicture {
     /// Added footage replaces the picture only when it covers it.
     private func fillsFrame(_ clip: Clip, at frame: Int) -> Bool {
         let fullOpacity = clip.opacityTrack?.keyframes.map(\.value).max() ?? clip.opacity
-        let transform = clip.transformAt(frame: frame)
         guard clip.mediaType == .video || shots[clip.id] != nil || opaqueImages.contains(clip.id),
-              clip.compositing == nil, fullOpacity >= 1, transform.rotation == 0,
-              clip.cropAt(frame: frame).isIdentity else { return false }
-        let tolerance = 0.001
-        let left = transform.topLeft.x, top = transform.topLeft.y
-        let right = left + transform.width, bottom = top + transform.height
-        return left <= tolerance && top <= tolerance && right >= 1 - tolerance && bottom >= 1 - tolerance
+              clip.compositing == nil, fullOpacity >= 1 else { return false }
+        return PipelineProductionSequenceReviewStore.PictureArea.fills(clip, at: frame, canvas: canvas)
     }
 
     /// The same picture continues across a split: one shot's still, or its video without a jump in the source.

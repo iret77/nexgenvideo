@@ -100,7 +100,7 @@ struct ProductionPlanTechnicalEditor: View {
                     if let snapshot {
                         Text(snapshot.shot.primaryAction).textSelection(.enabled)
                         if let timing = snapshot.projection.timing(for: shotID) {
-                            Text("Planned duration: \(ProductionTimeEntry.seconds(timing.durationTicks, timebase: snapshot.projection.timebase)) s")
+                            Text("Planned duration: \(PackSurfaceFormat.position(snapshot.projection.timebase.seconds(for: timing.durationTicks)))")
                                 .foregroundStyle(AppTheme.Text.secondaryColor)
                         }
                         LabeledContent("Output") {
@@ -215,7 +215,7 @@ struct ProductionPlanTechnicalEditor: View {
             if let change, let timing = snapshot.projection.timing(for: shotID) {
                 let end = change.sourceInTicks.addingReportingOverflow(timing.durationTicks)
                 if !end.overflow {
-                    Text("Selected output: \(sourceIn)–\(ProductionTimeEntry.seconds(end.partialValue, timebase: snapshot.projection.timebase)) s")
+                    Text("Selected output: \(PackSurfaceFormat.position(snapshot.projection.timebase.seconds(for: change.sourceInTicks)))–\(PackSurfaceFormat.position(snapshot.projection.timebase.seconds(for: end.partialValue)))")
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                 }
             }

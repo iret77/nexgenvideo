@@ -38,6 +38,14 @@ enum ProductionStoryboardGenerationAcceptance {
                   compiled["shotId"] as? String == "none", !prompt.isEmpty, !token.isEmpty else {
                 throw failed("The real compile tool returned no exact moment receipt.")
             }
+            let named = try await Task.detached { () -> [String] in
+                let shows = try PipelineContinuityStore.storyboardRows(initial.timing, dataRoot: root)?
+                    .first { $0.targetID == moment.id }?.shows.map(\.entityID) ?? []
+                return try loadBible(dataRoot: root)?.characters.filter { shows.contains($0.id) }.map(\.name) ?? []
+            }.value
+            guard named.allSatisfy({ prompt.contains($0) }) else {
+                throw failed("The sketch request leaves out who its moment shows: " + named.joined(separator: ", "))
+            }
             _ = try await result("prepare_generation_batch", args: ["requestID": UUID().uuidString,
                 "items": [["tool": "generate_image", "purpose": "Create the approved Storyboard moment",
                     "request": ["prompt": prompt, "compileToken": token, "shotId": "none", "model": modelID,
@@ -117,8 +125,8 @@ enum ProductionStoryboardGenerationAcceptance {
                   model == modelID, request == completed.providerRequestID, event == assetID else {
                 throw failed("The assigned moment is not bound to this actual compiler and completed provider request.")
             }
-            try await driver.revealStoryboardMoment("storyboard.sketch.inspect." + moment.id, shotID: shot.id,
-                                                    orderedShots: after.timing.shots.map(\.id), fingerprint: after.fingerprint)
+            try await driver.revealStoryboardMoment("storyboard.sketch.inspect." + moment.id, momentID: moment.id,
+                                                    tiles: ProductionVisualSourcesDriver.storyboardTiles(after.timing.shots), fingerprint: after.fingerprint)
             do {
                 try await driver.wait("automatic sketch visible at its canonical moment") {
                     driver.text("storyboard.moment." + moment.id, in: window) == assigned.image.sha256

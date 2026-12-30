@@ -148,10 +148,12 @@ struct RenderReviewInputPictureTests {
         defer { try? FileManager.default.removeItem(at: url) }
         func request(end: Int64) throws -> VideoStill.Request {
             .init(dataRoot: url.deletingLastPathComponent(), path: url.lastPathComponent, sha256: try FileDigest.sha256(of: url),
-                startValue: 10, startTimescale: 10, endValue: end)
+                startValue: 10_000, startTimescale: 10_000, endValue: end)
         }
-        _ = try await VideoStill.load(request(end: 19))
-        await #expect(throws: (any Error).self) { _ = try await VideoStill.load(request(end: 21)) }
+        await #expect(throws: (any Error).self) { _ = try await VideoStill.load(request(end: 20_001)) }
+        _ = try await VideoStill.load(request(end: 20_000))
+        // Now the picture comes from the cache.
+        await #expect(throws: (any Error).self) { _ = try await VideoStill.load(request(end: 20_001)) }
     }
 }
 

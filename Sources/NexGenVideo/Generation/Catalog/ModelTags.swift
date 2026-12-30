@@ -193,6 +193,7 @@ struct ModelCatalogIndex: Sendable {
     /// The next moment a listed model retires and the index stops being true.
     let nextRetirement: Date?
     private let byID: [String: ModelListing]
+    private let uniqueNames: [String: String]
 
     static let empty = ModelCatalogIndex(overview: .empty, runnableIDs: [], providers: [:], now: Date())
 
@@ -216,11 +217,15 @@ struct ModelCatalogIndex: Sendable {
         }
         self.tags = tags
         self.byID = byID
+        uniqueNames = ModelUniqueNames.build(overview.listings, tags: tags)
     }
 
     func isOutdated(at date: Date) -> Bool { nextRetirement.map { $0 <= date } ?? false }
 
     func listing(_ id: String) -> ModelListing? { byID[id] }
+
+    /// The model's name with the detail that tells it apart from the models it is offered beside.
+    func uniqueName(_ id: String) -> String? { uniqueNames[id] }
 
     func listings(serving task: GenerationTask) -> [ModelListing] {
         overview.listings.filter { $0.tasks.contains(task) }

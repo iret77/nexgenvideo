@@ -147,12 +147,13 @@ extension ToolExecutor {
 
     func runSanityTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
-        _ = try resolvedWorkflow(dataRoot: root, editor: editor)
+        let workflow = try resolvedWorkflow(dataRoot: root, editor: editor)
         guard try ProductionPlanningLineageV2.latestProjectionRevision(dataRoot: root) != nil else {
             throw ToolError("No production plan exists. Write and approve the shot list before running sanity.")
         }
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
-        let artifact = try ProductionPlanAuditV1.save(projection: projection, dataRoot: root)
+        let artifact = try ProductionPlanAuditV1.save(projection: projection, dataRoot: root,
+            shotListApproved: ApprovedShotList.isCurrent(dataRoot: root, workflow: workflow))
         var object = NativeCockpitReader.sanityDictionary(
             SanityReport(project: artifact.project, findings: artifact.findings), plan: projection)
         object["schema"] = artifact.schema
@@ -345,7 +346,7 @@ extension ToolExecutor {
             models: modelCatalog.image)
         try PipelineBriefArtifactWriter.write(brief, bibleImageModelID: bibleModelID, dataRoot: root)
         // Without this record Storyboard sketches ask the user for their model once.
-        try? PipelineStoryboardSketchModel.recordBriefChoice(named: args["frame_image_model"] != nil, dataRoot: root)
+        try PipelineStoryboardSketchModel.recordBriefChoice(named: args["frame_image_model"] != nil, dataRoot: root)
         return try jsonResult([
             "written": true,
             "project": brief.project,
@@ -572,7 +573,7 @@ extension ToolExecutor {
                     : requestedTo,
                 dataRoot: root
             )
-        } catch {
+        } catch ProductionOutputNamespace.NamespaceError.invalidOutput {
             let lightingRequest = requestedTo == Self.fixedLightingAnchorPath
                 || requestedTo.hasPrefix(Self.lightingAnchorArea + "/")
             throw ToolError(lightingRequest
@@ -737,13 +738,24 @@ extension ToolExecutor {
         }
         let sourceSHA256 = try FileDigest.sha256(of: sourceURL)
         let manifest = try ConfirmedIdentityAssetStoreV1.load(dataRoot: dataRoot)
-        for path in manifest.entries.keys.sorted() {
-            guard let entry = try ConfirmedIdentityAssetStoreV1.currentEntry(path, dataRoot: dataRoot),
-                  entry.path == entry.originalPath,
-                  entry.role == role,
-                  entry.sha256 == sourceSHA256 else { continue }
-            return entry
+        let confirmed = try manifest.entries.values
+            .filter { $0.path == $0.originalPath && $0.role == role && $0.sha256 == sourceSHA256 }
+            .sorted { $0.path < $1.path }
+            .compactMap { entry -> ConfirmedIdentityAssetV1? in
+                do {
+                    return try ConfirmedIdentityAssetStoreV1.currentEntry(entry.path, dataRoot: dataRoot)
+                } catch ProjectLocalFileError.missingOrNonRegularFile {
+                    return nil
+                }
+            }
+        if Set(confirmed.map(\.identitySlug)).count > 1 {
+            throw ToolError(
+                "Media '\(mediaName)' is confirmed for more than one \(assignedRole): "
+                    + confirmed.map { "\($0.identityName) (\($0.path))" }.joined(separator: ", ")
+                    + ". Stage the intended one by passing its path as `from` instead of `media`."
+            )
         }
+        if let entry = confirmed.first { return entry }
         throw ToolError(
             "Media '\(mediaName)' is assigned as a \(assignedRole) reference, but no current confirmed "
                 + "\(assignedRole) intake holds these exact bytes. Stage the confirmed copy from import/ "
@@ -824,7 +836,9 @@ extension ToolExecutor {
             guard sha256 == identityLookReference.sha256 else {
                 throw ToolError(
                     "The staged look reference no longer matches its confirmed "
-                        + "\(identityLookReference.role.rawValue) image."
+                        + "\(identityLookReference.role.rawValue) image. Stage it again with `from` "
+                        + "'\(identityLookReference.path)', or ask the user to confirm the changed image in the "
+                        + "\(identityLookReference.role.rawValue) intake first."
                 )
             }
             document.sourceRecords[destinationRelativePath] = PipelineAssetSourceRecord(
@@ -1265,7 +1279,8 @@ extension ToolExecutor {
     ) throws -> ToolResult {
         let root = try resolveDataRoot(args, editor: editor)
         let target = try args.requireString("target_phase")
-        let reopen = try PhaseReopenRequest(change: args.requireString("change"), reason: args.requireString("reason"))
+        let reopen = try PhaseReopenRequest(change: args.requireString("change"), reason: args.requireString("reason"),
+                                            viewIDs: Self.locationViewIDs(dataRoot: root))
         let declaration = try mutationPackDeclaration(editor, dataRoot: root)
         try requirePhaseIdle(editor, dataRoot: root)
         _ = try ProjectPackGate.requireLiveMutation(projectURL: FrameInventory.projectHome(of: root),
@@ -1304,6 +1319,12 @@ extension ToolExecutor {
         return try gateApprovalPendingResult(request, requestedPhase: target)
     }
 
+    /// Empty without a readable Bible: a damaged one must never keep the user from reopening a phase.
+    private static func locationViewIDs(dataRoot: URL) -> Set<String> {
+        guard let bible = try? YAMLArtifactStore(dataRoot: dataRoot).load(Bible.self, at: PipelineLayout.bibleFile) else { return [] }
+        return Set(bible.locations.flatMap { Array($0.sheets.keys) + Array($0.viewPurpose.keys) })
+    }
+
     /// Load gates.yaml, apply `body`, save, and return the mutated gates. Same store/layout the
     /// NativeGateWriter uses.
     private func mutateGates(
@@ -1322,6 +1343,7 @@ extension ToolExecutor {
                 declaredProductionContract: declaredProductionContract
             )
             var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+            let previous = gates
             try body(&gates)
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: FrameInventory.projectHome(of: dataRoot),
@@ -1329,7 +1351,10 @@ extension ToolExecutor {
                 declaredBinding: declaredBinding,
                 declaredProductionContract: declaredProductionContract
             )
-            try store.save(gates, to: PipelineLayout.gatesFile)
+            try PipelineBibleLineageUpgrade.save(gates, replacing: previous, dataRoot: dataRoot, declaredPack: declaredPack,
+                declaredBinding: declaredBinding, declaredProductionContract: declaredProductionContract) {
+                try store.save(gates, to: PipelineLayout.gatesFile)
+            }
             return gates
         } catch {
             throw ToolError("Couldn't update gates: \(error.agentMessage)")
@@ -1397,29 +1422,6 @@ extension ToolExecutor {
         guard let transaction else { throw ToolError("The Ledger write has no current host mutation transaction.") }
         do { return try await PipelineLedgerWriter.mutate(dataRoot: dataRoot, editor: editor, transaction: transaction, body: body) }
         catch let error as LedgerError { throw ToolError("Ledger update rejected: \(error)") }
-    }
-
-    // MARK: - Router
-
-    func resolveModelTool(_ editor: EditorViewModel, _ args: [String: Any]) throws -> ToolResult {
-        let taskClass = try args.requireString("task_class")
-        let escalate = args.bool("escalate") ?? false
-        let dataRoot = try? resolveDataRoot(args, editor: editor)
-        do {
-            let r = try ModelRouter.resolve(taskClass, escalate: escalate, dataRoot: dataRoot)
-            let route = AnthropicModelCatalogStore().resolveRoute(r.model)
-            return try jsonResult([
-                "task_class": r.taskClass,
-                "tier": r.tier,
-                "family": route.family.map { $0 as Any } ?? NSNull(),
-                "model": route.modelID ?? r.model,
-                "model_discovered": route.modelID != nil,
-                "effort": r.effort,
-                "escalated": r.escalated,
-            ])
-        } catch is ModelRouter.UnknownTaskClass {
-            throw ToolError("Unknown task_class '\(taskClass)'. Expected distill/classification/assembly/review/planning/interpretation.")
-        }
     }
 
     // MARK: - Render manifest
@@ -1526,17 +1528,28 @@ extension ToolExecutor {
         _ = try resolvedWorkflow(dataRoot: root, editor: editor)
         let requestedTake = args.string("take_id")
         let report = Task.detached(priority: .userInitiated) {
-            let publication = root.appendingPathComponent(RenderRecordPublicationV1.artifactPath(phase: phase))
-            let before = try? Data(contentsOf: publication)
-            let result = try PipelineRenderRecordWriter.reading {
-                try Self.renderManifestReport(phase: phase, requestedTake: requestedTake, dataRoot: root)
+            try Self.readingUnchangedRenders(phase: phase, dataRoot: root) {
+                try PipelineRenderRecordWriter.reading {
+                    try Self.renderManifestReport(phase: phase, requestedTake: requestedTake, dataRoot: root)
+                }
             }
-            guard (try? Data(contentsOf: publication)) == before else {
-                throw ToolError("The recorded renders changed while they were read. Call get_render_manifest again.")
-            }
-            return result
         }
         return try await withTaskCancellationHandler { try await report.value } onCancel: { report.cancel() }
+    }
+
+    /// A take review is written without a new publication, so both must be the same before and after the read.
+    nonisolated static func readingUnchangedRenders<T>(phase: String, dataRoot root: URL, _ read: () throws -> T) throws -> T {
+        func records() -> [String: Data] {
+            let takes = (try? FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent(TakeReview.directory).path)) ?? []
+            return ([RenderRecordPublicationV1.artifactPath(phase: phase)] + takes.map { TakeReview.path(takeID: $0) })
+                .reduce(into: [:]) { $0[$1] = try? Data(contentsOf: root.appendingPathComponent($1)) }
+        }
+        let before = records()
+        let result = try read()
+        guard records() == before else {
+            throw ToolError("The recorded renders changed while they were read. Call get_render_manifest again.")
+        }
+        return result
     }
 
     nonisolated private static func renderManifestReport(phase: String, requestedTake: String?, dataRoot root: URL) throws -> ToolResult {
@@ -2406,7 +2419,7 @@ extension ToolExecutor {
         let declaredPack = declaration.packName
         let declaredBinding = declaration.binding
         let declaredProductionContract = declaration.productionContract
-        _ = try resolvedWorkflow(dataRoot: root, declaration: declaration)
+        let workflow = try resolvedWorkflow(dataRoot: root, declaration: declaration)
         let resolvedPack: String?
         do {
             resolvedPack = try ProjectPackGate.requireLiveMutation(
@@ -2450,7 +2463,8 @@ extension ToolExecutor {
         let runner: EngineRegistry.PhaseRunner?
         if phase == "sanity" {
             runner = { dataRoot in
-                _ = try ProductionPlanAuditV1.save(projection: ProductionPlanningLineageV2.projection(dataRoot: dataRoot), dataRoot: dataRoot)
+                _ = try ProductionPlanAuditV1.save(projection: ProductionPlanningLineageV2.projection(dataRoot: dataRoot), dataRoot: dataRoot,
+                    shotListApproved: ApprovedShotList.isCurrent(dataRoot: dataRoot, workflow: workflow))
             }
         } else if phase == "frames" {
             runner = { _ in }

@@ -33,13 +33,48 @@ struct AgentActivityStatusTests {
 
     @Test("A completed tool call never reads finished while its turn continues; a failure stays visible")
     func toolCompletionStep() throws {
-        let success = try #require(AgentActivityEvent.toolCompletionLabel(tool: "mcp__nexgen__list_models",
-            failed: false, continuesTurn: true))
-        #expect(success == "Planning the next step")
-        #expect(!success.localizedCaseInsensitiveContains("finished"))
-        #expect(AgentActivityEvent.toolCompletionLabel(tool: "list_models", failed: false, continuesTurn: false) == nil)
-        #expect(AgentActivityEvent.toolCompletionLabel(tool: "mcp__nexgen__list_models", failed: true,
-            continuesTurn: true) == "Planning the next step")
+        let tool = "mcp__nexgen__list_models", at = Date(timeIntervalSince1970: 1_000)
+        let started = AgentActivityEvent.startingCall(id: "models", tool: tool, inputJSON: "{}", at: at, in: [])
+        func completed(failed: Bool, continuesTurn: Bool, detail: String? = nil) -> [AgentActivityEvent] {
+            AgentActivityEvent.completingCall(id: "models", tool: tool, failed: failed, continuesTurn: continuesTurn,
+                detail: detail, at: at, in: started)
+        }
+        #expect(AgentActivityEvent.shownStep(completed(failed: false, continuesTurn: true)) == "Planning the next step")
+        #expect(completed(failed: false, continuesTurn: false).map(\.label) == started.map(\.label))
+        let failed = completed(failed: true, continuesTurn: true, detail: "The catalog is offline.")
+        #expect(AgentActivityEvent.shownStep(failed) == "Planning the next step")
+        #expect(failed.first { $0.rejected }?.detail == "The catalog is offline.")
+    }
+
+    @Test("Of several announced calls the one that runs is shown, and a call that never ran is no failure")
+    func announcedCalls() {
+        let at = Date(timeIntervalSince1970: 1_000)
+        var events = AgentActivityEvent.startingCall(id: "models", tool: "list_models", inputJSON: "{}", at: at, in: [])
+        let first = events.last?.label
+        events = AgentActivityEvent.startingCall(id: "timeline", tool: "get_timeline", inputJSON: "{}", at: at, in: events)
+        let second = events.last?.label
+        #expect(first != second)
+        events = AgentActivityEvent.executing(id: "models", in: events)
+        #expect(AgentActivityEvent.shownStep(events) == first)
+        events = AgentActivityEvent.completingCall(id: "models", tool: "list_models", failed: false, continuesTurn: true,
+            detail: nil, at: at, in: events)
+        #expect(AgentActivityEvent.shownStep(events) == second)
+        for detail in [AgentToolOutcome.cancelled, AgentToolOutcome.notExecuted] {
+            let ended = AgentActivityEvent.completingCall(id: "timeline", tool: "get_timeline", failed: true,
+                continuesTurn: false, detail: detail, at: at, in: events)
+            #expect(!ended.contains { $0.rejected })
+            #expect(AgentActivityEvent.shownStep(ended) == "Planning the next step")
+        }
+    }
+
+    @Test("A running task keeps its own name; one that only names its phase reads as the work on the document")
+    func runningTitle() {
+        func title(_ task: String, document: Bool) -> String {
+            AgentTaskActivityPresentation.runningTitle(task: .init(title: task, phase: "treatment"), hasDocument: { _ in document })
+        }
+        #expect(title("Continue Treatment", document: false) == "Drafting the treatment")
+        #expect(title("Continue Treatment", document: true) == "Revising the treatment")
+        #expect(title("Tighten the ending", document: true) == "Tighten the ending · Treatment")
     }
 
     @Test("Task identity and phase come from the host work order, not the latest tool")
@@ -110,7 +145,7 @@ struct AgentActivityStatusTests {
         #expect(ToolRunPresentation.label(for: "mcp__nexgen__approve_gate", inputJSON: #"{"phase":"project_init"}"#)
             == "Requesting approval · \(PhaseDisplay.label("project_init"))")
         #expect(ToolRunPresentation.label(for: "record_render", inputJSON: #"{"shot_id":"shot_004_a"}"#) == "Recording a render")
-        #expect(ToolRunPresentation.label(for: "resolve_model", inputJSON: #"{"model":"fal-ai/flux"}"#) == "Choosing the right model")
+        #expect(ToolRunPresentation.label(for: "propose_model", inputJSON: #"{"model":"fal-ai/flux"}"#) == "Asking which model to use")
     }
 
     @Test("Provider confirmation is liveness, not step progress")

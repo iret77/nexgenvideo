@@ -61,7 +61,7 @@ plugins/musicvideo/
 
 1. **`Shot.duration_s` ↔ `Mode` + `perceived_bpm`** — `shotlist/schema.py` `MODE_DURATION_RANGES`, `sanity/checks/tempo.py` (reads `song.perceived_bpm`), `render/costs.py` (mode-aware multipliers). → Engine `DurationPolicy` interface; the music pack registers BPM-aware bands. Tempo checks move to the pack.
 2. **`StepFunction.REFRAIN_ANCHOR` / lyrics anchoring** — `storyboard/schema.py`, `brief/schema.py` `LyricsIntegration`. → Generalize to `STRUCTURAL_ANCHOR` + a generic `anchor_point_type/ref` on `Shot`; pack maps refrain/chorus aliases.
-3. **`common/tempo.classify(mode)` ASL scaling** — phrase/section 2.5×/4.0× scaling is music-only. → `TempoClassifier` base in engine, `MusicTempoPolicy` override in the pack.
+3. **`common/tempo.classify(mode)` ASL scaling** — the song-based shot length per mode is music-only. → `TempoClassifier` base in engine, `MusicTempoPolicy` override in the pack.
 
 ## Coupling facts
 

@@ -29,6 +29,7 @@ enum NativeAcceptanceStallGuard {
         var detail: String?
         var progress: NativeProgressJournal?
         var journals: [String: NativeProgressJournal] = [:]
+        var ownsProcess = false
         var terminationHooked = false
         var probes = MainThreadHangProbeState(stallThreshold: NativeAcceptanceStallGuard.limitSeconds,
                                               monitorSuspensionThreshold: NativeAcceptanceStallGuard.suspensionSeconds)
@@ -64,9 +65,15 @@ enum NativeAcceptanceStallGuard {
     private static let queue = DispatchQueue(label: "de.h5ventures.nexgenvideo.acceptance-stall", qos: .userInitiated)
     nonisolated(unsafe) private static var termination: (any DispatchSourceSignal)?
 
+    /// An acceptance run that owns this process lets its drivers' journals hook exit and SIGTERM; a unit test never does.
+    static func ownProcess() {
+        state.withLock { $0.ownsProcess = true }
+    }
+
     /// Starts once per process on the main thread, which the stack capture needs to identify.
     static func start(evidence: URL, scale: Double) {
         ngv_sampler_initialize()
+        ownProcess()
         let begins = state.withLock { current -> Bool in
             guard current.evidence == nil else { return false }
             current.evidence = evidence
@@ -101,8 +108,8 @@ enum NativeAcceptanceStallGuard {
         let hooks = state.withLock { current -> Bool in
             current.progress = journal
             current.journals[journal.file.standardizedFileURL.path] = journal
-            let first = !current.terminationHooked
-            current.terminationHooked = true
+            let first = current.ownsProcess && !current.terminationHooked
+            if first { current.terminationHooked = true }
             return first
         }
         if hooks { hookTermination() }

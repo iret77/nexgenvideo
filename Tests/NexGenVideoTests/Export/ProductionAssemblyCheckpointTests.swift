@@ -20,6 +20,28 @@ struct ProductionAssemblyCheckpointTests {
             at: PipelineProductionAssemblyWriter.receiptPath, dataRoot: root)))
     }
 
+    @Test func aShotWithoutASelectedTakeNamesTheNextStepAndOtherFileProblemsKeepTheirReason() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("cut-message-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = try CurrentProductionProjectFixture.create(at: home.appendingPathComponent("proj", isDirectory: true), name: "demo")
+        let path = PipelineProductionRenderWriter.selectionPath("shot-1")
+        let missing = #expect(throws: GateBlocked.self) {
+            try PipelineProductionAssemblyController.chosen(at: path) {
+                try PipelineProductionRenderWriter.requireSelected(shotID: "shot-1", dataRoot: root)
+            }
+        }
+        #expect(missing?.localizedDescription.contains("select the required takes") == true)
+        #expect(throws: ProjectLocalFileError.missingOrNonRegularFile("renders/other.json")) {
+            try PipelineProductionAssemblyController.chosen(at: path) { () throws -> Void in
+                throw ProjectLocalFileError.missingOrNonRegularFile("renders/other.json")
+            }
+        }
+        #expect(throws: ProjectLocalFileError.escapedProject(path)) {
+            try PipelineProductionAssemblyController.chosen(at: path) { () throws -> Void in throw ProjectLocalFileError.escapedProject(path) }
+        }
+    }
+
     @Test func receiptBytesChangedAfterAnExportCheckpointFailTheNextOne() async throws {
         let fixture = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession)
         defer { fixture.document.close() }

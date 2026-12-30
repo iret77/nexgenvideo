@@ -3,9 +3,11 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -226,55 +228,151 @@ class ExternalTransportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             transport.verify_working_project(project, expected, before, after)
 
-    def test_original_validator_runs_in_the_context_of_the_image_when_the_harness_is_newer(self):
-        journey, repository = transport.journey, self.root / 'repository'
+    def journey_repository(self):
+        """A history with the image commit, newer checks and a checkout that is newer still."""
+        repository = self.root / 'repository'
         def git(*arguments):
             return subprocess.run(['git', '-C', repository, '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', *arguments],
                                   check=True, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30).stdout.strip()
+        journey = transport.journey
         for name in {'scripts/external-gui/' + name for name in journey.TEST_INPUTS} | set(journey.SHARED_INPUTS):
             target = repository / name; target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(journey.REPOSITORY / name, target)
-        validator = repository / 'scripts/external-gui/acceptance.py'
-        text = validator.read_text()
-        self.assertEqual(text.count('\ndef main():\n'), 1)
-        # The original validator keeps its real source check; the captured journey itself is not part of this fixture.
-        validator.write_text(text.replace('\ndef main():\n', '\ndef validate(args):\n    print(test_source_identity(args.source_sha)[0])\n'
-                                          '\n\ndef main():\n'))
         git('init', '-q'); git('add', '.'); git('commit', '-q', '-m', 'image')
-        source = git('rev-parse', 'HEAD')
-        (repository / 'scripts/external-gui/transport.py').write_text('# newer checking code\n')
-        git('commit', '-q', '-a', '-m', 'harness')
-        harness = git('rev-parse', 'HEAD')
-        project, media, _, _ = self.fixture()
-        evidence, dmg = self.root / 'journey.zip', 'd' * 64
-        with zipfile.ZipFile(evidence, 'w') as archive:
-            archive.writestr('result.json', json.dumps({'completed': True, 'dmgSHA256': dmg, 'export': {'sourceSHA256': journey.sha256(media)}}))
-            archive.writestr('identity.json', json.dumps({'app': {'NGVSourceCommit': source, 'treeSHA256': 'e' * 64},
-                                                          'runID': '12', 'runAttempt': '1'}))
-            for path in sorted(project.rglob('*')):
-                archive.write(path, path.relative_to(self.root).as_posix())
-        digest = hashlib.sha256(evidence.read_bytes()).hexdigest()
-        records = {'/actions/runs/12': {'head_sha': source, 'run_attempt': 1, 'path': '.github/workflows/release.yml',
-                       'actor': {'login': 'iret77'}, 'repository': {'full_name': 'iret77/nexgenvideo'}},
-                   '/actions/jobs/34': {'run_id': 12, 'head_sha': source, 'run_attempt': 1, 'labels': ['macrunner'], 'status': 'completed',
-                       'name': 'external-user-acceptance / Normal app at 1 text size', 'conclusion': 'success'},
+        commits = [git('rev-parse', 'HEAD')]
+        for label in ('signed check', 'transport check'):
+            workflow = repository / '.github/workflows/diagnostic-acceptance.yml'
+            workflow.parent.mkdir(parents=True, exist_ok=True); workflow.write_text('# ' + label)
+            git('add', '.'); git('commit', '-q', '-m', label)
+            commits.append(git('rev-parse', 'HEAD'))
+        git('checkout', '-q', '--orphan', 'foreign'); git('commit', '-q', '-m', 'foreign')
+        foreign = git('rev-parse', 'HEAD'); git('checkout', '-q', '--detach', commits[-1])
+        return repository, commits, foreign
+
+    def complete_journey(self, repository, revision, source, run_id, dmg, app_tree):
+        """The whole evidence of one passed journey, as the signed check uploads it."""
+        journey = transport.journey
+        evidence = self.root / 'evidence'; evidence.mkdir()
+        write = lambda name, value: journey.write_json(evidence / name, value)
+        project = evidence / 'External GUI.ngv'; (project / 'media').mkdir(parents=True)
+        (evidence / 'GUI acceptance source.mp4').write_bytes(b'original actual source fixture')
+        shutil.copyfile(evidence / 'GUI acceptance source.mp4', project / 'media/source.mp4')
+        clip = {'mediaRef': 'asset', 'startFrame': 0, 'durationFrames': 120, 'trimStartFrame': 0, 'trimEndFrame': 0, 'speed': 1}
+        timeline = lambda clips: {'fps': 30, 'width': 320, 'height': 180, 'tracks': [{'clips': clips}]}
+        journey.write_json(project / 'project.json', timeline([clip]))
+        (project / 'media.json').write_text('{"entries":[]}'); (project / 'ngv.json').write_text('{"id":"fixture-only"}')
+        write('media-import-project.json', timeline([]))
+        write('media-import-media.json', {'entries': [{'id': 'asset', 'originalFilename': 'GUI acceptance source.mp4',
+                                                       'source': {'project': {'relativePath': 'media/source.mp4'}}}]})
+        for name in ('source-insert', 'timeline-undo', 'reopen'):
+            write(name + '-project.json', timeline([clip]))
+        write('timeline-split-project.json', timeline([clip | {'durationFrames': 30, 'trimEndFrame': 90},
+                                                       clip | {'startFrame': 30, 'durationFrames': 90, 'trimStartFrame': 30}]))
+        (evidence / 'user-export.mp4').write_bytes(b'export')
+        movie = journey.sha256(evidence / 'user-export.mp4')
+        stages = []
+        for name in journey.STAGES:
+            (evidence / (name + '.png')).write_bytes(b'\x89PNG\r\n\x1a\n' + name.encode())
+            (evidence / (name + '.txt')).write_text('Application ' + name)
+            stages.append({'stage': name, 'evidence': {'screenshot': name + '.png', 'accessibility': name + '.txt',
+                'screenshotSHA256': journey.sha256(evidence / (name + '.png')), 'accessibilitySHA256': journey.sha256(evidence / (name + '.txt'))}})
+        stages[journey.STAGES.index('source-insert')]['clearRangeEnabled'] = False
+        stages[-1]['movieSHA256'] = movie
+        write('journey.json', {'schema': 'nexgenvideo/external-gui-journey/1', 'stages': stages, 'actions': [{'kind': 'click'}] * 40})
+        (evidence / 'desktop.png').write_bytes(b'\x89PNG\r\n\x1a\ndesktop')
+        write('runtime.json', {'schema': 'nexgenvideo/external-gui-runtime/1', 'githubActions': True, 'runnerEnvironment': 'self-hosted',
+              'platform': 'darwin', 'architecture': 'arm64', 'osVersion': '27.0', 'osBuild': 'test', 'runnerName': 'test', 'jobUID': 501,
+              'consoleUID': 501, 'aquaSession': True, 'developerSecurity': 'Developer mode is currently enabled.', 'xcode': 'Xcode 27.0',
+              'desktopSHA256': journey.sha256(evidence / 'desktop.png')})
+        write('summary.json', {'passedTests': 1, 'failedTests': 0, 'skippedTests': 0})
+        files = {name: hashlib.sha256((repository / name).read_bytes()).hexdigest()
+                 for name in [*('scripts/external-gui/' + name for name in journey.TEST_INPUTS), *journey.SHARED_INPUTS]}
+        products = self.root / 'products'; (products / 'Debug/Tests.xctest').mkdir(parents=True)
+        (products / 'Tests.xctestrun').write_bytes(plistlib.dumps({'Tests': {'TestHostPath': '__TESTROOT__/Debug',
+                                                                            'TestBundlePath': '__TESTROOT__/Debug/Tests.xctest'}}))
+        with tarfile.open(evidence / 'tests.tar.gz', 'w:gz') as archive:
+            for path in sorted(products.rglob('*')):
+                archive.add(path, path.relative_to(products).as_posix(), recursive=False)
+        write('tests-input.json', {'schema': 'nexgenvideo/external-tests-input/1', 'sourceSHA': revision, 'testFiles': files,
+              'architecture': 'arm64', 'deploymentTarget': '26.0', 'xcode': 'Xcode 27.0', 'runID': run_id, 'attempt': 1,
+              'archiveSHA256': journey.sha256(evidence / 'tests.tar.gz'), 'productsSHA256': transport_fixture.test_bundle.products_sha256(products),
+              'xctestrun': 'Tests.xctestrun'})
+        write('tests-producer.json', {'schema': 'nexgenvideo/external-tests-producer/1', 'receiptSHA256': journey.sha256(evidence / 'tests-input.json'),
+              'run': {'id': run_id, 'repository': {'full_name': 'iret77/nexgenvideo'}, 'head_sha': revision, 'event': 'workflow_dispatch',
+                      'path': '.github/workflows/diagnostic-acceptance.yml'},
+              'artifact': {'id': 7, 'name': 'external-gui-tests', 'expired': False, 'digest': 'sha256:' + '7' * 64,
+                           'workflow_run': {'id': run_id, 'head_sha': revision}},
+              'job': {'id': 8, 'run_id': run_id, 'head_sha': revision, 'run_attempt': 1, 'status': 'completed', 'conclusion': 'success',
+                      'name': 'signed-journey / Build external UI tests', 'labels': ['macrunner']}})
+        (evidence / 'test-bundle.sha256').write_text(journey.sha256(products / 'Tests.xctestrun'))
+        receipt = journey.read_json(evidence / 'tests-input.json')
+        write('identity.json', {'schema': 'nexgenvideo/external-gui-input/1', 'sourceSHA': source, 'testSourceSHA': revision,
+              'testFiles': files, 'scale': '1', 'mode': 'dmg', 'dmgSHA256': dmg, 'runID': str(run_id), 'runAttempt': '1',
+              'app': {'NGVSourceCommit': source, 'treeSHA256': app_tree},
+              'testBundle': {key: receipt[key] for key in ('runID', 'attempt', 'archiveSHA256', 'productsSHA256', 'xctestrun', 'xcode')} | {
+                  'receiptSHA256': journey.sha256(evidence / 'tests-input.json'), 'producerSHA256': journey.sha256(evidence / 'tests-producer.json')}})
+        sample = {'sampleTimeSeconds': 1, 'dimensions': [320, 180], 'hasEffectiveCIColorSpace': True, 'commonRec709Available': True,
+                  'effectiveCIColorSpace': 'HDTV'}
+        write('native-color.json', {'schema': 'nexgenvideo/export-color-diagnostic/1', 'classification': 'native-decoder-color-observation-only',
+              'readFailures': {}, 'commonRec709ComparisonAvailable': True, 'commonOutputColorSpace': 'kCGColorSpaceITUR_709',
+              'nativeCommonRec709RGBMAE': 3, 'source': sample | {'filename': 'GUI acceptance source.mp4'},
+              'export': sample | {'filename': 'user-export.mp4'}})
+        (evidence / 'native-color-check').write_bytes(b'native executable')
+        for name in ('source-frame.png', 'export-frame.png'):
+            (evidence / name).write_bytes(name.encode())
+        media = journey.sha256(project / 'media/source.mp4')
+        write('result.json', {'schema': 'nexgenvideo/external-gui-result/1', 'completed': True, 'exitCode': 0, 'sourceSHA': source, 'mode': 'dmg',
+              'dmgSHA256': dmg, **{key + 'SHA256': journey.sha256(evidence / (key + '.json')) for key in ('identity', 'runtime', 'journey')},
+              'export': {'sha256': movie, 'sourceSHA256': media, 'sampleTimeSeconds': 1, 'meanAbsoluteChannelError': 3,
+                         'maximumMeanAbsoluteChannelError': 15,
+                         'colorComparison': {'reportSHA256': journey.sha256(evidence / 'native-color.json'), 'helperSHA256': files[journey.COLOR_HELPER],
+                                             'executableSHA256': journey.sha256(evidence / 'native-color-check'), 'sourceSHA256': media, 'exportSHA256': movie},
+                         'frames': {name: journey.sha256(evidence / name) for name in ('source-frame.png', 'export-frame.png')}}})
+        archive = self.root / 'journey.zip'
+        with zipfile.ZipFile(archive, 'w') as target:
+            for path in sorted(evidence.rglob('*')):
+                target.write(path, path.relative_to(evidence).as_posix())
+        return archive
+
+    def test_complete_journey_of_another_run_passes_the_unchanged_validator_and_stays_bound_to_the_image(self):
+        journey = transport.journey
+        repository, (source, checks, head), foreign = self.journey_repository()
+        dmg, app_tree = 'd' * 64, 'e' * 64
+        archive = self.complete_journey(repository, checks, source, 21, dmg, app_tree)
+        digest = journey.sha256(archive)
+        records = {'/actions/runs/21': {'id': 21, 'head_sha': checks, 'run_attempt': 1, 'path': '.github/workflows/diagnostic-acceptance.yml',
+                       'event': 'workflow_dispatch', 'status': 'completed', 'actor': {'login': 'iret77'},
+                       'repository': {'full_name': 'iret77/nexgenvideo'}},
+                   '/actions/jobs/34': {'run_id': 21, 'head_sha': checks, 'run_attempt': 1, 'labels': ['macrunner'], 'status': 'completed',
+                       'name': 'signed-journey / Normal app at 1 text size', 'conclusion': 'success'},
                    '/actions/artifacts/56': {'id': 56, 'name': 'external-gui-dmg-1-1', 'expired': False, 'digest': 'sha256:' + digest,
-                       'size_in_bytes': evidence.stat().st_size, 'workflow_run': {'id': 12, 'head_sha': source}}}
+                       'size_in_bytes': archive.stat().st_size, 'workflow_run': {'id': 21, 'head_sha': checks}}}
         probe = {'streams': [{'codec_type': 'video', 'nb_frames': '120', 'r_frame_rate': '30/1', 'width': 320, 'height': 180}],
                  'format': {'duration': '4.000000'}}
-        output = self.root / 'fixture'
-        arguments = SimpleNamespace(run_id=12, job_id=34, artifact_id=56, artifact_sha256=digest, source_sha=source, dmg_sha256=dmg, output=output)
         (self.root / 'work').mkdir()
-        with patch.dict(os.environ, GITHUB_ACTIONS='true', GITHUB_REPOSITORY='iret77/nexgenvideo', GITHUB_SHA=harness,
-                        GITHUB_OUTPUT=str(self.root / 'output')), \
-                patch.object(journey, 'REPOSITORY', repository), patch.object(tempfile, 'tempdir', str(self.root / 'work')), \
-                patch.object(transport_fixture.test_bundle, 'api', side_effect=records.__getitem__), \
-                patch.object(transport_fixture.test_bundle, 'download', side_effect=lambda item, path: shutil.copyfile(evidence, path)), \
-                patch.object(journey, 'output', return_value=json.dumps(probe).encode()):
-            transport_fixture.prepare(arguments)
-            self.assertEqual(os.environ['GITHUB_SHA'], harness)
-        self.assertIn(source, (output / 'original-journey-validation.log').read_text().splitlines())
-        self.assertEqual(json.loads((output / 'fixture.json').read_text())['sourceSHA'], source)
+        def prepare(name, **changed):
+            arguments = dict(run_id=12, journey_run_id=21, app_tree_sha256=app_tree, job_id=34, artifact_id=56, artifact_sha256=digest,
+                             source_sha=source, dmg_sha256=dmg, output=self.root / name) | changed
+            with patch.dict(os.environ, GITHUB_ACTIONS='true', GITHUB_REPOSITORY='iret77/nexgenvideo', GITHUB_SHA=head,
+                            GITHUB_OUTPUT=str(self.root / 'output')), \
+                    patch.object(journey, 'REPOSITORY', repository), patch.object(tempfile, 'tempdir', str(self.root / 'work')), \
+                    patch.object(transport_fixture.test_bundle, 'api', side_effect=records.__getitem__), \
+                    patch.object(transport_fixture.test_bundle, 'download', side_effect=lambda item, path: shutil.copyfile(archive, path)), \
+                    patch.object(journey, 'output', return_value=json.dumps(probe).encode()):
+                transport_fixture.prepare(SimpleNamespace(**arguments))
+        prepare('fixture')
+        self.assertIn('"completed": true', (self.root / 'fixture/original-journey-validation.log').read_text())
+        fixture = json.loads((self.root / 'fixture/fixture.json').read_text())
+        self.assertEqual([fixture[key] for key in ('sourceSHA', 'journeySourceSHA', 'imageRunID', 'journeyRunID', 'appTreeSHA256')],
+                         [source, checks, 12, 21, app_tree])
+        for label, changed in [('image', {'dmg_sha256': 'c' * 64}), ('app', {'app_tree_sha256': 'c' * 64}),
+                               ('unnamed app', {'app_tree_sha256': ''}), ('source', {'source_sha': checks}),
+                               ('claimed as the image run', {'run_id': 21})]:
+            with self.subTest(other=label), self.assertRaises(ValueError):
+                prepare(label, **changed)
+        records['/actions/runs/21']['head_sha'] = foreign
+        with self.assertRaisesRegex(ValueError, 'outside the history'):
+            prepare('foreign')
 
     def test_public_maximize_requires_measured_growth_restoration_and_independent_viewport(self):
         record = self.sequence()

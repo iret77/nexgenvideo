@@ -205,7 +205,7 @@ struct PlaybackRangeView: View {
             guard let root = DataRootResolver.dataRoot(of: home) else { return nil }
             let songs = AudioProjectLayout.songFiles(dataRoot: root)
             guard songs.count == 1, let url = songs.first else { return nil }
-            return await BriefSongFacts.load(song: url, analysis: AnalysisSurfaceData.load(dataRoot: root))
+            return await BriefSongFacts.load(song: url, analysis: AnalysisSurfaceData.loadVerified(dataRoot: root))
         }.value
         guard !Task.isCancelled, editor.workingRoot == home else { return }
         song = loaded
@@ -325,11 +325,12 @@ struct BriefSongFacts: Equatable, Sendable {
     let tempo: Double?
     let problem: AnalysisHeaderProblem?
 
+    /// `analysis` is the verified analysis of `song`, or nil.
     static func load(song: URL, analysis: AnalysisSurfaceData?) async -> BriefSongFacts {
         let asset = AVURLAsset(url: song)
         let metadata = (try? await asset.load(.commonMetadata)) ?? []
         let seconds = (try? await asset.load(.duration))?.seconds
-        let samples = await MediaVisualCache.loadOrGenerateWaveform(url: song)
+        let samples = await MediaVisualCache.loadOrGenerateWaveform(url: song, expectedSourceSHA256: analysis?.songSHA256)
         return BriefSongFacts(
             title: await text(metadata, .commonIdentifierTitle),
             artist: await text(metadata, .commonIdentifierArtist),

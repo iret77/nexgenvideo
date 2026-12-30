@@ -3,6 +3,7 @@ import Foundation
 import NexGenEngine
 import SwiftUI
 import Testing
+import Vision
 @testable import NexGenVideo
 
 @Suite("Generation batch consent and progress", .serialized)
@@ -148,6 +149,22 @@ struct GenerationBatchConsentTests {
         }
         // The summary "1 of 3 images" is shown once, as the label of the open batch, not again beside its tiles.
         #expect(probes("generation-batch.summary." + batch.id, in: window).map(\.acceptanceText) == ["1"])
+        // A second count without a probe, or another total, shows only in the rendered pixels.
+        let shown = try renderedText(in: try #require(window.contentView))
+        #expect(shown.components(separatedBy: "of3").count == 2, "\(shown)")
+    }
+
+    /// Everything the view draws, read from its pixels without white space.
+    private func renderedText(in view: NSView) throws -> String {
+        view.layoutSubtreeIfNeeded()
+        let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width) * 3,
+            pixelsHigh: Int(view.bounds.height) * 3, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+            colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        bitmap.size = view.bounds.size
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        let recognition = try NativeTextRecognition.recognize(try #require(bitmap.cgImage), correctingLanguage: false)
+        return recognition.observations.compactMap { $0.topCandidates(1).first?.string }.joined()
+            .filter { !$0.isWhitespace }
     }
 
     @Test func theCompactCardKeepsModelAndProviderBesideTheCost() async throws {
@@ -157,5 +174,30 @@ struct GenerationBatchConsentTests {
         #expect(GenerationBatchCard.compactSubtitle(projection, totalEUR: nil) == "Fixture image · fal.ai API · Cost unknown · Provider charges apply")
         let priced = GenerationBatchCard.compactSubtitle(projection, totalEUR: 0.4)
         #expect(priced.hasPrefix("Fixture image · fal.ai API · Estimated total: "))
+    }
+
+    @Test func theCompactCardShowsItsModelProviderAndCostLine() async throws {
+        let (root, editor, batch) = try await fixture()
+        defer { cleanup(root) }
+        let coordinator = editor.generationBatchCoordinator
+        coordinator.startsApprovedBatches = false
+        let recoveries = Dictionary(uniqueKeysWithValues: batch.payload.items.map { item in
+            (item.id, GenerationBatchRecovery(options: []) { _, _ in item.package })
+        })
+        _ = try editor.agentService.presentGenerationBatch(batch, recoveries: recoveries, origin: .direct, editor: editor)
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView = NSHostingView(rootView: GenerationBatchCard(editor: editor, runtimeEvidenceEnabled: true)
+            .environment(editor).environment(\.productionDecisionCompact, true))
+        window.orderFront(nil)
+        for _ in 0..<200 where probes("generation-batch.cost", in: window).isEmpty {
+            window.contentView?.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let pending = try #require(coordinator.pending)
+        #expect(probes("generation-batch.cost", in: window).map(\.acceptanceText)
+            == [GenerationBatchCard.compactSubtitle(GenerationBatchReviewProjection(batch: pending), totalEUR: pending.totalEUR)])
     }
 }

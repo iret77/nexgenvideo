@@ -19,10 +19,15 @@ enum PipelineTechniqueDecision {
         let current = try ProductionTechniqueStoreV1.load(dataRoot: dataRoot)?.current
         let answer: ProductionTechniqueDecisionV1.Answer?
         if let direction = args.string("userDirection")?.trimmingCharacters(in: .whitespacesAndNewlines) {
-            guard current != nil, let input, input.role == .user, !direction.isEmpty,
+            guard current == nil || input != nil else {
+                throw ToolError("The technique stays as it is. NexGenVideo changes it only on a message the user writes in its own chat, "
+                    + "so repeating this call cannot succeed. Tell the user to ask for the different look in NexGenVideo's chat.")
+            }
+            guard current != nil, let input, input.role == .user,
                   !input.hidden || input.userPresentation?.typedText != nil,
-                  AgentTranscriptProjection.authoredText(input) == direction else {
-                throw ToolError("A change needs the user's exact direction from this turn. Keep the existing technique without a new request.")
+                  let authored = AgentTranscriptProjection.authoredText(input), quotes(direction, authored) else {
+                throw ToolError("A change needs the user's own words from this turn. Set userDirection to the full message or to its "
+                    + "whole sentences that ask for the change, unaltered. Keep the existing technique without a new request.")
             }
             answer = .init(sectionID: "direction:" + input.id.uuidString, question: "Direction",
                            optionIDs: [], selectedOptionIDs: [], answer: direction)
@@ -32,6 +37,22 @@ enum PipelineTechniqueDecision {
         }
         try ProductionTechniqueStoreV1.record(technique: technique, status: answer == nil ? .assumed : .confirmed,
             recommended: technique, reason: reason, phase: phase, answer: answer, dataRoot: dataRoot)
+    }
+
+    /// Only whole sentences count, so a quote cannot drop a "not" or an "if".
+    private static func quotes(_ direction: String, _ authored: String) -> Bool {
+        let quoted = sentences(direction), said = sentences(authored)
+        guard !quoted.isEmpty else { return false }
+        if quoted.joined(separator: " ") == said.joined(separator: " ") { return true }
+        guard quoted.count <= said.count else { return false }
+        return (0...(said.count - quoted.count)).contains { Array(said[$0..<($0 + quoted.count)]) == quoted }
+    }
+
+    private static func sentences(_ text: String) -> [String] {
+        text.replacingOccurrences(of: #"(?<=[.!?…])\s+"#, with: "\n", options: .regularExpression)
+            .components(separatedBy: .newlines)
+            .map { $0.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+            .filter { !$0.isEmpty }
     }
 }
 

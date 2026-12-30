@@ -34,6 +34,14 @@ struct ToolResult: Sendable {
         )
     }
 
+    /// Checks on a raw prompt that no machine can decide; a compiled one returns them from compile_prompt.
+    func adding(readingTasks tasks: [String]) -> ToolResult {
+        guard !isError, !tasks.isEmpty else { return self }
+        let text = "Open checks on the raw prompt: read it against each one. When one does not hold, tell the user and correct the prompt.\n- "
+            + tasks.joined(separator: "\n- ")
+        return ToolResult(content: content + [.text(text)], isError: false, turnDisposition: turnDisposition)
+    }
+
     static func suspended(_ text: String) -> ToolResult {
         ToolResult(
             content: [.text(text)],

@@ -98,7 +98,9 @@ Every generated still that is not a frame gets one recorded look in `image-verdi
 text. A generated Production Design reference or lighting anchor, every generated image a Bible binds and a
 generated sketch need a current match before they are bound or assigned. `GeneratedImageGate` decides this
 for the writers and approvals of both phases; it recognizes a generated image by its generation receipt or
-staging record, not by its path. Images the user confirmed or chose and spatial geometry need none. While
+staging record, not by its path. A look at a Bible image also holds only for the description of its state or
+variant: the write that binds the image binds its look to that description, and once the description changes,
+the approval asks for a new look at that entity's images. Images the user confirmed or chose and spatial geometry need none. While
 Frames is open, a generated frame gets its look with `save_frame_audit`.
 
 The same gate covers the free references of an agent's image or video order, single or batch: before the
@@ -183,6 +185,8 @@ Brief; without a choice, compilation opens the native model choice. An agent-sup
 - Every media path referenced by the Shot List is part of its exact-byte lineage. Replacing an
   AI-enhancement source or explicit reference at the same path invalidates Shot List and every
   downstream phase.
+- The Shot List view still opens when single shots have a missing file or an outdated model and marks
+  those shots; gates, writers and renders stay strict.
 - Every generated or AI-enhanced Shot List shot carries its action, states, camera, blocking and
   acceptance as `ExecutionShotV1` in the production plan (`shotlist/vN.v5.yaml`); imported shots omit
   the generation requirement. Active core production profiles determine which conditional fields and

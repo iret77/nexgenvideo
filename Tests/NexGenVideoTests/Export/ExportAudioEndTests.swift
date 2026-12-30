@@ -137,8 +137,8 @@ struct ExportAudioEndTests {
         let output = directory.appendingPathComponent("range.m4a")
         let measured = try await PipelineProductionInputMedia.exportRange(source: song, range: CMTimeRange(start: start, duration: duration),
             modality: .audio, to: output)
-        let sample = 1 / Double(min(value.rate, ExportAudioRates.maximumRate))
-        #expect(abs(measured.seconds - duration.seconds) <= sample)
+        let sample = CMTime(value: 1, timescale: CMTimeScale(min(value.rate, ExportAudioRates.maximumRate)))
+        #expect(CMTimeCompare(CMTimeAbsoluteValue(CMTimeSubtract(measured, duration)), sample) <= 0)
         let file = try AVAudioFile(forReading: output)
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)))
         try file.read(into: buffer)
@@ -146,6 +146,45 @@ struct ExportAudioEndTests {
         let peak = (0..<Int(buffer.frameLength)).max { abs(samples[$0]) < abs(samples[$1]) } ?? -1
         let expected = (2 - start.seconds) * file.processingFormat.sampleRate
         #expect(abs(Double(peak) - expected) <= 2, "the pulse is at sample \(peak) instead of \(expected)")
+    }
+
+    /// 88.2 kHz on a clock of half samples: 176,401 ticks are 48,000.27 written samples and 176,402 are 48,000.54.
+    @Test(arguments: [(176_401, 48_000), (176_402, 48_001)])
+    func theWrittenLengthIsRoundedOnceFromTheRange(ticks: Int64, written: Int64) async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("audio-round-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let song = try Self.tone(directory.appendingPathComponent("song.wav"), rate: 88_200, samples: 2 * 88_200, frequency: 220)
+        let copy = directory.appendingPathComponent("range.caf")
+        let range = CMTimeRange(start: CMTime(value: 1, timescale: 176_400), duration: CMTime(value: ticks, timescale: 176_400))
+        #expect(try await ExportAudioRates.writableCopy(of: song, range: range, into: copy))
+        #expect(try AVAudioFile(forReading: copy).length == written)
+    }
+
+    /// Saving a range as media keeps its sound to the range's end when song and effect have different rates.
+    @Test func aRenderedTimelineRangeKeepsItsSoundToTheEnd() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("audio-render-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let song = try Self.tone(directory.appendingPathComponent("song.wav"), rate: 44_100, samples: 4 * 44_100, frequency: 220)
+        let effect = try Self.tone(directory.appendingPathComponent("effect.wav"), rate: 48_000, samples: 2 * 48_000, frequency: 997)
+        let black = try await ImageVideoGenerator.blackVideo(size: CGSize(width: 320, height: 180))
+        var manifest = MediaManifest()
+        manifest.entries = [MediaManifestEntry(id: "song", name: "song", type: .audio, source: .external(absolutePath: song.path), duration: 4),
+                            MediaManifestEntry(id: "effect", name: "effect", type: .audio, source: .external(absolutePath: effect.path), duration: 2),
+                            MediaManifestEntry(id: "black", name: "black", type: .video, source: .external(absolutePath: black.path), duration: 5)]
+        var timeline = Fixtures.timeline(fps: 30, tracks: [
+            Fixtures.videoTrack(clips: [Fixtures.clip(id: "picture", mediaRef: "black", start: 0, duration: 120)]),
+            Fixtures.audioTrack(clips: [Fixtures.clip(id: "song-clip", mediaRef: "song", mediaType: .audio, start: 0, duration: 120)]),
+            Fixtures.audioTrack(clips: [Fixtures.clip(id: "effect-clip", mediaRef: "effect", mediaType: .audio, start: 30, duration: 30)])])
+        timeline.width = 320
+        timeline.height = 180
+        let resolver = MediaResolver(manifest: { manifest }, projectURL: { nil })
+        let output = try await TimelineRenderer.render(timeline: timeline, resolver: resolver, startFrame: 30, frameCount: 90)
+        defer { try? FileManager.default.removeItem(at: output) }
+        let track = try #require(try await AVURLAsset(url: output).loadTracks(withMediaType: .audio).first)
+        let end = try await track.load(.timeRange).end, expected = CMTime(value: 3, timescale: 1)
+        #expect(PipelineDeliveryStore.exactDurationMatches(actual: end, expected: expected), "The sound ends at \(end.value)/\(end.timescale).")
     }
 
     struct Placement: CustomTestStringConvertible, Sendable {

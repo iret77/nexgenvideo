@@ -13,7 +13,7 @@ from settings_owner_acceptance import pack_metadata
 ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY, TAG = "iret77/nexgenvideo", "plugins"
 PUBLISHED, BUILT = "published", "built from source"
-ASSET_PATTERN = re.compile(r"^musicvideo-(\d+\.\d+\.\d+)\.ngvpack\.zip$")
+CATALOG = "catalog.json"
 
 
 def command(arguments):
@@ -31,32 +31,37 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def older_assets(release, target_version):
-    """Every published Music Video pack below the target version, newest first."""
+def release_asset(release, name):
     if release.get("tag_name") != TAG:
         raise ValueError("The published packs came from a different release")
-    found = {}
-    for asset in release.get("assets", []):
-        parsed = ASSET_PATTERN.fullmatch(asset.get("name", ""))
-        if parsed and version(parsed.group(1)) < version(target_version):
-            found[version(parsed.group(1))] = asset
-    return [found[key] for key in sorted(found, reverse=True)]
+    found = [asset for asset in release.get("assets", []) if asset.get("name") == name]
+    if len(found) != 1:
+        raise ValueError(f"The published release has no single {name}")
+    return found[0]
 
 
-def select_published(assets, target, minimum_contract, fetch):
+def older_entries(catalog, target_version):
+    """Every Music Video pack the published catalog offers below the target version, newest first."""
+    if catalog.get("schema") != "plugins/v2" or not isinstance(catalog.get("plugins"), list):
+        raise ValueError("The published catalog is not supported")
+    entries = [entry for entry in catalog["plugins"] if entry.get("id") == "musicvideo"]
+    if len({entry["version"] for entry in entries}) != len(entries):
+        raise ValueError("The published catalog repeats a pack version")
+    return sorted((entry for entry in entries if version(entry["version"]) < version(target_version)),
+                  key=lambda entry: version(entry["version"]), reverse=True)
+
+
+def select_published(entries, target, minimum_contract):
     """The newest published pack this engine contract accepts, if any, and the newest one with an older contract."""
-    accepted = None
-    for asset in assets:
-        pack = fetch(asset)
-        if pack["id"] != target["id"] or pack["version"] != ASSET_PATTERN.fullmatch(asset["name"]).group(1):
-            raise ValueError("Published filename and actual pack metadata disagree")
-        # Contracts only rise with the pack version, so everything below this pack is refused as well.
-        if pack["engineContract"] < minimum_contract:
-            return accepted, (asset, pack)
-        if pack["engineContract"] > target["engineContract"]:
-            raise ValueError("A published pack below the target needs a newer engine contract")
-        accepted = accepted or (asset, pack)
-    raise ValueError("No published pack has an older engine contract for the refusal case")
+    # A pack published before contracts were recorded has none.
+    contract = lambda entry: entry.get("engineContract", 0)
+    if any(contract(entry) > target["engineContract"] for entry in entries):
+        raise ValueError("A published pack below the target needs a newer engine contract")
+    accepted = [entry for entry in entries if contract(entry) >= minimum_contract]
+    refused = [entry for entry in entries if contract(entry) < minimum_contract]
+    if not refused:
+        raise ValueError("No published pack has an older engine contract for the refusal case")
+    return accepted[0] if accepted else None, refused[0]
 
 
 def require_startable(baseline, target):
@@ -102,27 +107,36 @@ def main():
     if not match:
         raise ValueError("The source has no explicit minimum pack contract")
 
-    def fetch(asset):
+    def fetch(name):
+        asset = release_asset(release, name)
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or ""):
-            raise ValueError("The published pack has no GitHub exact-byte digest")
-        command(["gh", "release", "download", TAG, "--repo", REPOSITORY, "--pattern", asset["name"], "--dir", str(output)])
-        if "sha256:" + digest(output / asset["name"]) != asset["digest"]:
-            raise ValueError("The actual published pack digest does not match GitHub")
-        return pack_metadata(output / asset["name"])
+            raise ValueError(f"The published {name} has no GitHub exact-byte digest")
+        command(["gh", "release", "download", TAG, "--repo", REPOSITORY, "--pattern", name, "--dir", str(output)])
+        if "sha256:" + digest(output / name) != asset["digest"]:
+            raise ValueError(f"The actual published {name} digest does not match GitHub")
+        return asset, output / name
+
+    def fetch_pack(entry):
+        asset, archive = fetch(f"musicvideo-{entry['version']}.ngvpack.zip")
+        pack = pack_metadata(archive)
+        if (digest(archive) != entry["sha256"] or pack["id"] != target["id"] or pack["version"] != entry["version"]
+                or pack["engineContract"] != entry.get("engineContract", 0)):
+            raise ValueError("The published catalog entry and the actual pack disagree")
+        return asset, archive, pack
 
     release = json.loads(command(["gh", "api", f"repos/{REPOSITORY}/releases/tags/{TAG}"]))
-    accepted, (refused_asset, refused) = select_published(
-        older_assets(release, target["version"]), target, int(match.group(1)), fetch)
+    catalog = json.loads(fetch(CATALOG)[1].read_text())
+    accepted, older = select_published(older_entries(catalog, target["version"]), target, int(match.group(1)))
+    refused_asset, refused_zip, refused = fetch_pack(older)
     if accepted:
-        asset, baseline = accepted
-        origin, record, baseline_zip = PUBLISHED, published_record(release, asset), output / asset["name"]
+        asset, baseline_zip, baseline = fetch_pack(accepted)
+        origin, record = PUBLISHED, published_record(release, asset)
     else:
         origin, record, baseline_zip = BUILT, None, output / "built-baseline.ngvpack.zip"
         baseline = archive_bundle(args.built_baseline, baseline_zip)
         require_built(baseline, target)
     require_startable(baseline, target)
     command(["/usr/bin/ditto", "-x", "-k", str(baseline_zip), str(output / "baseline")])
-    refused_zip = output / refused_asset["name"]
     evidence = {"schema": "actual-settings-packs/v2", "target": target, "targetArchiveSHA256": digest(target_zip),
                 "baseline": baseline, "baselineOrigin": origin, "baselineArchiveSHA256": digest(baseline_zip),
                 "publishedBaseline": record, "refused": refused, "publishedRefused": published_record(release, refused_asset)}

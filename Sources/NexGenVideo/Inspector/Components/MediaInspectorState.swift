@@ -55,13 +55,11 @@ enum MediaInspectorState: Equatable, Sendable {
         case .none:
             break
         }
-        if facts.fileMissing {
-            if let execution = facts.execution, !execution.hasVerifiedOutput {
-                if let stopped = execution.stopped { return stopped }
-                return .working(facts.workingLabel)
-            }
-            return .offline
+        // A stored file alone does not prove the request delivered it.
+        if let execution = facts.execution, !execution.hasVerifiedOutput {
+            return execution.stopped ?? .working(facts.workingLabel)
         }
+        if facts.fileMissing { return .offline }
         if let reason = facts.unreadableReason { return .unreadable(reason: reason) }
         return .ready
     }

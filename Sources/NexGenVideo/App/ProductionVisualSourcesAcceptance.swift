@@ -33,10 +33,10 @@ enum ProductionVisualSourcesAcceptance {
                         window.isKeyWindow && window.attachedSheet == nil && driver.state(control, in: window) == true
                             && driver.text("storyboard.v2.workspace", in: window) == current.fingerprint
                     }
-                    try await driver.revealStoryboardMoment(control, shotID: shot.id, orderedShots: current.timing.shots.map(\.id),
+                    try await driver.revealStoryboardMoment(control, momentID: moment.id, tiles: ProductionVisualSourcesDriver.storyboardTiles(current.timing.shots),
                                                             fingerprint: current.fingerprint)
                     try await driver.waitForPresentation(of: window, control: control, ready: ready)
-                    try await driver.contextMenu(control, path: [title], in: window)
+                    try await driver.contextMenu(control, path: [title], in: window, preDown: ready)
                     let sheet = try await driver.sheet(prefix + "sheet")
                     try await driver.wait("native sketch mode " + mode) { driver.text(prefix + "sheet", in: sheet) == mode }
                     try driver.visible([prefix + "choose", prefix + "cancel", prefix + "confirm"], in: sheet)
@@ -260,9 +260,9 @@ enum ProductionVisualSourcesAcceptance {
                         guard !gate.timedOut, driver.text(prefix + "failure", in: sheet) == nil,
                               driver.text(prefix + "cancelled", in: sheet) == "The render was cancelled. References were not changed.",
                               driver.state(prefix + "assign", in: sheet) == false else {
-                            try driver.observe("Bible cancel probes at failure", fields: cancelProbes())
-                            try await Task.sleep(for: .milliseconds(200))
-                            try driver.observe("Bible cancel probes 200 ms after failure", fields: cancelProbes())
+                            try? driver.observe("Bible cancel probes at failure", fields: cancelProbes())
+                            try? await Task.sleep(for: .milliseconds(200))
+                            try? driver.observe("Bible cancel probes 200 ms after failure", fields: cancelProbes())
                             throw failed("User cancellation was displayed as a Bible render failure.")
                         }
                         try driver.capture("cancelled-during-hash", target: sheet)

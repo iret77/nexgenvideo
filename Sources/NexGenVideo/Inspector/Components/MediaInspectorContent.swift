@@ -52,7 +52,7 @@ struct MediaInspectorContent: View {
         guard let shownRecord else { return .none }
         let library = Dictionary(editor.mediaAssets.map { ($0.id, $0.url) }, uniquingKeysWith: { first, _ in first })
         return .resolve(input: shownRecord.input, package: shownRecord.package, library: library,
-            subjects: editor.bible?.sheetSubjects ?? [:])
+            projectReferences: shownRecord.projectReferences, subjects: editor.bible?.sheetSubjects ?? [:])
     }
 
     var body: some View {
@@ -190,7 +190,10 @@ struct ProjectReferenceInspectorContent: View {
     @State private var pixels: CGSize?
 
     private var root: URL { DataRootResolver.dataRoot(of: image.projectHome) ?? image.projectHome }
-    private var url: URL { root.appendingPathComponent(image.path) }
+    /// The file the picture shows; it may be stored under the project root.
+    private var url: URL {
+        (try? ProjectLocalFile.resolve(image.path, dataRoot: image.dataRoot ?? root)) ?? root.appendingPathComponent(image.path)
+    }
 
     var body: some View {
         let rows: [(String, String)] = [("Type", ClipType.image.trackLabel), ("File name", url.lastPathComponent), ("Project path", image.path)]
@@ -231,12 +234,12 @@ struct ProjectReferenceInspectorContent: View {
 }
 
 extension BibleData {
-    /// The subject whose current sheet a project file is.
-    var sheetSubjects: [String: String] {
+    /// The subjects whose current sheet a project file is.
+    var sheetSubjects: [String: [MediaInspectorInputs.Subject]] {
         let groups: [[any BiblePanelEntity]] = [characters, ensembles, props, locations]
-        var subjects: [String: String] = [:]
+        var subjects: [String: [MediaInspectorInputs.Subject]] = [:]
         for entity in groups.joined() {
-            for sheet in entity.sheets where subjects[sheet.path] == nil { subjects[sheet.path] = entity.name }
+            for sheet in entity.sheets { subjects[sheet.path, default: []].append(.init(id: entity.id, name: entity.name)) }
         }
         return subjects
     }

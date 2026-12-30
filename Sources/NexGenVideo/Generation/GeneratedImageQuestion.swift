@@ -72,7 +72,11 @@ struct GeneratedImageQuestion: Codable, Equatable, Sendable {
                 return
             }
             verdict = found.matches ? .match : .mismatch(line: found.mismatch ?? "The check is incomplete.", answered: found.answered)
-            if subject != nil { entityID = found.subject.entityID }
+            if let subject {
+                // A fault seen in another view can come from an element of the same name, so only the requested view names the element.
+                let own = found.subject.view == subject.view ? found : try review.deciding(judged.filter { $0.subject.view == subject.view })
+                entityID = own?.subject.entityID
+            }
             guard found.matches else { return }
             let recommended = try judged.filter { try $0.matches && review.isCurrent($0) }
                 .compactMap(\.recommendation)

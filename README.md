@@ -48,7 +48,7 @@ its exact version to that project. Existing projects keep their pinned pack;
 upgrading uses an explicit Recovery copy.
 Generic editing and export also work without a format pack or generation.
 
-The joint disk image includes Musicvideo 0.6.0 as a separate `.ngvpack` beside
+The joint disk image includes the Musicvideo pack as a separate `.ngvpack` beside
 NexGenVideo. Copy the app to Applications, launch it, and choose **File → Install
 Format Pack…** to select the pack from the disk image. Opening the pack directly
 also starts installation. The installer verifies the bundle before placing its

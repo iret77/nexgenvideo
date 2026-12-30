@@ -28,6 +28,14 @@ struct ReviewedTakeRangeTests {
         #expect(throws: (any Error).self) { try record(findings: wholeTakeFindings).validate() }
     }
 
+    @Test func onlyARangeOfTheShotsLengthAndRateCanStandForIt() {
+        let shot = ReviewedTakeRange.ShotLength(frames: 125, fps: 25)
+        #expect(shot.problem(with: .init(startFrame: 10, endFrame: 135, fps: 25)) == nil)
+        #expect(shot.problem(with: .init(startFrame: 0, endFrame: 100, fps: 25)) == "This shot needs 125 frames. This range has 100.")
+        #expect(shot.problem(with: .init(startFrame: 0, endFrame: 126, fps: 25)) == "This shot needs 125 frames. This range has 126.")
+        #expect(shot.problem(with: .init(startFrame: 0, endFrame: 125, fps: 24)) == "This shot runs at 25 fps. Review a range at that frame rate.")
+    }
+
     @Test func frameRangesAreHalfOpenAndCannotEscapeTheOriginal() throws {
         let range = ReviewedTakeRange.Range(startFrame: 24, endFrame: 48, fps: 24)
         try range.validate(sourceDuration: 2)

@@ -9,8 +9,21 @@ struct PipelineRenderReviewSnapshotCheck: Sendable {
         let stamp: [Int64]
     }
 
-    /// A review run writes only its own progress here; no snapshot input lives below it.
+    /// Holds the progress of every review run; no snapshot input lives below it.
     static let runProgressPath = "render-review/runs"
+
+    /// The folders one run writes: its pages and the journal of its manifest.
+    struct OwnRun: Sendable {
+        let runID: UUID
+        let manifestID: String
+
+        fileprivate func directories(in root: URL) -> [URL] {
+            [runID.uuidString.lowercased(), manifestID].map {
+                root.standardizedFileURL.appendingPathComponent(PipelineRenderReviewSnapshotCheck.runProgressPath)
+                    .appendingPathComponent($0)
+            }
+        }
+    }
 
     private let root: URL
     private let snapshot: PipelineRenderReviewWriter.Snapshot
@@ -31,22 +44,21 @@ struct PipelineRenderReviewSnapshotCheck: Sendable {
     }
 
     /// True when a full capture of `snapshot` now would read the same bytes as this one: the same snapshot, project and
-    /// references, and every fenced path except the run's own progress with its exact stamp. A change of content changes
+    /// references, and every fenced path except the progress of `ownRun` with its exact stamp. A change of content changes
     /// a file's ctime, and a change of directory entries its directory's stamp, so this is the proof the capture itself uses
     /// for its hashing window. Anything else, including cancellation, leaves the decision to a full capture.
-    func stillHolds(_ snapshot: PipelineRenderReviewWriter.Snapshot, root: URL) -> Bool {
+    func stillHolds(_ snapshot: PipelineRenderReviewWriter.Snapshot, root: URL, ownRun: OwnRun) -> Bool {
         let progress = Self.runProgressPath + "/"
         guard snapshot == self.snapshot, root.standardizedFileURL == self.root.standardizedFileURL,
               !snapshot.references.contains(where: { $0.path.hasPrefix(progress) }),
               !snapshot.absentPaths.contains(where: { $0 == Self.runProgressPath || $0.hasPrefix(progress) }) else { return false }
-        return (try? requireCurrent(excludingRunProgress: true)) != nil
+        return (try? requireCurrent(ownRun: ownRun)) != nil
     }
 
-    func requireCurrent(excludingRunProgress: Bool = false) throws {
+    func requireCurrent(ownRun: OwnRun? = nil) throws {
         try Task.checkCancellation()
         guard ProjectIdentity.recognizesEvidence(of: projectKey, in: FrameInventory.projectHome(of: root)) else { throw Self.changed() }
-        try fence.requireUnchanged(excluding: excludingRunProgress
-            ? root.standardizedFileURL.appendingPathComponent(Self.runProgressPath) : nil)
+        try fence.requireUnchanged(exceptOwned: ownRun?.directories(in: root) ?? [])
         for file in files {
             try Task.checkCancellation()
             guard try ProjectLocalFile.resolve(file.reference.path, dataRoot: root) == file.url,

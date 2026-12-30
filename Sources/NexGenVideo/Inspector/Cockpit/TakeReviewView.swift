@@ -30,7 +30,9 @@ struct TakeReviewView: View {
     private struct TakeChoice: Identifiable, Sendable {
         let take: PipelineRenderTakeV1
         let title: String
-        let shotLabel: String
+        let shotNumber: Int?
+        /// The heading of its tiles.
+        var shotLabel = ""
         var id: String { take.id }
     }
 
@@ -78,8 +80,8 @@ struct TakeReviewView: View {
                     DisclosureSection("Submitted direction and image references", probe: "take.references") {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                             PromptTextBlock(text: snapshot.take.generationInput.prompt, subject: snapshot.take.id)
-                            ForEach(Array(snapshot.referenceImages.enumerated()), id: \.offset) { index, reference in
-                                let images = ProductionImage.takeReferences(snapshot)
+                            let images = ProductionImage.takeReferences(snapshot)
+                            ForEach(images.indices, id: \.self) { index in
                                 ProductionImageThumbnail(image: images[index], images: images, backLabel: "Take review",
                                     tileHeight: AppTheme.ComponentSize.toolImagePreviewMaxHeight,
                                     probe: "take.reference.open.\(index)")
@@ -258,15 +260,19 @@ struct TakeReviewView: View {
                     let titles = TakeTilePresentation.titles(takes.map { .init($0) })
                     return takes.map { take -> TakeChoice in
                         let number = projection?.shots.firstIndex { $0.id == take.shotID }
-                        return TakeChoice(take: take, title: titles[take.id] ?? take.id, shotLabel: number.map { String(localized: "Shot \($0 + 1)") }
-                            ?? (productionV2 ? String(localized: "Previous plan shot") : take.shotID))
+                        return TakeChoice(take: take, title: titles[take.id] ?? take.id, shotNumber: number.map { $0 + 1 })
                     }
                 }
                 return choices
             }.value
             guard !Task.isCancelled, loadToken == token, editor.workingRoot == home,
                   editor.openWorkingCopyGeneration == generation, editor.engineStateRevision == revision else { return }
-            takes = values.sorted { $0.take.recordedAt > $1.take.recordedAt }
+            takes = TakeTilePresentation.listed(TakeTilePresentation.shotGroups(values, recording: { .init($0.take) }, shotNumber: \.shotNumber,
+                unplannedTitle: { productionV2 ? String(localized: "Previous plan shot") : $0 })).map { choice, shot in
+                var labeled = choice
+                labeled.shotLabel = shot
+                return labeled
+            }
             guard productionV2 else { return }
             let loadedQueue = try await TakeReviewQueue.load(takes: values.map(\.take), dataRoot: root)
             guard !Task.isCancelled, loadToken == token, editor.workingRoot == home,
@@ -309,7 +315,7 @@ struct TakeReviewView: View {
     private func findingRow(_ finding: TakeReview.Finding, snapshot: TakeReview.Snapshot) -> some View {
         let verdict = verdictLabel(finding.verdict)
         return ReviewFindingRow(line: finding.observation,
-            place: PackSurfaceFormat.mmss(finding.startSeconds) + " · " + finding.pass.label,
+            place: SequenceFindingPresentation.second(finding.startSeconds) + " · " + finding.pass.label,
             weight: finding.verdict == .rejected ? .blocking : finding.verdict == .conforms ? .accepted : .note,
             meaning: verdict, detailsProbe: "take.finding.details." + finding.pass.rawValue) {
             ReviewFindingPicture(content: .picture(snapshot.still(finding)), probe: "take.finding.picture." + finding.pass.rawValue)

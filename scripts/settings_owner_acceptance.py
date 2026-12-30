@@ -70,7 +70,9 @@ def project_settings_capture(interactions, screenshots, scale):
                if row.get("kind") == "verified-state" and row.get("label") == "project settings capture"]
     if len(names) != 1 or len(records) != 1 or not isinstance(records[0], dict) or records[0].get("screenshot") != names[0]:
         raise AssertionError("The Project Settings capture has no single recorded viewport")
-    backing = records[0].get("backingScale")
+    backing, measured = records[0].get("backingScale"), records[0].get("measuredScale")
+    if type(measured) not in (int, float) or not abs(measured - scale) < 0.05:
+        raise AssertionError("Project Settings was not rendered at the requested scale")
     if (records[0].get("viewport") != INSPECTOR_VIEWPORT or records[0].get("interfaceScale") != scale
             or type(backing) not in (int, float) or not math.isfinite(backing) or backing <= 0):
         raise AssertionError("The Project Settings capture was not taken at the inspector viewport and the requested scale")

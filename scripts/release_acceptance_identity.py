@@ -187,7 +187,7 @@ def restore(directory, expected_sha, destination):
                 and digest(directory / name) == expected, 'Settings source or producer evidence changed')
     source_composition(directory / 'source-proof', record['sourceProofSHA256'], record['sourceRunID'])
     binding = declared_binding(record['binding'])
-    phase('runtime download and pack validation')
+    phase('runtime and producer identity')
     artifact, retained = bind_runtime(binding['runID'], binding['sourceSHA'], binding['runtimeArtifactID'],
                                       binding['runtimeArtifactSHA256'], verifier=verify_signed_settings)
     require(retained == record['retainedRuntime'] and artifact == record['runtimeArtifact'], 'Original runtime or current harness changed')
@@ -201,6 +201,7 @@ def restore(directory, expected_sha, destination):
     phase('bpy corresponding-source acquisition')
     consume(destination / 'qualified-source', binding['sourceSHA'], payload / 'bpy-source-receipt.json')
     if (destination / 'qualified-source/bpy-source-consumer-reused.json').exists():
+        phase('bpy corresponding-source hash check')
         proof_path = destination / 'bpy-source-consumer-reused.json'
         record['sourceReuse'] = verify_reuse(destination / 'qualified-source', binding['sourceSHA'], proof_path)
         record['sourceReuseSHA256'] = digest(proof_path)

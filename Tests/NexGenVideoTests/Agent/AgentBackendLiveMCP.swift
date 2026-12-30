@@ -76,9 +76,11 @@ final class AgentBackendLiveMCP {
 
     private func register(_ sdk: Server, origin: MCPHTTPServer.SessionOrigin) async {
         let value = schema
-        let tool = Tool(name: value.name, description: value.description,
-            inputSchema: MCP20260728.WireValue.fromAny(value.inputSchema).mcpValue)
-        await sdk.withMethodHandler(ListTools.self) { _ in .init(tools: [tool]) }
+        let tool = Result<Tool, any Error> {
+            Tool(name: value.name, description: value.description,
+                inputSchema: try MCP20260728.WireValue.fromAny(value.inputSchema).mcpValue)
+        }
+        await sdk.withMethodHandler(ListTools.self) { _ in .init(tools: [try tool.get()]) }
         await sdk.withMethodHandler(CallTool.self) { [weak self] params in
             guard let self else { return ToolResult.error("Acceptance ended.").toMCPResult() }
             let args = ToolArgsBridge.argsFromMCP(params.arguments ?? [:])
@@ -96,8 +98,11 @@ final class AgentBackendLiveMCP {
                 "capabilities": .object(["tools": .object(["listChanged": .bool(false)])]), "ttlMs": .int(0), "cacheScope": .string("private")])
         case "tools/list":
             let value = schema
+            guard let inputSchema = try? MCP20260728.WireValue.fromAny(value.inputSchema) else {
+                return .error(status: 500, code: -32603, message: "The acceptance schema has no JSON form.")
+            }
             return .result(["tools": .array([.object(["name": .string(value.name), "description": .string(value.description),
-                "inputSchema": .fromAny(value.inputSchema)])]), "ttlMs": .int(0), "cacheScope": .string("private")])
+                "inputSchema": inputSchema])]), "ttlMs": .int(0), "cacheScope": .string("private")])
         case "tools/call":
             guard let name = request.params["name"]?.stringValue, let args = request.params["arguments"]?.objectValue,
                   request.params["inputResponses"] == nil, request.params["requestState"] == nil else {

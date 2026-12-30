@@ -523,7 +523,9 @@ final class ProductionVisualSourcesDriver {
                 throw GateBlocked("No unambiguous visible neighbour for native scrolling: " + id)
             }
             let clip = scroll.contentView, before = clip.bounds.minY
-            let amount = Int32(min(72, max(1, clip.visibleRect.height / 8)))
+            // A small list moves by all but its tallest visible row, so no step can skip a row.
+            let height = clip.visibleRect.height, rest = visible.map { height - $0.frame.height }.min() ?? 0
+            let amount = Int32(min(72, max(1, height / 8, rest)))
             let point = target.convertPoint(toScreen: clip.convert(wheelPoint, to: nil))
             try await postWheel(delta: forward ? -amount : amount,
                 at: CGPoint(x: point.x, y: screen.frame.maxY - point.y), in: target)
@@ -1579,8 +1581,8 @@ final class ProductionVisualSourcesDriver {
         try await selectMenu(id, path: path, context: false, in: target)
     }
 
-    func contextMenu(_ id: String, path: [String], in target: NSWindow) async throws {
-        try await selectMenu(id, path: path, context: true, in: target)
+    func contextMenu(_ id: String, path: [String], in target: NSWindow, preDown: (() -> Bool)? = nil) async throws {
+        try await selectMenu(id, path: path, context: true, in: target, preDown: preDown)
     }
 
     func contextMenu(path: [String], in target: NSWindow, open: @escaping () throws -> Void) async throws {
@@ -1602,6 +1604,7 @@ final class ProductionVisualSourcesDriver {
             settled = current
             try await refused(current, id) { try visible([id], in: target) }
             guard target.isKeyWindow, let view = probe(id, in: target) else { throw GateBlocked("No native context-menu target.") }
+            if let preDown, !preDown() { throw NativeAcceptancePointer.actionNotReady }
             let location = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
             for type in [NSEvent.EventType.rightMouseDown, .rightMouseUp] {
                 guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
@@ -1657,9 +1660,14 @@ final class ProductionVisualSourcesDriver {
                              read: read, scale: window.backingScaleFactor)
     }
 
-    func revealStoryboardMoment(_ control: String, shotID: String, orderedShots: [String], fingerprint: String) async throws {
+    /// The anchors of all Board tiles in reading order: every moment, or the shot itself while it has none.
+    static func storyboardTiles(_ shots: [StoryboardTimingV1.PlannedShot]) -> [String] {
+        shots.flatMap { shot in shot.moments.isEmpty ? ["storyboard.plan." + shot.id] : shot.moments.map { "storyboard.moment." + $0.id } }
+    }
+
+    func revealStoryboardMoment(_ control: String, momentID: String, tiles: [String], fingerprint: String) async throws {
         let contentID = "storyboard.board.content"
-        guard let targetIndex = orderedShots.firstIndex(of: shotID) else { throw GateBlocked("The target shot is absent from the saved Board.") }
+        guard let targetIndex = tiles.firstIndex(of: "storyboard.moment." + momentID) else { throw GateBlocked("The target moment is absent from the saved Board.") }
         let token = try NativeAcceptancePointer.claim()
         defer { NativeAcceptancePointer.release(token) }
         func current() -> Bool {
@@ -1667,7 +1675,7 @@ final class ProductionVisualSourcesDriver {
                 && (probe(contentID, in: window) as? AppRelaunchClickProbeView)?.acceptanceText == fingerprint
         }
         let deadline = ProcessInfo.processInfo.systemUptime + 60 * NativeAcceptancePatience.factor
-        var last: [String: Any] = ["shotID": shotID, "control": control, "expectedFingerprint": fingerprint]
+        var last: [String: Any] = ["momentID": momentID, "control": control, "expectedFingerprint": fingerprint]
         var windowSettle: [String: Any]?
         do {
             try await waitForPresentation(of: window, control: contentID, ready: current)
@@ -1678,27 +1686,27 @@ final class ProductionVisualSourcesDriver {
                 if let target = probe(control, in: window), target.enclosingScrollView === scroll { return }
                 let clip = scroll.contentView
                 let viewport = clip.bounds
-                func visibleShotsNow() -> [Int] {
+                func visibleTilesNow() -> [Int] {
                     let rows = self.views(document).compactMap { $0 as? AppRelaunchClickProbeView }.filter {
                         $0.enclosingScrollView === scroll && !$0.isHiddenOrHasHiddenAncestor
                             && $0.bounds.width > 0 && $0.bounds.height > 0 && $0.convert($0.bounds, to: clip).intersects(clip.visibleRect)
                     }
                     let ids = Set(rows.compactMap { $0.identifier?.rawValue })
-                    return orderedShots.indices.filter { ids.contains("storyboard.plan." + orderedShots[$0]) }
+                    return tiles.indices.filter { ids.contains(tiles[$0]) }
                 }
-                let visibleShots = visibleShotsNow()
-                last["visibleShots"] = visibleShots.map { orderedShots[$0] }
+                let visibleTiles = visibleTilesNow()
+                last["visibleTiles"] = visibleTiles.map { tiles[$0] }
                 last["viewport"] = rect(viewport)
-                if visibleShots.contains(targetIndex) {
-                    try await wait("sketch menu in visible shot " + shotID, seconds: 3) {
-                        current() && (self.probe(control, in: self.window) != nil || !visibleShotsNow().contains(targetIndex))
+                if visibleTiles.contains(targetIndex) {
+                    try await wait("sketch menu in visible moment " + momentID, seconds: 3) {
+                        current() && (self.probe(control, in: self.window) != nil || !visibleTilesNow().contains(targetIndex))
                     }
                     continue
                 }
-                guard let first = visibleShots.first, let final = visibleShots.last,
+                guard let first = visibleTiles.first, let final = visibleTiles.last,
                       targetIndex < first || targetIndex > final,
                       let wheelPoint = exposedWheelPoint(in: clip, scroll: scroll, root: root, window: window) else {
-                    throw GateBlocked("The saved shot cannot be located relative to the visible Board.")
+                    throw GateBlocked("The saved moment cannot be located relative to the visible Board.")
                 }
                 let forward = targetIndex > final
                 let amount = Int32(min(72, max(1, viewport.height / 6)))
@@ -1720,7 +1728,7 @@ final class ProductionVisualSourcesDriver {
                           marker.enclosingScrollView === scroll, scroll.contentView === clip, scroll.documentView === document else {
                         throw GateBlocked("The Board changed before wheel input.")
                     }
-                    guard self.probe(control, in: self.window) == nil, visibleShotsNow() == visibleShots,
+                    guard self.probe(control, in: self.window) == nil, visibleTilesNow() == visibleTiles,
                           clip.bounds == viewport, document.frame == documentFrame,
                           self.window.convertPoint(toScreen: clip.convert(wheelPoint, to: nil)) == point,
                           self.ownsWheel(at: wheelPoint, clip: clip, scroll: scroll, root: root, window: self.window) else { return false }
@@ -1734,7 +1742,7 @@ final class ProductionVisualSourcesDriver {
                 var geometry: [NSRect] = []
                 var since = 0.0
                 do {
-                    try await wait("native Board scroll towards " + shotID, seconds: 3) {
+                    try await wait("native Board scroll towards " + momentID, seconds: 3) {
                         guard current(), self.probe(contentID, in: self.window) === marker, scroll.contentView === clip,
                               scroll.documentView === document else { return false }
                         // The lazy Board re-anchors its coordinates as rows load, so a realized target counts as arrival.
@@ -1752,12 +1760,12 @@ final class ProductionVisualSourcesDriver {
                         "sameClip": scroll.contentView === clip, "sameDocument": scroll.documentView === document,
                         "documentBefore": rect(documentFrame), "documentAfter": rect(document.frame),
                         "targetInScroll": probe(control, in: window)?.enclosingScrollView === scroll,
-                        "visibleAfter": visibleShotsNow().map { orderedShots[$0] }]
+                        "visibleAfter": visibleTilesNow().map { tiles[$0] }]
                     last["stalledScroll"] = stalled
                     throw error
                 }
                 let arrived = probe(control, in: window)?.enclosingScrollView === scroll
-                try record("native Board scroll towards saved shot", fields: ["shotID": shotID, "control": control,
+                try record("native Board scroll towards saved moment", fields: ["momentID": momentID, "control": control,
                     "fingerprint": fingerprint, "delta": delta, "before": rect(viewport), "after": rect(clip.bounds),
                     "ended": delivery.ended, "arrived": arrived,
                     "documentBefore": rect(documentFrame), "documentAfter": rect(document.frame),
@@ -1966,8 +1974,8 @@ final class ProductionVisualSourcesDriver {
         let scenario = environment["NGV_FILE_DIALOG_TEST_CASE"]
         // The owner films run as sections, each with its own scenario "<case>.<section>".
         let section = ["corefilmreview.", "filmreview.", "performance."].contains { scenario?.hasPrefix($0) == true }
-        guard ["musicvideo-intake", "private-audio", "bpy", "bpy-storage-isolation", "analysis", "appnle",
-               "frames", "genericnle", "hoststates", "performanceroles", "settings"].contains(scenario ?? "") || section else {
+        guard ["musicvideo-intake", "private-audio", "bpy", "bpy-storage-isolation", "aienhanced", "analysis", "animatedstill", "appnle",
+               "framecontinuation", "frames", "genericnle", "hoststates", "medialibrary", "nativeextension", "performanceroles", "settings"].contains(scenario ?? "") || section else {
             throw GateBlocked("Unknown native dialog test case.")
         }
         let root = URL(fileURLWithPath: directory, isDirectory: true)
@@ -2483,6 +2491,7 @@ final class NativePointerPoster: @unchecked Sendable {
     private let window: Int
     private let tag: Int64
     private let windowBounds: CGRect
+    private let windowFrame: NSRect
     private let deliver: @Sendable (CGEvent) -> Void
     private let lock = NSLock()
     private var cancelled = false
@@ -2499,11 +2508,11 @@ final class NativePointerPoster: @unchecked Sendable {
     }
 
     init(source: CGEventSource, down: CGEvent, up: CGEvent, point: CGPoint, window: Int,
-         windowBounds: CGRect, screenPoint: NSPoint, tag: Int64,
+         windowBounds: CGRect, windowFrame: NSRect, screenPoint: NSPoint, tag: Int64,
          hoverObservation: NativeAcceptancePointer.HoverObservation? = nil,
          deliver: @escaping @Sendable (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }) {
         self.source = source; self.down = down; self.up = up; self.point = point; self.window = window; self.tag = tag
-        self.windowBounds = windowBounds; self.deliver = deliver
+        self.windowBounds = windowBounds; self.windowFrame = windowFrame; self.deliver = deliver
         self.screenPoint = screenPoint
         self.hoverObservation = hoverObservation
     }
@@ -2573,6 +2582,11 @@ final class NativePointerPoster: @unchecked Sendable {
               abs(actual.x - point.x) < 0.5, abs(actual.y - point.y) < 0.5 else {
             put("error", "The system pointer or button changed before Down.")
             put("buttonReleased", !CGEventSource.buttonState(.combinedSessionState, button: .left))
+            return false
+        }
+        // The window-server bounds tolerate a one-point rim, AppKit's own frame does not.
+        guard NSApp.window(withWindowNumber: window)?.frame == windowFrame else {
+            put("error", "The original native window changed before Down.")
             return false
         }
         hoverObservation?.finishBeforeDown()
@@ -2792,6 +2806,11 @@ enum NativeAcceptancePointer {
                 "windowHitTest": windowHitTest, "coveringWindows": covers,
                 "buttonDown": CGEventSource.buttonState(.combinedSessionState, button: .left)]
         }
+        func observeCover(_ cover: Int) {
+            guard covers.last?["number"] as? Int != cover else { return }
+            let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+            covers.append(windowObservation(cover, windows: rows))
+        }
         func checkWindow(at point: CGPoint, afterHover: Bool = false) throws -> Int? {
             let global = NSPoint(x: point.x, y: screen.frame.maxY - point.y)
             let local = root.convert(window.convertPoint(fromScreen: global), from: nil)
@@ -2806,6 +2825,7 @@ enum NativeAcceptancePointer {
                 "buttonReleased": !CGEventSource.buttonState(.combinedSessionState, button: .left)]
             if windowChecks.values.allSatisfy({ $0 }) { return nil }
             if afterHover && windowChecks.filter({ !$0.value }) == ["frontmostAtPoint": false] { return windowAtPoint }
+            if windowAtPoint != number { observeCover(windowAtPoint) }
             throw GateBlocked("The owned native pointer window changed before movement.")
         }
         do {
@@ -2846,11 +2866,7 @@ enum NativeAcceptancePointer {
             // A transient window can cover the point just after the original button received its tagged hover.
             let deadline = ProcessInfo.processInfo.systemUptime + seconds
             while let cover = try checkWindow(at: location, afterHover: hover != nil) {
-                if covers.last?["number"] as? Int != cover {
-                    let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                         kCGNullWindowID) as? [[String: Any]] ?? []
-                    covers.append(windowObservation(cover, windows: rows))
-                }
+                observeCover(cover)
                 guard let hover, hover.tag == tag, hover.valid, delivery.matched,
                       NativePointerPoster.buttonDragScrollCounts() == delivery.counts,
                       ProcessInfo.processInfo.systemUptime < deadline else {
@@ -3614,7 +3630,7 @@ enum NativeAcceptancePointer {
         }
         let poster = NativePointerPoster(source: source, down: down, up: up, point: original.quartzPoint,
                                          window: window.windowNumber, windowBounds: original.cgFrame,
-                                         screenPoint: original.screenPoint, tag: tag,
+                                         windowFrame: original.windowFrame, screenPoint: original.screenPoint, tag: tag,
                                          hoverObservation: hover?.observation)
         let delivery = Delivery(), number = window.windowNumber, point = original.point
         let acceptedMoves = window.acceptsMouseMovedEvents
@@ -3814,12 +3830,12 @@ enum NativeAcceptancePointer {
             }
             if let refusal = delivery.refusedDown {
                 // The monitor swallows the refused Down and its Up, so the app receives no button input. Once the Up was
-                // swallowed too, a control that only moved within this window, without hover, is approached again.
+                // swallowed too, a control that only moved within this window is approached again, after a hover only an uninterrupted one.
                 let upDeadline = ProcessInfo.processInfo.systemUptime + 0.5 * NativeAcceptancePatience.factor
                 while !delivery.refusedUp && ProcessInfo.processInfo.systemUptime < upDeadline { await pause() }
                 let comparisons = refusal["comparisons"] as? [String: Bool]
                 // The same control, hit, editor, role, hosting and clip views, with only its geometry changed.
-                if hover == nil, delivery.refusedUp, !delivery.up, comparisons?["probeInWindow"] == true,
+                if hover?.observation.valid ?? true, delivery.refusedUp, !delivery.up, comparisons?["probeInWindow"] == true,
                    comparisons?["probeFrame"] == false, !CGEventSource.buttonState(.combinedSessionState, button: .left),
                    let next = try? resample(), onlyGeometryChanged(original, next) {
                     throw MovedBeforeDown(stage: "Down dispatch")

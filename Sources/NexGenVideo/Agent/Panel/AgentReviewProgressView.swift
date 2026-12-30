@@ -1,6 +1,8 @@
 import SwiftUI
 
 struct AgentReviewProgressView: View {
+    /// The surface is reading the render inputs, which holds the project like any other running action.
+    var readingInputs = false
     @Environment(EditorViewModel.self) private var editor
     @State private var failure: String?
     @State private var preparing = false
@@ -13,10 +15,14 @@ struct AgentReviewProgressView: View {
         if editor.projectState?.nextPhaseName != "render_review" {
             return "Review inputs during the Render Review phase."
         }
-        if editor.pipelinePhaseRunCoordinator.hasRunningJobs {
-            return "Wait for the current production action to finish."
-        }
-        return nil
+        return Self.busyReason(readingInputs: readingInputs, hasRunningJobs: editor.pipelinePhaseRunCoordinator.hasRunningJobs)
+    }
+
+    static let readingInputsText = String(localized: "Reading current render inputs…")
+
+    static func busyReason(readingInputs: Bool, hasRunningJobs: Bool) -> String? {
+        if readingInputs { return readingInputsText }
+        return hasRunningJobs ? "Wait for the current production action to finish." : nil
     }
 
     var body: some View {
@@ -65,6 +71,9 @@ struct AgentReviewProgressView: View {
                     .disabled(unavailableReason != nil)
                     .reviewAcceptanceProbe("render-review.agent.approve", state: unavailableReason == nil,
                         text: run.proposal?.isResume == true ? "Resume review" : "Start review")
+                    if run.proposal?.isResume == true {
+                        newReviewButton(run, unavailableReason: unavailableReason)
+                    }
                     Button("Not now") { Task { await run.cancel() } }
                         .buttonStyle(.capsule(.secondary, size: .regular))
                         .reviewAcceptanceProbe("render-review.agent.decline")
@@ -87,19 +96,7 @@ struct AgentReviewProgressView: View {
                     .disabled(unavailableReason != nil)
                     .reviewAcceptanceProbe("render-review.agent.prepare", state: unavailableReason == nil)
                     if run.state == .interrupted || run.state == .failed {
-                        Button("Prepare a new review") {
-                            guard reviewActionUnavailableReason == nil else { return }
-                            preparing = true; failure = nil
-                            Task { @MainActor in
-                                defer { preparing = false }
-                                do { try await run.prepareNewReview(editor: editor) }
-                                catch { failure = error.localizedDescription }
-                            }
-                        }
-                        .buttonStyle(.capsule(.secondary, size: .regular))
-                        .disabled(unavailableReason != nil)
-                        .help("Prepare every page again with the selected backend and model. Usage requires a new approval; earlier receipts remain saved.")
-                        .reviewAcceptanceProbe("render-review.agent.restart", state: unavailableReason == nil)
+                        newReviewButton(run, unavailableReason: unavailableReason)
                     }
                 }
             }
@@ -110,5 +107,21 @@ struct AgentReviewProgressView: View {
         .background(AppTheme.Background.raisedColor)
         .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.md))
         .reviewAcceptanceProbe("render-review.agent.state", text: run.currentStage)
+    }
+
+    private func newReviewButton(_ run: PipelineRenderReviewRun, unavailableReason: String?) -> some View {
+        Button("Prepare a new review") {
+            guard reviewActionUnavailableReason == nil else { return }
+            preparing = true; failure = nil
+            Task { @MainActor in
+                defer { preparing = false }
+                do { try await run.prepareNewReview(editor: editor) }
+                catch { failure = error.localizedDescription }
+            }
+        }
+        .buttonStyle(.capsule(.secondary, size: .regular))
+        .disabled(unavailableReason != nil)
+        .help("Prepare every page again with the selected backend and model. Usage requires a new approval; earlier receipts remain saved.")
+        .reviewAcceptanceProbe("render-review.agent.restart", state: unavailableReason == nil)
     }
 }

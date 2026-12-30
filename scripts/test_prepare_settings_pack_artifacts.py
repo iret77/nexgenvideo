@@ -18,37 +18,39 @@ def pack(version, contract, schema=SCHEMA):
             "minAppVersion": "0.8.0", "migratesFrom": ["musicvideo/2.0.0"], "engineContract": contract}
 
 
-def asset(version):
-    return {"id": 12, "name": f"musicvideo-{version}.ngvpack.zip"}
+def entry(version, contract):
+    value = {"id": "musicvideo", "version": version, "engineContract": contract}
+    return {key: item for key, item in value.items() if item is not None}
 
 
 class PublishedPackSelectionTests(unittest.TestCase):
     target = pack("0.7.6", 14)
 
-    def select(self, published):
-        """`published` maps each version to its engine contract."""
-        release = {"tag_name": "plugins", "assets": [asset(version) for version in published] + [{"name": "catalog.json"}]}
-        accepted, refused = preparer.select_published(
-            preparer.older_assets(release, self.target["version"]), self.target, 14,
-            lambda item: pack(item["name"].split("-")[1].removesuffix(".ngvpack.zip"), published[
-                item["name"].split("-")[1].removesuffix(".ngvpack.zip")]))
-        return accepted and accepted[1]["version"], refused[1]["version"]
+    def select(self, *published):
+        catalog = {"schema": "plugins/v2", "plugins": [{"id": "documentary", "version": "0.7.5"}, *(entry(*row) for row in published)]}
+        accepted, refused = preparer.select_published(preparer.older_entries(catalog, self.target["version"]), self.target, 14)
+        return accepted and accepted["version"], refused["version"]
 
     def test_the_newest_accepted_pack_is_the_baseline_and_the_newest_older_contract_is_refused(self):
-        self.assertEqual(self.select({"0.7.1": 13, "0.7.4": 14, "0.7.10": 14, "0.7.5": 14, "0.7.2": 13}), ("0.7.5", "0.7.2"))
+        self.assertEqual(self.select(("0.7.1", 13), ("0.7.4", 14), ("0.7.10", 14), ("0.7.5", 14), ("0.7.2", 13)), ("0.7.5", "0.7.2"))
+        # A later version with an older contract hides no accepted one below it.
+        self.assertEqual(self.select(("0.7.5", 13), ("0.7.4", 14)), ("0.7.4", "0.7.5"))
 
     def test_without_an_accepted_pack_there_is_no_published_baseline(self):
-        self.assertEqual(self.select({"0.5.8": 9, "0.7.2": 13, "0.7.6": 14}), (None, "0.7.2"))
+        self.assertEqual(self.select(("0.5.8", None), ("0.6.0", None), ("0.7.6", 14)), (None, "0.6.0"))
 
     def test_the_refusal_case_cannot_be_skipped(self):
         with self.assertRaises(ValueError):
-            self.select({"0.7.5": 14})
+            self.select(("0.7.5", 14))
 
-    def test_a_foreign_release_or_mislabelled_pack_fails(self):
+    def test_an_ambiguous_or_unsupported_catalog_fails(self):
+        for rows in ((("0.7.2", 13), ("0.7.2", 14)), (("0.7.2", 13), ("0.7.5", 15))):
+            with self.subTest(rows=rows), self.assertRaises(ValueError):
+                self.select(*rows)
         with self.assertRaises(ValueError):
-            preparer.older_assets({"tag_name": "other", "assets": []}, "0.7.6")
+            preparer.older_entries({"schema": "plugins/v3", "plugins": []}, "0.7.6")
         with self.assertRaises(ValueError):
-            preparer.select_published([asset("0.7.5")], self.target, 14, lambda _: pack("0.7.4", 13))
+            preparer.release_asset({"tag_name": "other", "assets": [{"name": "catalog.json"}]}, "catalog.json")
 
 
 class BuiltBaselineTests(unittest.TestCase):
@@ -89,13 +91,17 @@ class PreparationTests(unittest.TestCase):
             bundle.writestr("musicvideo.ngvpack/Contents/Info.plist", plistlib.dumps(info))
         return path
 
-    def prepare(self, published, built=None):
+    def prepare(self, published, built=None, unlisted=(), listed=None):
         channel = self.root / "channel"
         channel.mkdir()
-        assets = []
-        for number, (version, contract) in enumerate(published.items(), 1):
-            path = self.archive(channel / asset(version)["name"], version, contract)
-            assets.append({"id": number, "name": path.name, "digest": "sha256:" + preparer.digest(path)})
+        rows = []
+        for version, contract in published.items():
+            path = self.archive(channel / f"musicvideo-{version}.ngvpack.zip", version, contract)
+            if version not in unlisted:
+                rows.append({**entry(version, contract), "sha256": preparer.digest(path), **(listed or {}).get(version, {})})
+        (channel / "catalog.json").write_text(json.dumps({"schema": "plugins/v2", "plugins": rows}))
+        assets = [{"id": number, "name": path.name, "digest": "sha256:" + preparer.digest(path)}
+                  for number, path in enumerate(sorted(channel.iterdir()), 1)]
         bundles = {}
         for name, version in (("current", self.source["version"]), ("built", built or lower_version(self.source["version"]))):
             (self.root / name).mkdir()
@@ -137,6 +143,17 @@ class PreparationTests(unittest.TestCase):
         self.assertEqual((versions["baseline"], versions["refused"]), ("0.7.3", "0.7.2"))
         self.assertEqual((evidence["baselineOrigin"], evidence["publishedBaseline"]["assetName"]),
                          ("published", "musicvideo-0.7.3.ngvpack.zip"))
+
+    def test_an_uploaded_pack_the_catalog_does_not_name_is_not_published(self):
+        evidence, versions = self.prepare({"0.7.2": self.contract - 1, "0.7.3": self.contract}, unlisted=("0.7.3",))
+        self.assertEqual((evidence["baselineOrigin"], versions["refused"]), ("built from source", "0.7.2"))
+
+    def test_a_pack_that_differs_from_its_catalog_entry_fails(self):
+        for listed in ({"sha256": "0" * 64}, {"engineContract": self.contract - 3}):
+            with self.subTest(listed=listed), self.assertRaisesRegex(ValueError, "disagree"):
+                self.prepare({"0.7.2": self.contract - 1}, listed={"0.7.2": listed})
+            self.root = self.root / "next"
+            self.root.mkdir()
 
     def test_a_built_baseline_of_another_version_fails(self):
         with self.assertRaises(ValueError):

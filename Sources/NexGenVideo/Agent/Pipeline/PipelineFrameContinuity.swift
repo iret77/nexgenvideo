@@ -180,7 +180,7 @@ enum PipelineFrameContinuity {
             requirementIDs: ["earlier-frame-" + frame.shotID + "-" + frame.role], isRequired: false, priority: priority)
     }
 
-    /// The active frame of a shot when its evidence is current and it passes the per-frame checks of Frames approval.
+    /// The active frame of a shot when its evidence is current and it passes the per-frame checks of Frames approval, provenance included.
     static func approvedFrame(shotID: String, role: String, projection: ProductionPlanProjectionV1, dataRoot: URL) -> ApprovedFrame? {
         guard projection.shots.contains(where: { $0.id == shotID }), projection.requiredFrameRoles(for: shotID).contains(role) else { return nil }
         do {
@@ -188,6 +188,7 @@ enum PipelineFrameContinuity {
             let audit = try ProductionPlanFramesV1.requireApprovableFrame(shotID: shotID, role: role, path: frame.path,
                 style: ProductionStyleStoreV1.load(dataRoot: dataRoot), dataRoot: dataRoot)
             try FrameAuditExpectations.requireCurrent(audit, dataRoot: dataRoot)
+            try ProductionPlanFramesV1.requireProvenance(shotID: shotID, path: frame.path, sha256: audit.renderSha256, dataRoot: dataRoot)
             return .init(shotID: shotID, role: role, path: frame.path, sha256: audit.renderSha256)
         } catch { return nil }
     }

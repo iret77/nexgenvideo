@@ -61,11 +61,18 @@ enum MusicSourcePreparation {
         var reference: MediaAsset?
         var sourceFence: PipelineNativeTakeSourceFence.Snapshot?
         var boundSources: [ExportQueue.SourceBinding.Media] = []
+        var staleSource: (@MainActor @Sendable () -> String?)?
         if music.mode == .videoToMusic {
             guard home != nil else { throw GenerationRequestError.storage("Save the project before preparing timeline music.") }
             guard timeline.fps > 0, containsVisualContent(timeline, in: music.source),
                   music.spanSeconds == Double(music.source.frameCount) / Double(timeline.fps) else {
                 throw GenerationRequestError.optionsInvalid("Choose a timeline range containing visible video before preparing music.")
+            }
+            let frames = music.source.startFrame..<(music.source.startFrame + music.source.frameCount)
+            let picture = TimelineRangeSource.Picture(of: frames, editor: editor)
+            staleSource = { [weak editor] in
+                guard let editor else { return nil }
+                return TimelineRangeSource.Picture(of: frames, editor: editor) == picture ? nil : TimelineRangeSource.staleText
             }
             var visual = timeline
             visual.tracks = timeline.tracks.filter { !$0.hidden && $0.type != .audio }.map { track in
@@ -151,8 +158,9 @@ enum MusicSourcePreparation {
                 return nil
             } catch { return error.localizedDescription }
         }
-        let submission = AudioGenerationSubmission.make(genInput: input, model: music.model, params: params,
+        var submission = AudioGenerationSubmission.make(genInput: input, model: music.model, params: params,
             name: music.name ?? music.model.displayName, references: reference.map { [$0] } ?? [])
+        submission.staleSource = staleSource
         return Prepared(submission: submission, preflight: preflight)
     }
 

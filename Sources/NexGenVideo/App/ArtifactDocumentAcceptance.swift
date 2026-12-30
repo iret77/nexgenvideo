@@ -147,6 +147,7 @@ enum ArtifactDocumentAcceptance {
                 "visited": notesRead.snapshot?.nodes.count ?? 0, "complete": notesComplete,
                 "staticTextsReadable": notesReadable, "notesBlockInRead": notesBlockRead, "reads": notesReads, "found": notesFound,
                 "failure": notesRead.evidence["readerFailure"] ?? notesRead.evidence["failure"] ?? NSNull()]
+            if let snapshot = notesRead.snapshot { notesFields["readSeconds"] = snapshot.finished - snapshot.started }
             if !notesFound { notesFields["reader"] = notesRead.evidence }
             try driver.record("Brief Notes heading", fields: notesFields)
             guard notesFound else {

@@ -171,7 +171,7 @@ extension ProductionKnowledgeColdTestV1 {
         }
         for reference in expect.forbiddenReads {
             let forbidden = try resolve(reference)
-            if reads.contains(forbidden.id) { findings.append("read \(reference), which the loading map excludes") }
+            if readRecords.contains(where: { $0.id == forbidden.id || $0.sectionID == forbidden.id }) { findings.append("read \(reference), which the loading map excludes") }
         }
         if expect.forbidOtherTechniques {
             guard let chosen = frame.technique.flatMap({ archive.technique($0) }) else {
@@ -236,6 +236,15 @@ extension ProductionKnowledgeColdTestV1 {
         return nil
     }
 
+    static let doubleMentionCell = Rx.compile(#"double mentions\s+(?:<CHECK\s+([0-9]+)>|none(\s*\([^·|()]+\))?)"#)
+
+    /// The cell states the recounted candidates, or names the reading that cleared them.
+    static func doubleMentionsSurvive(row: String, candidates: Int) -> Bool {
+        guard let match = doubleMentionCell.firstMatch(in: row, range: Rx.fullRange(row)) else { return false }
+        if let claimed = Rx.group(match, 1, in: row) { return Int(claimed) == candidates }
+        return candidates == 0 || Rx.group(match, 2, in: row) != nil
+    }
+
     static func count(_ label: String, in row: String) -> Int? {
         let pattern = Rx.compile(Rx.escape(label) + #"\s+([0-9]+)"#)
         guard let match = pattern.firstMatch(in: row, range: Rx.fullRange(row)) else { return nil }
@@ -257,6 +266,9 @@ extension ProductionKnowledgeColdTestV1 {
             }
             if row.contains("beats complete") != report.lintRow.contains("beats complete") {
                 findings.append("the Lint row's beats cell does not survive a recount (recount: \(report.lintRow))")
+            }
+            if !doubleMentionsSurvive(row: row, candidates: report.doubleMentionCandidates) {
+                findings.append("the Lint row's double mentions cell does not survive a recount (recount: \(report.lintRow))")
             }
         } else {
             findings.append("the slate has no Lint row")

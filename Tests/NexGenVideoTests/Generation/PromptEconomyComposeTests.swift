@@ -231,6 +231,45 @@ struct PromptEconomyComposeTests {
         }
     }
 
+    @Test("a Production Design camera reaches a free compile only through a matching camera steering entry")
+    func productionDesignCameraNeedsSteering() async throws {
+        let home = try Self.project(technique: .blockStructure)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = try #require(DataRootResolver.dataRoot(of: home))
+        let store = YAMLArtifactStore(dataRoot: root)
+        try store.save(try Brief(project: "economy-test", generated: "2026-10-17", mission: .demo,
+            targetPlatform: "web", aspectRatio: .landscape16x9, projectMode: "beat", conceptType: .abstract,
+            visualMedium: .liveActionRealistic, figures: .none, lyricsIntegration: .ignored), to: PipelineLayout.briefFile)
+        let camera = "A slow continuous dolly approaches the subject"
+        try ProductionStyleStoreV1.write(
+            design: try ProductionDesign(project: "economy-test", generated: "2026-10-17", generator: "test",
+                                         visualMedium: .liveActionRealistic, colorScript: ["opening": "amber"]),
+            selection: .init(directorID: "director-wes-anderson-symmetry-deadpan",
+                             overrides: [.init(dimension: .camera, value: camera, reason: "The approach replaces the static setup.")]),
+            clearStyle: false, dataRoot: root)
+        try store.save(Gates(project: "economy-test", gates: ["production_design": Gate(approved: true)]), to: PipelineLayout.gatesFile)
+
+        func free(_ model: String, _ line: String?) async throws -> PromptComposer.Composition {
+            try await PromptComposer.compose(intent: "the performer raises one hand", modality: .video, modelId: model,
+                projectDir: home, steering: line.map {
+                    [PromptSteeringV1(axis: .camera, reason: .deliberateLook, basis: "Production Design sets the approach.", camera: $0)]
+                } ?? [])
+        }
+        let seedance = try await free("fal/seedance-2.0", nil)
+        #expect(!seedance.text.localizedCaseInsensitiveContains("dolly"))
+        let steered = try await free("fal/seedance-2.0", camera)
+        #expect(steered.text.localizedCaseInsensitiveContains("dolly"))
+        for (model, line, expected) in [("fal-ai/veo3.1/fast", nil, "VEO_CAMERA_NOT_APPROVED"),
+                                        ("fal/seedance-2.0", "The camera holds still", "PROJECT_STYLE_CONFLICT")] as [(String, String?, String)] {
+            do {
+                _ = try await free(model, line)
+                Issue.record("a free compile ignored the camera of Production Design")
+            } catch let PromptComposer.ComposeError.lintBlocked(code, _) {
+                #expect(code == expected)
+            }
+        }
+    }
+
     @Test("a free 3.6.0 compile states a camera only from one camera steering entry, recorded with the prompt")
     func freeCompileCameraSteering() async throws {
         let home = try Self.project(technique: .blockStructure)

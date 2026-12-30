@@ -12,6 +12,12 @@ def validate(native, directory):
         if len(paused) != 1 or len(continued) != 1:
             return False
         paused, continued = paused[0], continued[0]
+        keyboard = states(interactions, "batch picture by keyboard")
+        if (len(keyboard) != 1 or keyboard[0].get("assetID") != continued["assetID"]
+            or keyboard[0].get("openedWith") != ["click", "return", "space"]
+            or keyboard[0].get("focusReturned") is not True or keyboard[0].get("tabAndBack") is not True
+            or not isinstance(keyboard[0].get("spokenLabel"), str)):
+            return False
         batch_id = paused["batchID"]
         prefix = "batch-busy-evidence/"
         before_bytes = read(directory, prefix + "journal-approved.json")
@@ -41,6 +47,8 @@ def validate(native, directory):
             or len(batch["payload"]["items"]) != 1 or after["revision"] <= before["revision"]):
             return False
         queued, complete, item = before["executions"][0], after["executions"][0], batch["payload"]["items"][0]
+        if not item.get("purpose") or item["purpose"] not in keyboard[0]["spokenLabel"]:
+            return False
         if (queued["state"] != "queued" or queued["itemID"] != item["id"]
             or queued.get("transactionID") is not None or queued.get("providerRequestID") is not None
             or queued["outputAssetIDs"] != [] or complete["itemID"] != item["id"]

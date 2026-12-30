@@ -25,6 +25,15 @@ struct PhaseApprovalReadinessTests {
         snapshot.verdict(phase: phase, rewind: rewind, root: root, revision: revision)
     }
 
+    @Test("A block names the decision the user still owes")
+    func blockNamesTheOpenDecision() {
+        let named = incomplete.naming(openDecision: "Does the mouse return?")
+        #expect(named.userMessage == "Still to decide: Does the mouse return?")
+        #expect(named.blocker == incomplete.blocker)
+        #expect(incomplete.naming(openDecision: nil) == incomplete)
+        #expect(NativeGateApprovalReadiness.ready.naming(openDecision: "Does the mouse return?") == .ready)
+    }
+
     @Test("An unsettled shared check is never ready")
     func unsettledCheckIsChecking() {
         #expect(verdict(snapshot(refreshing: true)) == .checking)
@@ -287,8 +296,12 @@ struct PhaseApprovalReadinessTests {
 
         model.refresh(phase: "render_review", editor: editor)
         #expect(model.mutation == .checking && model.documentMissing)
+        #expect(model.expectsStart(of: "render_review") && !model.expectsStart(of: "project_init"))
+        try await settle(model)
+        #expect(!model.expectsStart(of: "render_review"), "After the check the phase's own status sets the height.")
         model.refresh(phase: "project_init", editor: editor)
         #expect(model.mutation == .checking && !model.documentMissing)
+        #expect(!model.expectsStart(of: "project_init"))
 
         model.reset()
         try await settle(model)

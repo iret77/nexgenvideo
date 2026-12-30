@@ -216,7 +216,7 @@ extension ToolExecutor {
                 editor: editor
             )
             editor.agentService.holdOneTimeModelJobs(oneTimeJobs, forBatch: batch.id)
-            return presented
+            return presented.adding(readingTasks: collector.readingTasks)
         } catch {
             // Preparation aborted: no entry ran, so every reserved one-time choice stays for the retry.
             for job in oneTimeJobs.values { editor.agentService.finishOneTimeModelJob(job, succeeded: false) }

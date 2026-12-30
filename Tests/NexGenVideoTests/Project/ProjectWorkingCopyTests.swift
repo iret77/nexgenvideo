@@ -715,7 +715,10 @@ struct ProjectWorkingCopyTests {
             projectSchema: pack.name + "/1.0.0", manifest: .init(contractID: "upgrade.pipeline.v1", packID: pack.name,
                 resourceRoot: "Upgrade", hardStepsManifestID: "hardsteps/1.0", display: .init(title: "Upgrade"), phases: []),
             hardSteps: .empty, resourceRoot: pkg, phases: []))
-        defer { PhaseContractStore.remove(packID: pack.name) }
+        defer {
+            PhaseContractStore.remove(packID: pack.name)
+            PackCatalog.remove(named: pack.name)
+        }
         func binding(_ version: String) throws -> ProjectPackBinding {
             try #require(ProjectPackBinding(id: pack.name, version: version, projectSchema: pack.name + "/1.0.0"))
         }
@@ -838,6 +841,7 @@ struct ProjectWorkingCopyTests {
             try editor.pipelineAgentHarness.guardPhaseWork(
                 phase: "project_init",
                 dataRoot: dataRoot,
+                declaredBinding: editor.declaredPluginBinding,
                 declaredProductionContract: editor.declaredProductionContract
             )
         }
@@ -1195,6 +1199,7 @@ struct ProjectWorkingCopyTests {
         ("pipeline/shotlist/v1.v6.yaml", "schema: shotlist/v6\n"),
         ("ngv.json", #"{"productionContract":{"id":"core.production.v2","version":"2.1.0"}}"#),
         ("media.json", #"{"version":99,"entries":[],"folders":[],"laterField":"kept"}"#),
+        ("pipeline/production-knowledge-pin.json", #"{"revision":"99.0.0"}"#),
     ])
     func newerProjectStaysUnchanged(path: String, contents: String) async throws {
         let pkg = try tempPackage()
@@ -1572,7 +1577,55 @@ struct ProjectWorkingCopyTests {
             try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("schema: \(schema)\n".utf8).write(to: file)
         }
+        for revision in ProductionKnowledgeRevisionV1.allCases {
+            try JSONEncoder().encode(ProductionKnowledgePinV1(revision: revision))
+                .write(to: pipeline.appendingPathComponent(ProductionKnowledgePinV1.filename))
+            try ProjectWorkingCopy.requireSupportedVersion(pkg)
+        }
+        try Data("damaged".utf8).write(to: pipeline.appendingPathComponent(ProductionKnowledgePinV1.filename))
         try ProjectWorkingCopy.requireSupportedVersion(pkg)
+    }
+
+    @Test("a save is refused when a newer app wrote into the open copy", arguments: [
+        ("pipeline/brief.yaml", "schema: brief/v9\n"),
+        ("media.json", #"{"version":99,"entries":[],"folders":[],"laterField":"kept"}"#),
+    ])
+    @MainActor func newerFilesInTheOpenCopyAreNeverSaved(path: String, contents: String) async throws {
+        let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        let pkg = try Fixtures.prepareProjectPackage(at: directory.appendingPathComponent("Open.ngv"))
+        _ = try ProjectScaffold.initProject(home: pkg, name: "Open", mode: .generic)
+        try ProjectPluginSettings.setProductionContract(.current, projectURL: pkg)
+        let document = try await VideoProject.load(from: pkg, agentService: AgentService(refreshBackendStatusOnInit: false))
+        document.makeWindowControllers()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let working = try #require(document.editorViewModel.workingRoot)
+        let file = working.appendingPathComponent(path)
+        try Data(contents.utf8).write(to: file)
+        let before = try packageFiles(pkg)
+
+        let error: (any Error)? = await withCheckedContinuation { continuation in
+            document.save(to: pkg, ofType: VideoProject.typeIdentifier, for: .saveOperation) { continuation.resume(returning: $0) }
+        }
+        #expect(error != nil)
+        #expect(try packageFiles(pkg) == before)
+        #expect(try Data(contentsOf: file) == Data(contents.utf8))
+
+        await document.editorViewModel.refreshEngineState()
+        #expect(document.editorViewModel.workingCopyWriteBlockReason?.contains("Update NexGenVideo") == true)
+    }
+
+    @Test("a project that lost its project file but keeps production files is refused and stays unchanged")
+    func refusesProductionWithoutProjectFile() async throws {
+        let pkg = try tempPackage(pipelineName: nil)
+        defer { try? FileManager.default.removeItem(at: pkg) }
+        try ProjectPluginSettings.setActivePlugin(nil, projectURL: pkg)
+        let pipeline = pkg.appendingPathComponent(DataRootResolver.pipelineDirname)
+        try FileManager.default.createDirectory(at: pipeline.appendingPathComponent("delivery"), withIntermediateDirectories: true)
+        try ProjectPluginSettings.validateProductionContractForOpen(projectURL: pkg)
+        try Data("project: demo\n".utf8).write(to: pipeline.appendingPathComponent(PipelineLayout.gatesFile))
+        let before = try packageFiles(pkg)
+        await #expect(throws: UnsupportedProductionError.self) { _ = try await VideoProject.load(from: pkg) }
+        #expect(try packageFiles(pkg) == before)
     }
 
     private func packageFiles(_ package: URL) throws -> [String: Data] {

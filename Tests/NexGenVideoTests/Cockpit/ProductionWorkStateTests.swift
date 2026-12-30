@@ -107,12 +107,12 @@ struct ProductionWorkStateTests {
     }
 
     @Test("After a completed tool the running phase's step is the next step, never finished")
-    func toolCompletionWhileRunning() throws {
-        let success = try #require(AgentActivityEvent.toolCompletionLabel(tool: "mcp__nexgen__list_models",
-            failed: false, continuesTurn: true))
+    func toolCompletionWhileRunning() {
         let started = Date(timeIntervalSince1970: 1_000)
-        let events = AgentActivityEvent.appending(.init(at: started, label: success),
-            to: [AgentActivityEvent(at: started, label: "Listing generation models")])
+        let tool = "mcp__nexgen__list_models"
+        let events = AgentActivityEvent.completingCall(id: "models", tool: tool, failed: false, continuesTurn: true,
+            detail: nil, at: started, in: AgentActivityEvent.startingCall(id: "models", tool: tool, inputJSON: "{}",
+                at: started, in: []))
         let work = PhaseWorkActivity.resolve(phase: "brief", hostRun: nil, agentTaskPhase: "brief",
             agentEvents: events, agentStartedAt: started)
         #expect(work?.step == "Planning the next step")

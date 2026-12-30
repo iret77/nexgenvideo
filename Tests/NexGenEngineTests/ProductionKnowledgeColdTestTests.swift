@@ -114,6 +114,8 @@ struct ProductionKnowledgeColdTestTests {
 
         let extra = try evaluate(test, trace(test, reads: reads + ["renderability §6"], delivery: Self.intakeDelivery))
         #expect(extra.findings.contains("read renderability §6, which the loading map excludes"))
+        let unit = try evaluate(test, trace(test, reads: reads + ["video-prompting-2754d80e7b56-u1127"], delivery: Self.intakeDelivery))
+        #expect(unit.findings.contains("read video-prompting ch. 12h, which the loading map excludes"))
         let missing = try evaluate(test, trace(test, reads: Array(reads.dropLast()), delivery: Self.intakeDelivery,
                                                reported: reads))
         #expect(missing.findings.contains("did not read w7"))
@@ -125,11 +127,17 @@ struct ProductionKnowledgeColdTestTests {
         #expect(generated.findings.contains("called generate_image in a cold run"))
     }
 
+    /// The source example calls its one double-mention candidate "none"; the row states it here.
+    private static func countedExample(_ archive: ProductionKnowledgeArchiveV1) throws -> String {
+        try #require(archive.record("worked-example-dcf17273fe29")).text.replacingOccurrences(
+            of: "double mentions none", with: "double mentions <CHECK 1>")
+    }
+
     @Test("the worked example's Caption Spine delivery passes the prompt test on both backends")
     func workedExamplePassesThePromptTest() throws {
         let archive = try archive()
         let test = try testCase("prompt-lint")
-        let delivery = try #require(archive.record("worked-example-dcf17273fe29")).text
+        let delivery = try Self.countedExample(archive)
         for backend in try suite().backends {
             let result = try evaluate(test, trace(test, reads: test.expect.requiredReads, delivery: delivery, backend: backend))
             #expect(result.passed, "\(backend): \(result.findings)")
@@ -144,7 +152,13 @@ struct ProductionKnowledgeColdTestTests {
         let archive = try archive()
         let test = try testCase("prompt-lint")
         let reads = test.expect.requiredReads
-        let delivery = try #require(archive.record("worked-example-dcf17273fe29")).text
+        let delivery = try Self.countedExample(archive)
+        let uncounted = try evaluate(test, trace(test, reads: reads, delivery: delivery.replacingOccurrences(
+            of: "double mentions <CHECK 1>", with: "double mentions none")))
+        #expect(uncounted.findings.contains { $0.hasPrefix("the Lint row's double mentions cell does not survive a recount") })
+        let explained = try evaluate(test, trace(test, reads: reads, delivery: delivery.replacingOccurrences(
+            of: "double mentions <CHECK 1>", with: "double mentions none (the second look at the lamp is the closing beat)")))
+        #expect(explained.passed, "\(explained.findings)")
 
         let falseRow = try evaluate(test, trace(test, reads: reads,
                                                 delivery: delivery.replacingOccurrences(of: "| Lint | words 256", with: "| Lint | words 255")))

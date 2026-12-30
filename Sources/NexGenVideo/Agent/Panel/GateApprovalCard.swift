@@ -19,13 +19,8 @@ struct GateApprovalCard: View {
     @FocusState private var changesFocused: Bool
 
     private var draft: DecisionNoteDraft { editor.decisionNoteDraft(phase: approval.phase, action: .changes) }
-    private var isStale: Bool { !editor.agentService.gateBindingIsCurrent(approval) }
+    private var isStale: Bool { !editor.agentService.gateRequestLooksCurrent(approval) }
     private var isShown: Bool { !editor.offersReviewSurface(for: approval.phase) }
-    private var nextPhaseLabel: String {
-        guard let phases = editor.projectState?.phases,
-              let index = phases.firstIndex(where: { $0.phase == approval.phase }), index + 1 < phases.count else { return "the next production step" }
-        return PhaseDisplay.label(phases[index + 1].phase)
-    }
 
     private struct ReadinessKey: Equatable {
         let approvalID: String
@@ -114,10 +109,12 @@ struct GateApprovalCard: View {
     private var compactCard: some View {
         DecisionBar(systemImage: approval.isRewind ? "arrow.uturn.backward.circle" : "person.crop.circle.badge.checkmark",
                     tint: AppTheme.Status.warningColor, title: "\(approval.decisionTitle)?") {
-            Text(compactLine.text)
-                .foregroundStyle(compactLine.color)
-                .fixedSize(horizontal: false, vertical: true)
-                .reviewAcceptanceProbe("agent.gate.line", text: compactLine.text)
+            if let line = compactLine {
+                Text(line.text)
+                    .foregroundStyle(line.color)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .reviewAcceptanceProbe("agent.gate.line", text: line.text)
+            }
         } details: {
             DecisionInfoButton { showsReviewDetails = true }
                 .accessibilityIdentifier("agent.gate.review.open")
@@ -132,14 +129,24 @@ struct GateApprovalCard: View {
         }
     }
 
-    private var compactLine: (text: String, color: Color) {
-        if let message = refusal ?? error { return (message, AppTheme.Status.errorColor) }
-        if let summary = approval.reopenSummary { return (summary, AppTheme.Text.secondaryColor) }
+    private var compactLine: (text: String, color: Color)? {
+        Self.compactLine(failure: refusal ?? error, reopenSummary: approval.reopenSummary, isBlocked: isBlocked,
+            waiting: control.isReady ? nil : reviewStatusText, facts: [approvalNote, priorComparisonText].compactMap { $0 })
+    }
+
+    /// A result ready for approval with nothing to report needs no line under its title, as in the phase's own dock.
+    static func compactLine(failure: String?, reopenSummary: String?, isBlocked: Bool, waiting: String?,
+                            facts: [String]) -> (text: String, color: Color)? {
+        if let failure { return (failure, AppTheme.Status.errorColor) }
+        if let reopenSummary { return (reopenSummary, AppTheme.Text.secondaryColor) }
         if isBlocked { return ("Finish the running phase before approving.", AppTheme.Status.warningColor) }
-        if !control.isReady { return (reviewStatusText, AppTheme.Text.secondaryColor) }
-        let facts = [approvalNote, priorComparisonText].compactMap { $0 }
-        if !facts.isEmpty { return (facts.joined(separator: "\n"), AppTheme.Text.primaryColor) }
-        return ("Approving makes it the basis for \(nextPhaseLabel).", AppTheme.Text.secondaryColor)
+        if let waiting { return (waiting, AppTheme.Text.secondaryColor) }
+        return facts.isEmpty ? nil : (facts.joined(separator: "\n"), AppTheme.Text.primaryColor)
+    }
+
+    /// The dock names the phase on its Approve, whether the phase itself or the AI's request asks.
+    static func compactActionTitle(_ approval: GateApproval) -> String {
+        approval.isRewind ? approval.decisionTitle : PhaseApproveButton.decisionTitle(approval.phase)
     }
 
     private var expandedCard: some View {
@@ -170,7 +177,7 @@ struct GateApprovalCard: View {
     }
 
     private var showButton: some View {
-        Button("Show \(approval.phaseLabel)") { editor.revealReviewSurface(for: approval.phase) }
+        Button("Show \(approval.phaseLabel)", systemImage: "arrow.right") { editor.revealReviewSurface(for: approval.phase) }
             .disabled(approval.isRewind && (isWorking || isBlocked))
             .reviewAcceptanceProbe("agent.gate.show-phase", text: approval.phaseLabel)
     }
@@ -362,10 +369,7 @@ struct GateApprovalCard: View {
                 ProgressView()
                     .controlSize(.small)
             } else if compact {
-                HStack(spacing: AppTheme.Spacing.xs) {
-                    Image(systemName: approval.isRewind ? "arrow.uturn.backward" : "checkmark").accessibilityHidden(true)
-                    Text(approval.isRewind ? "Reopen" : "Approve")
-                }
+                Text(Self.compactActionTitle(approval))
             } else {
                 Text(approval.decisionTitle)
             }
@@ -395,6 +399,17 @@ extension EditorViewModel {
         if productionSelectedPhase != phase { inspectProductionShot() }
         selectProductionPhase(phase)
         setWorkspaceFocus(.production)
+    }
+
+    /// Where the paid request waiting for approval puts its result; a sketch lands on the Storyboard, not on the phase that asked.
+    var pendingGenerationResultPhase: String? {
+        if let batch = generationBatchCoordinator.pending { return batch.resultSurfacePhase }
+        return agentService.pendingSpendResultPhase
+    }
+
+    /// Approving opens the page the result appears on.
+    func revealPendingGenerationResult() {
+        if let phase = pendingGenerationResultPhase { revealReviewSurface(for: phase) }
     }
 
     func selectProductionPhase(_ phase: String) {

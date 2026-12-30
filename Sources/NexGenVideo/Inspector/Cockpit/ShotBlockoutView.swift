@@ -50,7 +50,7 @@ struct ShotBlockoutView: View {
             Text("Shot blockout").interfaceFont(size: AppTheme.Typography.title, weight: AppTheme.FontWeight.semibold)
             ScrollView {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                    Text("Export plan/elevation from every confirmed object and camera pose, or attach a reviewed blockout video as geometry conditioning. Appearance and final takes remain separate.")
+                    Text("Export plan/elevation from the confirmed poses, or attach a reviewed blockout video to guide the geometry.")
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                     if let receipt, let root = DataRootResolver.dataRoot(of: home) {
                         Text(receipt.kind == .planElevation ? "Plan/elevation schematic · evaluated world-axis mesh bounds" : "Confirmed geometry clip · \(receipt.originalName ?? "Blockout")")
@@ -68,14 +68,17 @@ struct ShotBlockoutView: View {
                         Button("Remove all blockout assignments…") { confirmingRemoval = true }
                             .buttonStyle(InlineActionButtonStyle()).disabled(!active)
                             .reviewAcceptanceProbe("shot.blockout.remove-all", state: active)
-                        Text("If another shot's blockout is out of date, remove the assignments together, then review and attach each clip again. Confirmed poses and original files are retained.")
+                        Text("Remove out-of-date blockouts together, then attach each clip again. Poses and original files stay.")
                             .foregroundStyle(AppTheme.Text.secondaryColor)
                     }
                     Button("Create plan/elevation MOV") { attach(imported: nil) }
                         .buttonStyle(InlineActionButtonStyle()).disabled(!active || shot?.camera.spatialState == nil)
                         .reviewAcceptanceProbe("shot.blockout.plan", state: active && shot?.camera.spatialState != nil)
+                    DisclosureSection("Reading the diagrams") {
                     Text("Plan shows X/Z; Elevation shows X/Y. Matching numbers identify the same location. Triangles show camera direction even when the Look line is too short to extend beyond the marker. Visible Look lines are solid and Path lines are dashed. A circle means no direction is visible in that plane. World-axis bounding boxes may appear edge-on. The diagrams show neither perspective nor appearance and are not sent to a model.")
                         .foregroundStyle(AppTheme.Text.secondaryColor)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
                     AppDivider()
                     Button("Choose blockout MOV…") { importing = true }.buttonStyle(InlineActionButtonStyle()).disabled(!active || timing == nil)
                         .reviewAcceptanceProbe("shot.blockout.choose", state: active && timing != nil)

@@ -69,7 +69,7 @@ struct AgentSurfaceState: Equatable {
             dockOwner = .repairRecovery
         } else if waitsForStory {
             dockOwner = .storyChoice
-        } else if input.hasHostFollowUp {
+        } else if input.hasHostFollowUp, input.isStreaming || !input.needsBackendRecovery {
             dockOwner = .handover
         } else if input.needsBackendRecovery {
             dockOwner = .backendRecovery
@@ -100,7 +100,7 @@ struct AgentSurfaceState: Equatable {
             statusOwner = .turnFailure
         } else if waitsForStory {
             statusOwner = .storyChoice
-        } else if input.hasHostFollowUp {
+        } else if dockOwner == .handover {
             statusOwner = .hostFollowUp
         } else if input.isCheckingBackend {
             statusOwner = .backendChecking

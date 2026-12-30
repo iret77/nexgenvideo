@@ -1,6 +1,7 @@
 import hashlib
 import json
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -109,6 +110,16 @@ class ProductionKnowledgeMaterializationTests(unittest.TestCase):
             for relative, data in files.items():
                 self.assertEqual((runtime / relative).read_bytes(), data,
                                  version + "/" + relative + " is stale; rerun materialize_production_knowledge.py")
+
+    def test_arguments_are_checked_before_any_file_is_written(self):
+        script = ROOT / "scripts/materialize_production_knowledge.py"
+        manifest = SHARED / "manifest.json"
+        for argument, code in (("--help", 0), ("--unknown", 2)):
+            before = manifest.stat().st_mtime_ns
+            result = subprocess.run([sys.executable, str(script), argument], capture_output=True, text=True)
+            self.assertEqual(result.returncode, code, result.stderr)
+            self.assertIn("usage:", result.stdout + result.stderr)
+            self.assertEqual(manifest.stat().st_mtime_ns, before)
 
     def test_shared_manifest_names_exactly_the_shared_files(self):
         self.assertEqual((SHARED / "manifest.json").read_bytes(), shared_manifest(),

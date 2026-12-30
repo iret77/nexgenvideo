@@ -123,6 +123,16 @@ struct TakeRequirementTests {
         #expect(problem(throughout: true, used: 4..<5)?.contains("Low side light") == true)
     }
 
+    @Test func aTakeIsNotReviewedWithDamagedFormatSettings() async throws {
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        _ = try ProjectScaffold.initProject(home: home, name: "demo", mode: .generic)
+        try Data(#"{"productionContract":{"id":"core.production.v2"}}"#.utf8).write(to: home.appendingPathComponent(ProjectPluginSettings.filename))
+        await #expect(throws: ProjectFormatSettingsUnavailableError.self) {
+            _ = try await TakeReview.capture(takeID: "take", home: home)
+        }
+    }
+
     @Test func theCurrentPlanDecidesWhatAStoredTakeStillNeeds() async throws {
         let fixture = try await ProductionPlanningAcceptanceFixture.makePromotion(knowledge: .v3_6_0)
         defer { fixture.document.close() }

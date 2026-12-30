@@ -33,6 +33,14 @@ struct AgentSurfaceStateTests {
         #expect(AgentSurfaceState.resolve(.init(hasDialog: true, hasHostFollowUp: true, awaitsStoryChoice: true)).dockOwner == .dialog)
     }
 
+    @Test("A continuation that cannot be sent offers the agent's setup first; a running turn keeps the handover")
+    func recoveryComesBeforeAPendingHandover() {
+        let waiting = AgentSurfaceState.resolve(.init(hasHostFollowUp: true, needsBackendRecovery: true))
+        #expect(waiting.dockOwner == .backendRecovery)
+        #expect(waiting.statusOwner == .backendUnavailable)
+        #expect(AgentSurfaceState.resolve(.init(hasHostFollowUp: true, isStreaming: true, needsBackendRecovery: true)).dockOwner == .handover)
+    }
+
     @Test func decisionsRetainOneCompactStatusOwner() {
         #expect(AgentSurfaceState.resolve(.init(
             hasDialog: true
@@ -112,9 +120,13 @@ struct AgentSurfaceStateTests {
         )).statusOwner == .turnFailure)
         #expect(AgentSurfaceState.resolve(.init(
             hasHostFollowUp: true,
+            isCheckingBackend: true
+        )).statusOwner == .hostFollowUp)
+        #expect(AgentSurfaceState.resolve(.init(
+            hasHostFollowUp: true,
             isCheckingBackend: true,
             needsBackendRecovery: true
-        )).statusOwner == .hostFollowUp)
+        )).statusOwner == .backendChecking)
         #expect(AgentSurfaceState.resolve(.init(
             isCheckingBackend: true,
             needsBackendRecovery: true

@@ -20,7 +20,13 @@ enum NewProjectFormat: Identifiable, Equatable {
         let loadedIDs = Set(loaded.map(\.name))
         let available = PluginManager.selectCompatiblePerPack(
             catalog, appVersion: appVersion, includeUnavailable: false
-        ).filter { !loadedIDs.contains($0.id) }.sorted { $0.id < $1.id }
+        ).filter { !loadedIDs.contains($0.id) }.sorted {
+            switch $0.displayName.localizedCaseInsensitiveCompare($1.displayName) {
+            case .orderedAscending: true
+            case .orderedDescending: false
+            case .orderedSame: $0.id < $1.id
+            }
+        }
         return [.generic] + loaded.map(Self.loaded) + available.map(Self.catalog)
     }
 

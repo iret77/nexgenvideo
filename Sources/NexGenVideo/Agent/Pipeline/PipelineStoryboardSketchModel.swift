@@ -71,8 +71,8 @@ enum PipelineStoryboardSketchModel {
     /// `write_brief` stores this value when the user named no image model, so on its own it proves no choice.
     private static let unansweredBriefModel = FrameImageModel.googleGemini3Pro
 
-    static let briefChoicePath = "brief/image-model-choice.v1.json"
-    private static let briefChoiceSchema = "brief-image-model-choice/v1"
+    nonisolated static let briefChoicePath = "brief/image-model-choice.v1.json"
+    nonisolated private static let briefChoiceSchema = "brief-image-model-choice/v1"
 
     private struct BriefChoice: Codable {
         let schema: String
@@ -82,7 +82,7 @@ enum PipelineStoryboardSketchModel {
     }
 
     /// Records whether `write_brief` named the image model, bound to the exact Brief it wrote.
-    static func recordBriefChoice(named: Bool, dataRoot: URL) throws {
+    nonisolated static func recordBriefChoice(named: Bool, dataRoot: URL) throws {
         let bytes = try Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.briefFile, dataRoot: dataRoot))
         guard let brief = loadBrief(dataRoot: dataRoot) else { return }
         _ = try ProjectLocalFile.ensureDirectory((briefChoicePath as NSString).deletingLastPathComponent, dataRoot: dataRoot)
@@ -91,13 +91,21 @@ enum PipelineStoryboardSketchModel {
             .write(to: dataRoot.appendingPathComponent(briefChoicePath), options: .atomic)
     }
 
-    private static func briefNamesModel(dataRoot: URL) -> Bool {
+    /// Whether the user named the image model of exactly the current Brief.
+    nonisolated static func briefNamesModel(dataRoot: URL) -> Bool {
         guard let record = try? PlanningWriterIO.read(BriefChoice.self, at: briefChoicePath, dataRoot: dataRoot),
               let bytes = try? Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.briefFile, dataRoot: dataRoot)) else { return false }
         return record.schema == briefChoiceSchema && record.named && record.briefSHA256 == FileDigest.sha256(of: bytes)
     }
 
-    private static func loadBrief(dataRoot: URL) -> Brief? {
+    /// Runs a change of the Brief that leaves its image model alone; the user's choice moves on to the new Brief.
+    nonisolated static func keepingBriefChoice(dataRoot: URL, _ change: () throws -> Void) throws {
+        let named = briefNamesModel(dataRoot: dataRoot)
+        try change()
+        if named { try recordBriefChoice(named: true, dataRoot: dataRoot) }
+    }
+
+    nonisolated private static func loadBrief(dataRoot: URL) -> Brief? {
         try? YAMLArtifactStore(dataRoot: dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
     }
 
@@ -108,14 +116,15 @@ enum PipelineStoryboardSketchModel {
         return brief.frameImageModelOther.flatMap { BriefImageModelBinding.catalogMatch($0, in: catalog.image).model?.id }
     }
 
-    /// The chosen model, or the enabled endpoint of the same model that takes reference images (or needs none).
+    /// The chosen model, or another endpoint of it that takes reference images (or needs none); never a disabled one.
     static func variant(of modelID: String, references: Bool, index: ModelCatalogIndex, catalog: ModelCatalog,
                         isEnabled: @MainActor (String) -> Bool) -> ImageModelConfig? {
         func serves(_ model: ImageModelConfig) -> Bool {
             references ? model.supportsImageReference && model.maxReferenceImages > 0 : !model.requiresImageReference
         }
         guard let base = catalog.image.first(where: { $0.id == modelID }) else { return nil }
-        if serves(base) { return base }
+        let usableBase = isEnabled(base.id) ? base : nil
+        if let usableBase, serves(usableBase) { return usableBase }
         let siblings = catalog.image.filter {
             serves($0) && index.isRunnable($0.id) && isEnabled($0.id) && isSameModel($0.id, modelID, index: index)
         }
@@ -124,7 +133,7 @@ enum PipelineStoryboardSketchModel {
         let candidates = (sameProvider.isEmpty ? siblings : sameProvider)
             .sorted { $0.maxReferenceImages == $1.maxReferenceImages ? $0.id < $1.id : $0.maxReferenceImages > $1.maxReferenceImages }
         // Without a reference endpoint the sketch still runs; its missing references are listed.
-        return candidates.first ?? (base.requiresImageReference ? nil : base)
+        return candidates.first ?? usableBase.flatMap { $0.requiresImageReference ? nil : $0 }
     }
 
     static func isSameModel(_ first: String, _ second: String, index: ModelCatalogIndex) -> Bool {

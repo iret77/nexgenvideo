@@ -14,7 +14,6 @@ import unittest
 from unittest.mock import patch
 
 import internal_release_tests
-import internal_test_selection
 import run_macos_tests as driver
 
 
@@ -161,7 +160,7 @@ raise SystemExit(7)
     def invoke(self, root, *, filter="", scope="all", exits=None, empty=(), console=None,
                receipt_change=None, query_error=None, capture_error=None, watchdog_error=None,
                output_capture=None, serialize_app=False,
-               configuration=None, internal_plan=None, app_processes=3, app_change=None, discovery_events=()):
+               configuration=None, app_processes=3, app_change=None, discovery_events=()):
         binary_root = root / "built products"
         binary_root.mkdir(exist_ok=True)
         host = binary_root / "NexGenVideoAppKitTestHost"
@@ -234,10 +233,6 @@ raise SystemExit(7)
             return (exits or {}).get(name, 0), pid
 
         actions_environment = {"GITHUB_SHA": "a" * 40, "RUNNER_TEMP": str(root)}
-        if internal_plan:
-            args.internal_selection = root / "internal-test-plan.json"
-            args.internal_selection.write_text(json.dumps(internal_plan))
-            actions_environment.update(GITHUB_JOB="release-tests", GITHUB_RUN_ID="123")
         with patch.dict(os.environ, actions_environment, clear=True), \
                 patch.object(driver.subprocess, "run", side_effect=query), \
                 patch.object(driver, "run_process", side_effect=process), \
@@ -253,26 +248,6 @@ raise SystemExit(7)
         self.post_mortem_calls = capture.call_args_list
         self.watchdog_calls = watchdog.call_args_list
         return code, json.loads((args.evidence / "suite.json").read_text()), calls, queries
-
-    def test_selected_release_tests_launch_only_the_reviewed_app_filter(self):
-        import internal_test_selection as selection
-        inventory = {name: dict(passed=['original-' + name], skipped=[]) for name in selection.PHASES}
-        inventory['app-swift-testing']['passed'].insert(0, 'opaque identity')
-        producer = dict(inventory={name: dict(passed=selection.canonical(record['passed']),
-                                              skipped=None if name == 'xctest' else selection.canonical([]))
-                                   for name, record in inventory.items()})
-        impact = dict(producer=producer, changes={'Sources/Viewer.swift': dict(
-            symbols=['Viewer'], reason='View changed', suites=['opaque'])})
-        plan = selection.plan(dict(sourceSHA='a' * 40, runID=123), impact, inventory)
-        with patch.object(selection, 'reviewed_delta', return_value=impact), tempfile.TemporaryDirectory() as directory:
-            code, result, calls, _ = self.invoke(Path(directory), serialize_app=True, internal_plan=plan)
-            self.assertEqual(code, 0, result)
-            self.assertEqual([name for name, _, _ in calls], ['app-swift-testing'])
-            self.assertEqual(calls[0][1][-3:], ['--filter', 'opaque', '--no-parallel'])
-            self.assertEqual((result['freshTestExecutions'], result['reusedTestExecutions']), (1, 3))
-            self.assertEqual(result['combinedFrameworks']['completedRuns'], {'xctest': 0, 'swiftTesting': 1})
-            with self.assertRaises(ValueError):
-                selection.verify_selected(result, dict(sourceSHA='b' * 40, runID=123))
 
     def test_exact_release_products_run_once_and_preserve_framework_boundaries(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -326,7 +301,6 @@ raise SystemExit(7)
             log = (root / 'evidence/app-swift-testing/console.log').read_text()
             self.assertEqual(log, SWIFT * 3)
             internal_release_tests.verify_suite(result, 'a' * 40)
-            self.assertEqual(internal_test_selection.phase_inventory(app), dict(passed=sorted(APP_TESTS), skipped=[]))
 
     def test_an_app_test_that_is_missing_repeated_or_undiscovered_fails(self):
         extra = 'NexGenVideoTests.LateTests/late()/Late.swift:1:1'
@@ -788,6 +762,15 @@ raise SystemExit(7)
             self.assertEqual(code, 0, receipt)
             self.assertEqual([call[0] for call in calls], ["app-swift-testing"])
             self.assertEqual(receipt["testExecutions"], 1)
+
+    def test_debug_app_runs_stay_serial_in_every_scope(self):
+        for scope, filter in (("all", ""), ("app-swift-testing", ""), ("app-swift-testing", "HDRExportTests")):
+            with self.subTest(scope=scope, filter=filter), tempfile.TemporaryDirectory() as directory:
+                code, receipt, calls, _ = self.invoke(Path(directory), scope=scope, filter=filter, configuration="debug")
+                self.assertEqual(code, 0, receipt)
+                app = [command for name, command, _ in calls if name == "app-swift-testing"]
+                self.assertTrue(app)
+                self.assertTrue(all("--no-parallel" in command for command in app))
 
     def test_incomplete_foreign_cancelled_or_failing_native_events_reject(self):
         variants = []

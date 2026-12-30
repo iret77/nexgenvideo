@@ -436,6 +436,34 @@ struct ImageVerdictGateTests {
         }
     }
 
+    @Test func aChangedStateDescriptionNeedsANewLookAtThatEntityOnly() async throws {
+        try await project { root in
+            let bound = try Bible(project: "fixture", generated: "2026-12-25", generator: "test", props: [
+                try Prop(id: "lamp", name: "Lamp", visualPrompt: "A brass lamp.", sheets: ["front": sheet]),
+                try Prop(id: "cup", name: "Cup", visualPrompt: "A tin cup.", sheets: ["front": reference])])
+            func write(lamp: String) throws {
+                let states = [("lamp", lamp), ("cup", "Dented.")].map {
+                    BibleEntityStateV1(stateID: $0.0, entityID: $0.0, description: $0.1, condition: "worn")
+                }
+                try PipelineBibleWriter.write(bound, variants: .init(project: "fixture", revision: 1, variants: []),
+                    states: .init(project: "fixture", revision: 1, states: states), dataRoot: root)
+            }
+            let lamp = ImageVerdictV1.Subject(kind: .prop, entityID: "lamp", name: "Lamp", view: "front")
+            try record(ImageVerdictFixture.verdict(sha256: hash(sheet, root), subject: lamp), root)
+            try record(ImageVerdictFixture.verdict(sha256: hash(reference, root),
+                subject: .init(kind: .prop, entityID: "cup", name: "Cup", view: "front")), root)
+            try write(lamp: "Cracked.")
+            try check(bound, root)
+            try write(lamp: "Cracked, handle missing.")
+            let open = try #require(refusal(bound, root))
+            #expect(open.contains("prop lamp, view front) was checked against an earlier description of its state") && !open.contains("prop cup"))
+            var again = try ImageVerdictFixture.verdict(sha256: hash(sheet, root), subject: lamp)
+            again.descriptionSHA256 = try ImageVerdictDescriptions.saved(dataRoot: root).digest(ofImage: again.sha256, for: lamp)
+            try record(again, root)
+            try check(bound, root)
+        }
+    }
+
     @Test func aChangedRequestNeedsANewLook() async throws {
         try await project { root in
             let bound = try bible(sheets: ["front": sheet])

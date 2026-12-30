@@ -31,6 +31,11 @@ enum DecisionText {
         return shown.isEmpty ? String(localized: "Unnamed item") : shown
     }
 
+    /// Whether the whole line is one file name, whatever spaces it has.
+    static func isFileName(_ text: String) -> Bool {
+        text.range(of: #"(?i)^[^\n:;,]*[^\s:;,]"# + file + "$", options: .regularExpression) != nil
+    }
+
     /// The names stay out of the text; the views offer the user's own file names as help.
     static func files(_ names: [String]) -> String {
         names.count == 1 ? String(localized: "1 file") : String(localized: "\(names.count) files")

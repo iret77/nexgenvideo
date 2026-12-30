@@ -73,10 +73,12 @@ struct TakeReview: Codable, Sendable, Equatable {
     }
 
     var accepted: Bool { state == .accepted }
-    static func path(takeID: String) -> String { "renders/takes/reviews/\(takeID)/current.v1.json" }
+    static let directory = "renders/takes/reviews"
+    static func path(takeID: String) -> String { "\(directory)/\(takeID)/current.v1.json" }
 
     static func capture(takeID: String, home: URL) async throws -> Snapshot {
         try await Task.detached(priority: .userInitiated) {
+            guard ProjectPluginSettings.productionContractResolution(projectURL: home) != .unreadable else { throw ProjectFormatSettingsUnavailableError() }
             guard let root = DataRootResolver.dataRoot(of: home) else { throw ToolError("Open the take's project before reviewing it.") }
             let take = try PipelineRenderTakeStore.take(id: takeID, dataRoot: root)
             let proof = try JSONDecoder().decode(RenderShotProvenanceProofV1.self,

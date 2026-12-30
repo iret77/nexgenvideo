@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import NexGenEngine
 
@@ -82,7 +83,9 @@ enum GenerationBatchBusyOwnerAcceptance {
                 try await driver.wait("paused batch listed in the generation history") {
                     historySnapshots(editor).contains { $0.batch.id == batchID }
                 }
-                try await driver.realizeLazyControl(control, order: historyRows(editor), in: driver.window, verifyOrder: true)
+                let rows = historyRows(editor)
+                guard Set(rows).count == rows.count else { throw GateBlocked("Two rows of the batch history share one identity.") }
+                try await driver.realizeLazyControl(control, order: rows, in: driver.window, verifyOrder: true)
                 let label = "Isolated competing native edit"
                 // An agent stream also disables Continue; it may end only if it does not wait for this lease.
                 guard editor.pipelinePhaseRunCoordinator.holdsMutation(projectRoot: context.dataRoot, id: lease),
@@ -90,8 +93,15 @@ enum GenerationBatchBusyOwnerAcceptance {
                       !awaitsToolResult(editor.agentService) else {
                     throw GateBlocked("The agent stream depends on the competing lease, so the busy sample cannot be isolated.")
                 }
-                try await driver.wait("busy Continue is disabled by the lease alone") {
-                    !editor.agentService.isStreaming && driver.state(control, in: driver.window) == false
+                do {
+                    try await driver.wait("busy Continue is disabled by the lease alone") {
+                        !editor.agentService.isStreaming && driver.state(control, in: driver.window) == false
+                    }
+                } catch {
+                    // A stream that asks for the lease after the check above never ends; its last block names the reason.
+                    try? driver.observe("agent stream while the lease is held", fields: ["streaming": editor.agentService.isStreaming,
+                        "awaitsToolResult": awaitsToolResult(editor.agentService), "lastBlock": lastBlock(editor.agentService)])
+                    throw error
                 }
                 let busyState = driver.state(control, in: driver.window)
                 let busyStreaming = editor.agentService.isStreaming
@@ -149,8 +159,60 @@ enum GenerationBatchBusyOwnerAcceptance {
         try driver.record("approved batch explicitly continued", fields: ["batchID": batchID,
             "candidateID": item.id, "assetID": item.candidate.receipt.generation.assetID,
             "outputSHA256": item.candidate.usage.outputSHA256, "liveProvider": false])
+        try await inspectTile(of: item.candidate.receipt.generation.assetID, purpose: complete.batch.payload.items[0].purpose,
+            editor: editor, driver: driver)
         completed = true
         return item
+    }
+
+    /// The finished picture's tile by keyboard: it opens the viewer, takes the focus back and speaks its request.
+    private static func inspectTile(of assetID: String, purpose: String, editor: EditorViewModel,
+                                    driver: ProductionVisualSourcesDriver) async throws {
+        let window = driver.window, tile = "generation-batch.open." + assetID
+        guard let imageID = editor.mediaAssets.first(where: { $0.id == assetID }).flatMap({ editor.mediaViewerImage($0) })?.id else {
+            throw GateBlocked("The finished picture is not in the media library.")
+        }
+        func viewerShows() -> Bool {
+            driver.state("production.image.rendered", in: window) == true
+                && driver.text("production.image.rendered", in: window)?.hasPrefix(imageID + "|") == true
+        }
+        try await driver.reveal(tile, in: window)
+        try await driver.click(tile, in: window)
+        try await driver.wait("batch picture opened") { viewerShows() }
+        try await driver.click("production.image.back", in: window)
+        try await driver.wait("focus returns to the batch picture") {
+            driver.state("production.image.rendered", in: window) != true && editor.focusedImageThumbnail != nil
+        }
+        let focus = editor.focusedImageThumbnail
+        for (code, characters) in [(UInt16(36), "\r"), (UInt16(49), " ")] {
+            try driver.pressKey(code, characters: characters, in: window)
+            try await driver.wait("batch picture opened by keyboard") { viewerShows() }
+            try driver.pressKey(53, characters: "\u{1b}", in: window)
+            try await driver.wait("focus returns to the same batch picture") {
+                driver.state("production.image.rendered", in: window) != true && editor.focusedImageThumbnail == focus
+            }
+        }
+        try driver.pressKey(48, characters: "\t", in: window)
+        try await driver.wait("Tab leaves the batch picture") { editor.focusedImageThumbnail == nil }
+        try driver.pressKey(48, characters: "\u{19}", modifiers: .shift, in: window)
+        try await driver.wait("Shift-Tab returns to the batch picture") { editor.focusedImageThumbnail == focus }
+        let deadline = ProcessInfo.processInfo.systemUptime + 10 * NativeAcceptancePatience.factor
+        var spoken: [String] = []
+        repeat {
+            try Task.checkCancellation()
+            if let snapshot = await driver.publicAccessibility(of: window).snapshot, NativeButtonAccessibility.qualified(snapshot) {
+                spoken = ProductionImageViewerAcceptance.labels(of: tile, in: snapshot, driver: driver, window: window)
+                if spoken.count == 1, spoken[0].contains(purpose) { break }
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        guard spoken.count == 1, spoken[0].contains(purpose) else {
+            try? driver.observe("batch picture spoken label at timeout", fields: ["labels": spoken])
+            throw GateBlocked("The batch picture does not speak its own request.")
+        }
+        try driver.capture("batch-picture-focus", target: window)
+        try driver.record("batch picture by keyboard", fields: ["assetID": assetID, "spokenLabel": spoken[0], "openedWith": ["click", "return", "space"],
+            "focusReturned": true, "tabAndBack": true])
     }
 
     // The same project-filtered snapshots, newest first, that the activity panel's batch history renders.
@@ -175,6 +237,16 @@ enum GenerationBatchBusyOwnerAcceptance {
         return last.blocks.contains { block in
             if case .toolUse = block { return true }
             return false
+        }
+    }
+
+    private static func lastBlock(_ service: AgentService) -> String {
+        switch service.messages.last?.blocks.last {
+        case .toolUse(_, let name, _)?: "tool call " + name
+        case .toolResult?: "tool result"
+        case .text?: "text"
+        case nil: "none"
+        default: "other"
         }
     }
 

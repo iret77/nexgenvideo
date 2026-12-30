@@ -206,7 +206,9 @@ enum PatternRecommendationsStore {
                     range = try PlanningWriterIO.read(PlaybackRangeV1.self, at: PlaybackRangeV1.currentPath, dataRoot: staging)
                     try PipelinePlaybackRangeWriter.requireCanonicalCurrent(range!, dataRoot: staging, workflowID: verified.workflow.contractID)
                 }
-                try PipelineBriefArtifactWriter.write(brief, dataRoot: staging, replacingNativePatternChoice: true)
+                try PipelineStoryboardSketchModel.keepingBriefChoice(dataRoot: staging) {
+                    try PipelineBriefArtifactWriter.write(brief, dataRoot: staging, replacingNativePatternChoice: true)
+                }
                 let briefBytes = try Data(contentsOf: ProjectLocalFile.resolve(PipelineLayout.briefFile, dataRoot: staging))
                 let decision = Decision(schema: "native-pattern-selection/v1", id: decisionID,
                     projectID: brief.project, patternID: id, previousPatternID: verified.brief.directorPattern,

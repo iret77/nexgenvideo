@@ -34,10 +34,14 @@ enum PlanPacingChecksV1 {
                 format: "%.1f s is over %.1f s, the longest shot for %@ at %.1f BPM. Keep it as a deliberate breaker or split it.",
                 $0.durationSeconds, band.hardCap, band.label, bpm))
         }
-        let average = shots.map(\.durationSeconds).reduce(0, +) / Double(shots.count)
-        if Double(over.count) / Double(shots.count) >= 0.3 {
+        // A declared long take is named above and says nothing about the pace of the other shots.
+        let paced = shots.filter { !($0.isDeclaredLongTake && $0.durationSeconds > band.hardCap) }
+        guard !paced.isEmpty else { return out }
+        let breakers = paced.filter { $0.durationSeconds > band.hardCap }.count
+        let average = paced.map(\.durationSeconds).reduce(0, +) / Double(paced.count)
+        if Double(breakers) / Double(paced.count) >= 0.3 {
             out.append(Finding(.pacingTooManyBreakers, message: String(
-                format: "\(over.count) of \(shots.count) shots are over %.1f s. %@ expects an average of %.1f to %.1f s, here %.1f s. "
+                format: "\(breakers) of \(paced.count) shots are over %.1f s. %@ expects an average of %.1f to %.1f s, here %.1f s. "
                     + "Split long shots into more single ones.", band.hardCap, band.label, band.aslMin, band.aslMax, average)))
         } else if average > band.aslMax * 1.5 {
             out.append(Finding(.pacingDrift, message: String(
@@ -47,8 +51,10 @@ enum PlanPacingChecksV1 {
     }
 
     /// Compares the planned action beats with the shot length. A shot without timed beats says nothing about its density.
-    static func density(_ shots: [PlannedShotV1]) -> [Finding] {
+    /// `named` are the shots whose length another check already reports.
+    static func density(_ shots: [PlannedShotV1], named: Set<String> = []) -> [Finding] {
         shots.compactMap { shot in
+            if shot.isDeclaredLongTake, named.contains(shot.id) { return nil }
             let beats = shot.visibleBeats, seconds = shot.durationSeconds
             guard beats > 0, seconds > 0 else { return nil }
             if seconds >= 5, seconds / Double(beats) > 4 {

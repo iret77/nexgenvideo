@@ -52,4 +52,28 @@ struct ProductionInputMediaTests {
         try PipelineProductionInputMedia.require(receipt(duration: 600), selection: selection, dataRoot: root)
         #expect(throws: (any Error).self) { try PipelineProductionInputMedia.require(receipt(duration: 1200), selection: selection, dataRoot: root) }
     }
+
+    @Test("a sound may miss the range by one sample of the rate it was written at, not of the clock it names")
+    func soundToleranceFollowsTheWrittenRate() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let bytes = Data("song".utf8)
+        for name in ["song.wav", "range.m4a"] { try bytes.write(to: root.appendingPathComponent(name)) }
+        let hash = FileDigest.sha256(of: bytes)
+        let selection = PipelineProductionInputMedia.Selection(source: .init(id: "song", role: "source", path: "song.wav", sha256: hash),
+            timebase: .init(ticksPerSecond: 96_000, fpsNumerator: 30), startTicks: 0, durationTicks: 96_000, modality: .audio)
+        func accepts(_ value: Int64, _ clock: Int32, rate: Int?) -> Bool {
+            let receipt = PipelineProductionInputMedia.Receipt(schema: "production-input-media/v1", selection: selection,
+                output: .init(id: "range", role: "core.audio-timing", path: "range.m4a", sha256: hash), durationValue: value, durationTimescale: clock,
+                encoder: "avfoundation-apple-m4a/v1", recordedAt: "2026-10-18T12:00:00Z", sampleRate: rate)
+            return (try? PipelineProductionInputMedia.require(receipt, selection: selection, dataRoot: root)) != nil
+        }
+        #expect(accepts(47_999, 48_000, rate: 48_000))
+        #expect(!accepts(7_999, 8_000, rate: 48_000))
+        #expect(!accepts(48_000, 48_000, rate: 7_000))
+        // Receipts from before the rate was recorded.
+        #expect(accepts(44_099, 44_100, rate: nil))
+        #expect(!accepts(8_999, 9_000, rate: nil))
+    }
 }

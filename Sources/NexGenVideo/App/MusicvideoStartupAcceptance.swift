@@ -21,6 +21,8 @@ enum MusicvideoStartupAcceptance {
     }
 
     static let projectName = "demo"
+    /// How long the pack's own analysis of the last measured startup took.
+    private(set) static var measuredAnalysisSeconds: Double?
 
     /// Binds the pack this app process loaded to a new project and starts its workflow.
     static func activateLoadedPack(at projectURL: URL) throws {
@@ -160,6 +162,8 @@ enum MusicvideoStartupAcceptance {
     /// Runs the pack's analysis phase through the host phase coordinator, as the native analysis action does.
     private static func measure(in context: Context, configure: @escaping ToolExecutor.AudioAnalysisConfiguration) async throws {
         let executor = ToolExecutor(editor: context.editor, configureAudioAnalysis: configure)
+        measuredAnalysisSeconds = nil
+        let begin = ContinuousClock.now
         let result = await executor.execute(name: "run_phase", args: ["phase": "analysis", "project_dir": context.dataRoot.path])
         let text = result.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
         guard !result.isError, context.editor.pipelinePhaseExecution.snapshot?.status == .completed else {
@@ -170,6 +174,7 @@ enum MusicvideoStartupAcceptance {
             throw GateBlocked("The loaded pack has no measured-analysis write requirement.")
         }
         try requirement(context.dataRoot)
+        measuredAnalysisSeconds = (ContinuousClock.now - begin) / .seconds(1)
         await context.editor.refreshEngineState()
     }
 

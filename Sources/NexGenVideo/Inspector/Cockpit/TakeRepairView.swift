@@ -220,8 +220,8 @@ struct TakeRepairView: View {
         switch value.recommendation {
         case .reviewPending: String(localized: "Review the recorded candidates before diagnosing the failure.")
         case .chooseCandidate: String(localized: "An accepted candidate exists. Choose it or explain why another attempt is needed.")
-        case .rerollAvailable: String(localized: "The prompt revision has rolls remaining within the configured limit.")
-        case .reviseOneVariable: String(localized: "This revision's batch is complete. Change one variable before another batch.")
+        case .rerollAvailable: String(localized: "No single failure dominates. Generate this prompt again unchanged.")
+        case .reviseOneVariable: String(localized: "This batch keeps failing the same way. Change one thing before the next one.")
         case .cleanRewriteAndChannelChange: String(localized: "Rewrite the prompt from scratch and change the control channel.")
         case .modelLimitEligible: String(localized: "The failure persisted across multiple control channels. Review whether the current route limits the shot, or simplify it, rescue existing coverage or stop.")
         case .simplifyShot: String(localized: "Review the shot's complexity. Simplify the action or framing through an explicit rewind, rescue existing coverage, or stop.")

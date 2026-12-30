@@ -8,14 +8,14 @@ enum ProductionV2SectionAcceptance {
     enum Section: String, CaseIterable, Sendable {
         case startup, storyboard, shotplanning, audio, references, shotlist, prerender, take, alignment, film, cover, reopen
 
-        /// Only a Music Video inserts an effect audio layer and makes a cover, and only the performance aligns its phrase.
-        func applies(to variant: OwnerFlowData.Variant) -> Bool {
-            switch self {
-            case .audio, .cover: variant.isMusicvideo
-            case .alignment: variant.timingAudio
-            default: true
-            }
-        }
+        /// The sections of each film as `workspace_ui_sections.py` lists them; `test_production_section_evidence.py` compares both.
+        static let sections: [OwnerFlowData.Variant: [Section]] = [
+            .core: [.startup, .storyboard, .shotplanning, .references, .shotlist, .prerender, .take, .film, .reopen],
+            .mixed: [.startup, .storyboard, .shotplanning, .audio, .references, .shotlist, .prerender, .take, .film, .cover, .reopen],
+            .performance: [.shotlist, .prerender, .take, .alignment, .film, .reopen],
+        ]
+
+        func applies(to variant: OwnerFlowData.Variant) -> Bool { Self.sections[variant]?.contains(self) == true }
     }
 
     /// The headless steps whose approved state a section starts from; Script is approved before them except for Storyboard,
@@ -66,7 +66,7 @@ enum ProductionV2SectionAcceptance {
 
     static func run(_ section: Section, variant: OwnerFlowData.Variant, output: URL) async throws -> [String: Any] {
         guard WorkspaceUIAcceptance.isRequested else { throw GateBlocked("Sections require explicit native acceptance.") }
-        guard variant != .musicvideo, section.applies(to: variant) else {
+        guard section.applies(to: variant) else {
             throw GateBlocked("The \(variant.rawValue) film has no \(section.rawValue) section.")
         }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
@@ -91,7 +91,7 @@ enum ProductionV2SectionAcceptance {
             case .startup: break
             case .storyboard:
                 _ = try await ProductionV2PlanningAcceptance.runStoryboard(context: context, sourceVideo: session.source,
-                    driver: driver, generatesFirstShotSketches: variant.generatesFirstShot)
+                    driver: driver, generatesFirstShotSketches: variant.generatesFirstShot, variant: variant)
             case .shotplanning:
                 let root = context.dataRoot
                 let visual = try await Task.detached { try PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false) }.value
@@ -126,12 +126,15 @@ enum ProductionV2SectionAcceptance {
                 try await ProductionV2PreRenderAcceptance.approveShotList(context: context, driver: driver)
             case .prerender:
                 try await ProductionV2PreRenderAcceptance.preRender(context: context, driver: driver)
+                try await archiveReview(context: context, output: output)
             case .take:
                 let takeID = try await session.generation.render(context: context, sourceVideo: session.source, driver: driver,
                     timingAudio: variant.timingAudio)
                 let range = try await ProductionV2TakeAcceptance.run(takeID: takeID, context: context, driver: driver,
                     requiresImageInspection: true)
                 result["takeID"] = takeID; result["rangeID"] = range.id
+                try await archiveReview(context: context, output: output)
+                try await archiveTake(takeID, context: context, output: output)
             case .alignment:
                 guard let takeID = state.takeID, let rangeID = state.rangeID else {
                     throw GateBlocked("The performance alignment has no prepared take and range.")
@@ -181,10 +184,36 @@ enum ProductionV2SectionAcceptance {
             guard row["kind"] as? String == "verified-state", (row["label"] as? String)?.hasPrefix("native approval ") == true else { return nil }
             return row["evidence"] as? [String: Any]
         }
+        if variant.isMusicvideo { result["preparedAnalysisSeconds"] = MusicvideoStartupAcceptance.measuredAnalysisSeconds }
         result["preparedSteps"] = preparedSteps(before: section, variant: variant).map(\.rawValue)
         try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys])
             .write(to: output.appendingPathComponent("section-result.json"), options: .atomic)
         return result
+    }
+
+    /// The stored input review and the inputs it was made from, for the validator.
+    private static func archiveReview(context: ProductionPlanningAcceptanceFixture.Context, output: URL) async throws {
+        let root = context.dataRoot
+        try await Task.detached {
+            guard let review = try PipelineRenderReviewWriter.loadIfPresent(dataRoot: root) else { throw GateBlocked("The section stored no input review.") }
+            let evidence = try ProjectLocalFile.requireHash(review.reviewEvidence.sha256, at: review.reviewEvidence.path, dataRoot: root)
+            try Data(contentsOf: ProjectLocalFile.resolve(RenderReviewV1.currentPath, dataRoot: root))
+                .write(to: output.appendingPathComponent("owner-v2-render-review.json"), options: .atomic)
+            try Data(contentsOf: evidence).write(to: output.appendingPathComponent("owner-v2-render-review-evidence.json"), options: .atomic)
+        }.value
+    }
+
+    /// The stored take record and the generation package it was submitted with.
+    private static func archiveTake(_ takeID: String, context: ProductionPlanningAcceptanceFixture.Context, output: URL) async throws {
+        let root = context.dataRoot
+        guard let home = context.editor.workingRoot else { throw GateBlocked("The take project closed.") }
+        try await Task.detached {
+            let record = try PipelineProductionRenderWriter.requireRecord(takeID: takeID, dataRoot: root)
+            let receipt = try GenerationOutputReceipt.load(assetID: record.generation.id, home: home)
+            let package = try GenerationPackageV1.load(id: receipt.package.id, home: home)
+            try PlanningWriterIO.json(record).write(to: output.appendingPathComponent("owner-v2-take.json"), options: .atomic)
+            try PlanningWriterIO.json(package).write(to: output.appendingPathComponent("owner-v2-generation-package.json"), options: .atomic)
+        }.value
     }
 
     /// The native startup up to Script: the Core enrollment, or the Music Video's new project, analysis, intake, patterns,

@@ -122,6 +122,15 @@ enum ProductionObjectNavigation {
         return Snapshot(planning: planning, links: links, unavailablePlacements: unavailable)
     }
 
+    /// Whether a cut that cannot be read says something about this media; without a cut, or without this media in it, there is no link to miss.
+    static func cutConcerns(mediaID: String, home: URL) -> Bool {
+        guard let root = DataRootResolver.dataRoot(of: home),
+              FileManager.default.fileExists(atPath: root.appendingPathComponent(PipelineProductionAssemblyWriter.receiptPath).path) else { return false }
+        guard let receipt = try? PlanningWriterIO.read(PipelineProductionAssemblyWriter.Receipt.self,
+            at: PipelineProductionAssemblyWriter.receiptPath, dataRoot: root) else { return true }
+        return receipt.media.contains { $0.mediaID == mediaID }
+    }
+
     static func origin(mediaID: String, context: Context) throws -> GenerationInput? {
         try verifiedOrigin(mediaID: mediaID, context: context)?.input
     }
@@ -198,6 +207,7 @@ struct ProductionObjectLinksView: View {
     @Environment(EditorViewModel.self) private var editor
     @State private var loaded: (ProductionObjectNavigation.Context, ProductionObjectNavigation.Snapshot)?
     @State private var failure: String?
+    @State private var failureConcernsTarget = false
     @State private var openFailure: String?
     @State private var busy = false
 
@@ -223,7 +233,7 @@ struct ProductionObjectLinksView: View {
         }
     }
 
-    private var isShown: Bool { !hidesWithoutLinks || !links.isEmpty || hasUnavailableLink || openFailure != nil }
+    private var isShown: Bool { !hidesWithoutLinks || !links.isEmpty || hasUnavailableLink || openFailure != nil || (failure != nil && failureConcernsTarget) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
@@ -231,14 +241,22 @@ struct ProductionObjectLinksView: View {
         }
         .interfaceFont(size: AppTheme.Typography.ui)
         .task(id: context) {
-            loaded = nil; failure = nil; openFailure = nil
+            loaded = nil; failure = nil; failureConcernsTarget = false; openFailure = nil
             guard let context else { return }
             do {
                 let work = Task.detached(priority: .utility) { try ProductionObjectNavigation.read(context) }
                 let value = try await withTaskCancellationHandler { try await work.value } onCancel: { work.cancel() }
                 guard !Task.isCancelled, self.context == context else { return }
                 loaded = (context, value)
-            } catch { if !Task.isCancelled, self.context == context { failure = error.localizedDescription } }
+            } catch {
+                var concerns = true
+                if case .media(let id) = target {
+                    concerns = await Task.detached(priority: .utility) { ProductionObjectNavigation.cutConcerns(mediaID: id, home: context.home) }.value
+                }
+                guard !Task.isCancelled, self.context == context else { return }
+                failureConcernsTarget = concerns
+                failure = error.localizedDescription
+            }
         }
     }
 

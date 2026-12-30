@@ -214,7 +214,7 @@ struct ProjectSettingsView: View {
                         EmptyView()
                     case .openPipeline:
                         // Working the pipeline is Production's job — land there, not in a sidebar tab.
-                        Button("Open Pipeline") {
+                        Button("Open Pipeline", systemImage: "arrow.right") {
                             editor.cockpitTab = .pipeline
                             editor.cockpitPackSurfaceID = nil
                             editor.setWorkspaceFocus(.production)
@@ -326,8 +326,17 @@ struct ProjectSettingsView: View {
         }
     }
 
+    private var offeredQualities: [QualityPreset] {
+        let production = editor.declaredProductionContract != nil || editor.declaredPluginBinding != nil
+        return QualityPreset.offered(
+            production: production,
+            briefApproved: editor.projectState?.phases.first { $0.phase == "brief" }?.approved == true,
+            modelResolutions: BriefResolutionBinding.preferredModel(editor: editor, models: VideoModelConfig.allModels)?.resolutions,
+            width: editor.timeline.width, height: editor.timeline.height)
+    }
+
     @ViewBuilder private var qualityMenuItems: some View {
-        ForEach(QualityPreset.allCases, id: \.self) { preset in
+        ForEach(offeredQualities, id: \.self) { preset in
             Button {
                 let (w, h) = preset.resolution(currentWidth: editor.timeline.width, currentHeight: editor.timeline.height)
                 editor.applyTimelineSettings(fps: editor.timeline.fps, width: w, height: h)

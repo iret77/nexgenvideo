@@ -42,10 +42,6 @@ on:
         description: Run Release tests on a reviewed PR head for an internal image
         type: boolean
         default: false
-      internal_test_baseline_id:
-        description: Sealed original run for the reviewed tests-only change selection
-        type: string
-        default: ''
       internal_release_tests_run_id:
         description: Original successful internal test run on the identical verified PR tree
         type: string
@@ -120,7 +116,6 @@ jobs:
           DRY_RUN: ${{ inputs.dry_run }}
           INTERNAL_IMAGE_ONLY: ${{ inputs.internal_image_only }}
           INTERNAL_TEST_RUN: ${{ inputs.internal_release_tests_run_id }}
-          INTERNAL_TEST_BASELINE: ${{ inputs.internal_test_baseline_id }}
           DEFER_PRIVATE_AUDIO: ${{ inputs.defer_private_audio }}
           SIGNED_BUILD_RUN: ${{ inputs.signed_build_run_id }}
           NOTARY_PROGRESS_RUN: ${{ inputs.notary_progress_run_id }}
@@ -128,10 +123,6 @@ jobs:
           VERIFIED_UI_RUNS: ${{ inputs.verified_ui_run_ids }}
         run: |
           set -euo pipefail
-          if [ -n "${INTERNAL_TEST_BASELINE:-}" ]; then
-            echo "::error::Select a test baseline only on the tests-only PR producer"
-            exit 1
-          fi
           echo "$REL_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' \
             || { echo "::error::version must be X.Y.Z"; exit 1; }
           if [ -n "${INTERNAL_TEST_RUN:-}" ]; then
@@ -204,9 +195,15 @@ jobs:
         run: |
           set -euo pipefail
           for run in $SOURCE_RUNS; do
-            seal=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" --jq '[.jobs[]|select(.name=="candidate-seal")|.conclusion // "unfinished"]|join(",")')
+            verdicts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" --jq '[("candidate-seal","release") as $name|[.jobs[]|select(.name==$name)|.conclusion // "unfinished"]|join(",")]|join(" ")')
+            seal="${verdicts% *}" packaged="${verdicts#* }"
             case "$seal" in
-              ''|success|skipped) ;;
+              success) ;;
+              ''|skipped)
+                case "$packaged" in
+                  failure|cancelled|timed_out) ;;
+                  *) echo "::error::Run $run was not sealed although its release job ended as ${packaged:-missing}; build a new candidate instead of continuing it"; exit 1 ;;
+                esac ;;
               *) echo "::error::The seal of run $run ended as $seal; build a new candidate instead of continuing it"; exit 1 ;;
             esac
           done
@@ -708,24 +705,15 @@ jobs:
         env:
           HOME: ${{ runner.temp }}/nexgenvideo-test-home
           CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
-          INTERNAL_TEST_BASELINE: ${{ inputs.internal_test_baseline_id }}
         run: |
           set -euo pipefail
           export SWIFT_BACKTRACE=enable=yes,interactive=no,demangle=yes,cache=no
-          selection=(--serialize-app-tests)
-          if [ -n "${INTERNAL_TEST_BASELINE:-}" ]; then
-            selection+=(--internal-selection "$RUNNER_TEMP/internal-test-plan.json")
-          fi
           python3 scripts/run_macos_tests.py --cache-path "$NGV_SWIFTPM_CACHE_PATH" \
             -c release --scratch-path "$RUNNER_TEMP/release-tests" --swiftc-flag=-enable-testing \
-            "${selection[@]}" \
+            --serialize-app-tests \
             --evidence "$RUNNER_TEMP/release-test-evidence" 2>&1 | tee release-test.log
-          if [ -n "${INTERNAL_TEST_BASELINE:-}" ]; then
-            python3 scripts/internal_test_selection.py "$RUNNER_TEMP/release-test-evidence/suite.json" release-test.log
-          else
-            python3 scripts/verify_swift_test_output.py --log release-test.log --xctest-runs 2 \
-              --suite "$RUNNER_TEMP/release-test-evidence/suite.json"
-          fi
+          python3 scripts/verify_swift_test_output.py --log release-test.log --xctest-runs 2 \
+            --suite "$RUNNER_TEMP/release-test-evidence/suite.json"
 
       - name: Record every available native product after success or failure
         if: always()
@@ -817,6 +805,17 @@ jobs:
         run: python3 scripts/release_attempts.py
 
       - uses: ./.github/actions/setup-xcode-27
+
+      - name: Restore the verified internal Release test binding
+        if: inputs.internal_release_tests_run_id != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: internal-test-binding
+          path: ${{ runner.temp }}/internal-test-binding
+
+      - name: Require the toolchain of the retained Release tests before signing
+        if: inputs.internal_release_tests_run_id != ''
+        run: python3 scripts/internal_release_tests.py toolchain --source "$RUNNER_TEMP/internal-test-binding/internal-tests.json"
 
       - name: Build file dialog XCTest
         if: needs.release-gate.outputs.pipeline != 'parallel' || inputs.internal_release_tests_run_id != ''
@@ -1700,7 +1699,7 @@ jobs:
         if: ${{ inputs.artifact_only }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: NexGenVideo-${{ env.REL_VERSION }}-artifact-only
+          name: NexGenVideo-${{ env.REL_VERSION }}-artifact-only-unsealed
           path: |
             .build/NexGenVideo.dmg
             .build/plugins/*.ngvpack.zip
@@ -1711,7 +1710,7 @@ jobs:
             .build/bpy-source/bpy-source-receipt.json
             .build/bpy-source/NexGenVideo-bpy-5.2.2-corresponding-source.manifest.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 3
           compression-level: 0
 
       - name: Archive exact diagnostic app and symbols
@@ -1823,6 +1822,38 @@ jobs:
           path: ${{ runner.temp }}/candidate-seal/release-candidate-seal.json
           if-no-files-found: error
           retention-days: 90
+
+  sealed-image:
+    # Only a sealed candidate gets the artifact name under which an image is handed out.
+    needs: [release, candidate-seal]
+    if: ${{ !cancelled() && inputs.artifact_only && needs.release.result == 'success' && needs.candidate-seal.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: NexGenVideo-${{ inputs.version }}-artifact-only-unsealed
+          path: ${{ runner.temp }}/image
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-candidate-seal
+          path: ${{ runner.temp }}/seal
+      - name: Require the image bytes the seal names
+        run: |
+          set -euo pipefail
+          SEALED="$(jq -er .dmgSHA256 "$RUNNER_TEMP/seal/release-candidate-seal.json")"
+          [ "$(sha256sum "$RUNNER_TEMP/image/NexGenVideo.dmg" | cut -d' ' -f1)" = "$SEALED" ] \
+            || { echo "::error::The uploaded image differs from the sealed candidate"; exit 1; }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: NexGenVideo-${{ inputs.version }}-artifact-only
+          path: ${{ runner.temp }}/image/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
 
   diagnostic-acceptance:
     needs: [release, candidate-seal]

@@ -596,7 +596,7 @@ final class ToolExecutor {
             if tool != .runPhase,
                ![ToolName.setLedgerAttribute, .lockLedgerAttribute, .removeLedgerAttribute].contains(tool),
                !ProductionWorkflowV2.newWriterNames.contains(tool.rawValue),
-               ![ToolName.writeBrief, .writeTreatment, .writeShotlist].contains(tool),
+               ![ToolName.writeBrief, .writeTreatment, .writeShotlist, .recordRender].contains(tool),
                !result.isError,
                result.turnDisposition == .continueTurn,
                let phase = guardedPhase,
@@ -630,7 +630,7 @@ final class ToolExecutor {
                     )
                 }
             }
-            if ProductionWorkflowV2.newWriterNames.contains(tool.rawValue), !result.isError,
+            if ProductionWorkflowV2.newWriterNames.contains(tool.rawValue) || tool == .recordRender, !result.isError,
                result.turnDisposition == .continueTurn || writerReturnedSuccess {
                 // These writers record their own phase change; the visible project state still has to follow it.
                 await editor.refreshEngineState()
@@ -1137,7 +1137,6 @@ final class ToolExecutor {
         case .setLedgerAttribute:   return try await setLedgerAttributeTool(editor, args, transaction: ledgerTransaction)
         case .lockLedgerAttribute:  return try await lockLedgerAttributeTool(editor, args, transaction: ledgerTransaction)
         case .removeLedgerAttribute: return try await removeLedgerAttributeTool(editor, args, transaction: ledgerTransaction)
-        case .resolveModel:         return try resolveModelTool(editor, args)
         case .getUIContract:        return try getUIContractTool(editor)
         case .setGateState:
             return try await setGateStateTool(

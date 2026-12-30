@@ -6,9 +6,9 @@ import Testing
 @MainActor
 @Suite("AgentService runtime contract")
 struct AgentServiceRuntimeContractTests {
-    @Test("Later keeps the old MCP turn fenced and rotates it on the next real user direction",
-          arguments: [AgentBackend.claudeCode, .codexAppServer])
-    func laterRotatesEmbeddedRuntime(backend: AgentBackend) async throws {
+    @Test("Later keeps the old MCP turn fenced and rotates it on the next turn, also one the app starts",
+          arguments: [AgentBackend.claudeCode, .codexAppServer], [false, true])
+    func laterRotatesEmbeddedRuntime(backend: AgentBackend, startedByApp: Bool) async throws {
         let runtime = FakeRuntimeAdapter(backend: backend)
         let service = AgentService(backend: backend, refreshBackendStatusOnInit: false,
             runtimeAdapterFactory: { _ in runtime }, runtimeReadinessOverride: { nil },
@@ -29,7 +29,7 @@ struct AgentServiceRuntimeContractTests {
         #expect(!service.hasPendingHostFollowUp)
         #expect(runtime.sendRequests.count == 1)
         #expect(service.toolCallBlockReason(tool: .getTimeline, args: [:], origin: origin) != nil)
-        #expect(service.send(text: "Use the revised direction now.", mentions: []))
+        #expect(service.send(text: "Use the revised direction now.", mentions: [], hidden: startedByApp))
         await waitUntil { runtime.sendRequests.count == 2 }
         let replacement = try #require(runtime.resumeRequests.last)
         #expect(replacement.runtimeGenerationID != oldSession.runtimeGenerationID)
@@ -177,6 +177,68 @@ struct AgentServiceRuntimeContractTests {
         #expect(service.send(text: "Explain the timeline", mentions: []))
         #expect(service.currentTaskPhase == nil)
         #expect(service.currentTaskActivity == nil)
+    }
+
+    @Test("A stopped turn leaves no result, whether it ended in text or after a tool", arguments: [false, true])
+    func stoppedTurnHasNoResult(afterTool: Bool) async throws {
+        let runtime = FakeRuntimeAdapter(backend: .claudeCode)
+        let service = makeService(backend: .claudeCode, adapter: runtime)
+        defer { service.cancel() }
+        #expect(service.send(text: "Write the script.", mentions: []))
+        await waitUntil { runtime.sendRequests.count == 1 }
+        let turn = try #require(runtime.sendRequests.first)
+        runtime.emit(.text(messageID: nil, value: "I start with scene one.", isDelta: false), for: turn)
+        if afterTool {
+            runtime.emit(.toolCall(messageID: nil, id: "read", name: "get_timeline", inputJSON: "{}"), for: turn)
+            runtime.emit(.toolResult(id: "read", content: [.text("{}")], isError: false), for: turn)
+        }
+        await waitUntil { service.messages.last?.role == (afterTool ? .user : .assistant) && service.messages.count > 1 }
+        service.cancel()
+        #expect(AgentTranscriptProjection.lastResult(messages: service.messages, isStreaming: false) == nil)
+    }
+
+    @Test("A question saved without its task continues the phase of the work order that asked it")
+    func savedQuestionWithoutTaskKeepsItsPhase() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dialog = AgentDialog(id: "saved-question", title: "Choose", symbol: "questionmark",
+            intro: nil, costHint: nil, confirmLabel: "Continue", textField: nil, sections: [])
+        var session = ChatSession(messages: [AgentMessage(role: .user, blocks: [.text("Complete the Bible.")], hidden: true,
+            userPresentation: .init(choiceRecord: .init(selections: [.init(label: "Task", values: ["Complete Bible images"]),
+                .init(label: "Phase", values: ["bible"])], attachmentNames: [], confirmed: true), typedText: nil))])
+        session.decision = ChatSessionDecision(dialog: dialog, origin: .inAppChat(sessionID: session.id), draft: .init(), selections: [:])
+        try persistSession(session, at: root)
+        let runtime = FakeRuntimeAdapter(backend: .claudeCode)
+        let service = makeService(backend: .claudeCode, adapter: runtime)
+        defer { service.cancel() }
+        service.loadSessions(from: root)
+        let restored = try #require(service.pendingDialog)
+        service.submitDialog(restored, result: .init(selectedLabels: [:], toggles: [:], direction: "Keep the look"))
+        await waitUntil { runtime.sendRequests.count == 1 }
+        #expect(service.currentTaskPhase == "bible")
+        #expect(service.currentTaskActivity?.title == "Complete Bible images")
+    }
+
+    @Test("A reply quotes the answer it is about, never an interrupted one")
+    func replyLeavesInterruptedTextOut() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let answer = AgentMessage(role: .assistant, blocks: [.text("Which ending do you prefer?")])
+        var partial = AgentMessage(role: .assistant, blocks: [.text("Half a thought")])
+        partial.isIncompleteAPIResponse = true
+        try persistSession(ChatSession(messages: [AgentMessage(role: .user, blocks: [.text("Plan it")]), answer, partial]), at: root)
+        let runtime = FakeRuntimeAdapter(backend: .claudeCode)
+        let service = makeService(backend: .claudeCode, adapter: runtime)
+        defer { service.cancel() }
+        service.loadSessions(from: root)
+        let task = try #require(service.replyTask(to: answer.id))
+        #expect(service.sendWorkOrder(task, direction: "The quiet one", mentions: []))
+        let sent = try #require(service.messages.last { $0.role == .user }).blocks.compactMap { block -> String? in
+            if case .text(let text) = block { return text }
+            return nil
+        }.joined()
+        #expect(sent.contains("Which ending do you prefer?"))
+        #expect(!sent.contains("Half a thought"))
     }
 
     @Test("A brief prose turn shows the Brief as working, and a completed tool never reads finished while it runs")
@@ -764,6 +826,37 @@ struct AgentServiceRuntimeContractTests {
         #expect(adapter.startRequests.map(\.providerModel) == ["opus"])
         #expect(adapter.resumeRequests.map(\.providerModel) == ["sonnet"])
         #expect(adapter.resumeRequests.first?.providerSessionID == "provider-session")
+    }
+
+    @Test("an updated or moved Claude Code starts a fresh runtime on the next turn")
+    func changedClaudeCodeRebuildsTheRuntime() async throws {
+        var adapters: [FakeRuntimeAdapter] = []
+        let service = AgentService(
+            backend: .claudeCode,
+            refreshBackendStatusOnInit: false,
+            runtimeAdapterFactory: { _ in
+                let adapter = FakeRuntimeAdapter(backend: .claudeCode)
+                adapters.append(adapter)
+                return adapter
+            },
+            runtimeReadinessOverride: { nil },
+            runtimeHostContextOverride: { .hostOwned(tools: []) },
+            modelCatalogDefaults: AnthropicModelFixtures.isolatedDefaults()
+        )
+        service.loadSessions(from: nil)
+        let bin = URL(fileURLWithPath: "/fixture/bin/claude"), brew = URL(fileURLWithPath: "/fixture/brew/claude")
+        let steps = [(bin, "2.1.0", 1), (bin, "2.1.0", 1), (bin, "2.2.0", 2), (brew, "2.2.0", 3)]
+        for (index, (executable, version, runtimes)) in steps.enumerated() {
+            service.applyClaudeCodeStatus(.init(executableURL: executable, version: version, isAuthenticated: true))
+            #expect(service.send(text: "Continue", mentions: []))
+            await waitUntil { adapters.reduce(0) { $0 + $1.sendRequests.count } == index + 1 }
+            let adapter = try #require(adapters.last)
+            let turn = try #require(adapter.sendRequests.last)
+            adapter.emit(.terminal(.completed(.endTurn)), for: turn)
+            adapter.finish(turn)
+            await waitUntil { !service.isStreaming }
+            #expect(adapters.count == runtimes)
+        }
     }
 
     @Test("a chat entering tool search freezes the tools it already called, across turns and reloads")

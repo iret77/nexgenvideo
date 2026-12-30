@@ -89,14 +89,23 @@ struct AgentResultSummary: Equatable, Sendable {
                 throw ToolError("\(path).value is not allowed. \(numberRule(kind))")
             }
             try allowKeys(fact, Set(["kind", "label", "state", "note"] + (isText ? ["value"] : kind.numberKeys)), path: path)
+            let note = try fact["note"].map { try text($0, path: "\(path).note", maxLength: maxNoteLength) }
+            var state = try value(FactState.self, fact["state"], path: "\(path).state")
+            if state == .attention, note == nil {
+                guard acceptsStoredText else {
+                    throw ToolError("\(path).note is required with state 'attention': state what the finding means for the video. A pending choice is 'info'.")
+                }
+                // Without a consequence nothing says that the video suffers, so a stored pending state stays neutral.
+                state = .info
+            }
             return Fact(
                 kind: kind,
                 label: try text(fact["label"], path: "\(path).label", maxLength: maxLabelLength),
                 value: try isText
                     ? text(fact["value"], path: "\(path).value", maxLength: maxValueLength)
                     : measuredText(kind, fact, path: path),
-                state: try value(FactState.self, fact["state"], path: "\(path).state"),
-                note: try fact["note"].map { try text($0, path: "\(path).note", maxLength: maxNoteLength) }
+                state: state,
+                note: note
             )
         }
         if !acceptsStoredText {
@@ -114,7 +123,9 @@ struct AgentResultSummary: Equatable, Sendable {
 
     /// Approval wording stays visible after the approval, so only a given approval ("approved") may be named.
     static func requestsApproval(_ text: String) -> Bool {
-        let request = #"\bapprov(?!ed\b)\w*|\b(?:not|un|yet to be|awaiting|pending)\W*(?:yet\W*)?approved\b|\bsign\W?off\b|\bawaiting\b"#
+        let request = #"\bapprov(?!ed\b)\w*|\b(?:not|un|yet to be|awaiting|pending)\W*(?:yet\W*)?approved\b"#
+            + #"|\b(?:to|must|should|can)\s+be\s+(?:approved|signed\W?off)\b|\bsign\W?off\b|\bsign\s+(?:this|that|it|them|(?:the|your)\s+[\w-]+)\s+off\b"#
+            + #"|\b(?:awaiting|waiting\s+(?:for|on)|await|awaits)\s+(?:you|the\s+user)\b|\b(?:awaiting|awaits?)\s+(?:(?:a|the|your|final)\s+)?(?:ok|okay|go-ahead|review|decision|confirmation)\b"#
         return text.range(of: request, options: [.regularExpression, .caseInsensitive]) != nil
     }
 

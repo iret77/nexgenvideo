@@ -14,6 +14,14 @@ struct NativeGateApprovalReadiness: Sendable, Equatable {
     static func blocked(_ reason: String, userMessage: String? = nil) -> NativeGateApprovalReadiness {
         NativeGateApprovalReadiness(blocker: reason, userMessage: userMessage)
     }
+
+    /// A block caused by a decision the user still owes says which one; the question card replaces this line while it is open.
+    func naming(openDecision question: String?) -> NativeGateApprovalReadiness {
+        guard !isReady, let question else { return self }
+        var named = self
+        named.userMessage = "Still to decide: \(question)"
+        return named
+    }
 }
 
 struct NativeGateControlReadiness: Sendable, Equatable {
@@ -208,7 +216,8 @@ enum NativeGateWriter {
             }
             return NativeGateControlReadiness(
                 mutations: .ready,
-                approval: approval,
+                approval: phase == "treatment" && !approval.isReady
+                    ? approval.naming(openDecision: try? TreatmentDocumentReader.openDecision(dataRoot: root)) : approval,
                 artifact: phase.map { PhaseArtifactReadState.read(phase: $0, dataRoot: root) } ?? .unknown
             )
         }.value
@@ -563,8 +572,8 @@ enum NativeGateWriter {
                     Gates.self,
                     at: PipelineLayout.gatesFile
                 )
-                // Fresh per commit: each file is hashed once here, and every hit re-checks its stat stamp.
-                try FileDigest.$readinessCache.withValue(FileDigestReadinessCache()) {
+                // Fresh per commit: each local file is hashed once here, and every hit re-checks its stat stamp.
+                try FileDigest.$readinessCache.withValue(FileDigestReadinessCache.localVolumesOnly()) {
                     try checkApproval(context: context, gates: gates)
                 }
             }.value
@@ -766,6 +775,7 @@ enum NativeGateWriter {
                 declaredProductionContract: declaredProductionContract
             )
             var gates = try store.load(Gates.self, at: PipelineLayout.gatesFile)
+            let previous = gates
             try body(&gates)
             _ = try ProjectPackGate.requireLiveMutation(
                 projectURL: projectDir,
@@ -773,7 +783,10 @@ enum NativeGateWriter {
                 declaredBinding: declaredBinding,
                 declaredProductionContract: declaredProductionContract
             )
-            try store.save(gates, to: PipelineLayout.gatesFile)
+            try PipelineBibleLineageUpgrade.save(gates, replacing: previous, dataRoot: root, declaredPack: declaredPack,
+                declaredBinding: declaredBinding, declaredProductionContract: declaredProductionContract) {
+                try store.save(gates, to: PipelineLayout.gatesFile)
+            }
         } catch let error as WriteError {
             throw error
         } catch let blocked as GateBlocked {

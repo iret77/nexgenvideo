@@ -372,6 +372,12 @@ struct PackPipelineManifestTests {
         }
     }
 
+    @Test("a Music Video contract with another project schema is refused")
+    func musicvideoContractRequiresItsProjectSchema() throws {
+        let resolved = try CurrentMusicvideoFixture.resolve(projectSchema: "musicvideo/2.0.0")
+        #expect(throws: PhaseContractError.self) { try ProductionWorkflowV2.validate(resolved) }
+    }
+
     @Test("shipped Music Video contract preserves the locked graph and startup")
     func shippedMusicvideoContractIsExact() throws {
         let resolved = try CurrentMusicvideoFixture.resolve()

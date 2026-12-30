@@ -377,6 +377,12 @@ struct ExecutionPlanV1Tests {
         #expect(throws: ProjectLocalFileError.symbolicLink("linked/input")) {
             _ = try ProjectLocalFile.ensureDirectory("linked/input", dataRoot: dataRoot)
         }
+
+        try Data("file".utf8).write(to: dataRoot.appendingPathComponent("history"))
+        let error = #expect(throws: ProjectLocalDirectoryError.self) {
+            _ = try ProjectLocalFile.ensureDirectory("history/briefs", dataRoot: dataRoot)
+        }
+        #expect(error?.localizedDescription == "'history/briefs' must be a folder in this project, but a file is in its place.")
     }
 
     private func makePlan(

@@ -66,6 +66,10 @@ enum ProductionV2PlanningAcceptance {
                 "startTicks": range.startTicks, "durationTicks": range.durationTicks])
         }
         try await editShotAndUndo(context: context, shotID: draft.shots[0].shotID, driver: driver)
+        // The generated first shot may still wait for its sketch; the last planned shot always has one.
+        guard let pictured = visual.timing.shots.last?.id, let home = editor.workingRoot else { throw failed("Shot Planning has no shot picture to open.") }
+        try await ProductionShotPictureAcceptance.inspect(control: "shot-planning.picture." + pictured, shotID: pictured,
+            board: visual, home: home, dataRoot: root, driver: driver, in: window)
         try await beforeShotPlanningApproval?(context, driver)
         let final = try await readDraft(context)
         try driver.capture("shot-planning-reviewed", target: window)
@@ -110,6 +114,7 @@ enum ProductionV2PlanningAcceptance {
     static func approve(_ phase: String, artifact: String, next: String?, context: ProductionPlanningAcceptanceFixture.Context,
                         driver: ProductionVisualSourcesDriver, beforeCoreHandoff: (@MainActor () async throws -> Void)? = nil) async throws {
         if context.editor.declaredPluginBinding?.id == "musicvideo" {
+            guard beforeCoreHandoff == nil else { throw failed("The Music Video approval has no Core handoff to act before.") }
             let evidence = try await MusicvideoNativeAcceptance.approve(phase, editor: context.editor, evidenceURL: driver.output)
             guard evidence.nextPhase == (next ?? "complete") else { throw failed("The native gate advanced to the wrong V2 phase.") }
             guard let row = try ProductionPlanningAcceptanceFixture.object(evidence) as? [String: Any] else {
@@ -147,11 +152,27 @@ enum ProductionV2PlanningAcceptance {
         try driver.visible(["agent.gate.decline", "agent.gate.approve"], in: driver.window)
         try driver.capture("approve-" + phase, target: driver.window)
         try await driver.click("agent.gate.approve", in: driver.window, preDown: approvalReady)
-        try await driver.wait("approved " + phase) {
-            context.editor.agentService.pendingGateApproval == nil
-                && context.editor.projectState?.phases.first(where: { $0.phase == phase })?.approved == true
-                && (next == nil || context.editor.projectState?.nextPhaseName == next)
+        let clicked = ProcessInfo.processInfo.systemUptime, clickedRevision = context.editor.engineStateRevision
+        func approvalProgress() -> [String: Any] {
+            let editor = context.editor
+            return ["elapsed": ProcessInfo.processInfo.systemUptime - clicked, "revisionAtClick": clickedRevision,
+                    "revision": editor.engineStateRevision, "streaming": editor.agentService.isStreaming,
+                    "decisionPending": editor.agentService.pendingGateApproval != nil, "phaseBusy": busy(editor),
+                    "approved": editor.projectState?.phases.first(where: { $0.phase == phase })?.approved == true,
+                    "nextPhase": editor.projectState?.nextPhaseName ?? "none",
+                    "handedOver": editor.agentService.messages.contains { !priorMessages.contains($0.id) && $0.role == .user }]
         }
+        do {
+            try await driver.wait("approved " + phase) {
+                context.editor.agentService.pendingGateApproval == nil
+                    && context.editor.projectState?.phases.first(where: { $0.phase == phase })?.approved == true
+                    && (next == nil || context.editor.projectState?.nextPhaseName == next)
+            }
+        } catch {
+            try? driver.observe("approval " + phase + " at timeout", fields: approvalProgress())
+            throw error
+        }
+        try driver.observe("approval " + phase + " settled", fields: approvalProgress())
         try await beforeCoreHandoff?()
         try await driver.wait("Core native approval handoff " + phase, seconds: 30) {
             !context.editor.agentService.isStreaming && context.editor.agentService.messages.contains {
@@ -182,7 +203,8 @@ enum ProductionV2PlanningAcceptance {
 
     static func runStoryboard(context: ProductionPlanningAcceptanceFixture.Context, sourceVideo: URL,
                               driver: ProductionVisualSourcesDriver,
-                              generatesFirstShotSketches: Bool = false) async throws -> StoryboardBundleSnapshot {
+                              generatesFirstShotSketches: Bool = false,
+                              variant: OwnerFlowData.Variant = .musicvideo) async throws -> StoryboardBundleSnapshot {
         let editor = context.editor, window = driver.window, root = context.dataRoot
         try await selectPhase("script", context: context, driver: driver)
         let scriptBefore = try await Task.detached { try PlanningWriterIO.script(dataRoot: root) }.value
@@ -204,7 +226,7 @@ enum ProductionV2PlanningAcceptance {
             "after": scriptAfter.header.revision, "title": title])
         try await approve("script", artifact: ScriptV1.currentPath, next: "storyboard", context: context, driver: driver)
 
-        let initial = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: context)
+        let initial = try await OwnerFlowData.writeStoryboard(in: context, variant: variant)
         try await selectPhase("storyboard", context: context, driver: driver)
         guard let first = initial.timing.shots.first, let firstMoment = first.moments.first else {
             throw failed("Storyboard has no usable shot.")
@@ -252,6 +274,7 @@ enum ProductionV2PlanningAcceptance {
         guard sameBoardContents(restored, added), restored.storyboard.header.revision > undone.storyboard.header.revision else {
             throw failed("Native Storyboard Redo did not restore the additional moment.")
         }
+        try OwnerFlowData.requireMomentRows(dataRoot: root, variant: variant)
         try driver.record("multiple moments with native Undo and Redo", fields: ["shotID": first.id,
             "momentIDs": restored.timing.shots.first!.moments.map(\.id), "offsetTicks": offset,
             "shotCount": restored.timing.shots.count, "durationTicks": first.durationTicks,
@@ -395,10 +418,10 @@ enum ProductionV2PlanningAcceptance {
                     window.isKeyWindow && window.attachedSheet == nil && !busy(context.editor)
                         && driver.text("storyboard.v2.workspace", in: window) == fingerprint && driver.state(id, in: window) == true
                 }
-                try await driver.revealStoryboardMoment(id, shotID: shot.id, orderedShots: current.timing.shots.map(\.id),
+                try await driver.revealStoryboardMoment(id, momentID: moment.id, tiles: ProductionVisualSourcesDriver.storyboardTiles(current.timing.shots),
                                                         fingerprint: fingerprint)
                 try await driver.waitForPresentation(of: window, control: id, ready: ready)
-                try await driver.contextMenu(id, path: ["Capture source video frame…"], in: window)
+                try await driver.contextMenu(id, path: ["Capture source video frame…"], in: window, preDown: ready)
                 let sheet = try await driver.sheet("storyboard.native-sketch.choose", waitForControl: true)
                 guard driver.state("storyboard.native-sketch.confirm", in: sheet) == false else { throw failed("An unprepared sketch is assignable.") }
                 try await driver.chooseFile(sourceVideo, in: sheet)
@@ -454,8 +477,8 @@ enum ProductionV2PlanningAcceptance {
               firstImage.sha256 != secondImage.sha256 else { throw failed("The two actual source moments need distinct decoded images.") }
         let timelineBefore = try FileDigest.sha256(of: PlanningWriterIO.json(editor.timeline))
         // The lazy Board may have unloaded this row while the sketch assignments scrolled to the last shot.
-        try await driver.revealStoryboardMoment("storyboard.moment." + first.id, shotID: shot.id,
-                                                orderedShots: board.timing.shots.map(\.id), fingerprint: board.fingerprint)
+        try await driver.revealStoryboardMoment("storyboard.moment." + first.id, momentID: first.id,
+                                                tiles: ProductionVisualSourcesDriver.storyboardTiles(board.timing.shots), fingerprint: board.fingerprint)
         try await driver.contextMenu("storyboard.moment." + first.id, path: ["Open in Animatic"], in: driver.window)
         try await driver.wait("first Animatic moment") { driver.text("animatic.image", in: driver.window) == first.id + ":" + firstImage.sha256 }
         try driver.capture("animatic-first-moment", target: driver.window)

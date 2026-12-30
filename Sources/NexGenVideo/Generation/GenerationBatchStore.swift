@@ -331,6 +331,33 @@ enum GenerationBatchStore {
         return completed
     }
 
+    /// The refusals every batch journal of this project holds, whether or not the project's record could be written.
+    nonisolated static func refusals(home: URL) throws -> [ProviderRefusalLog.Binding] {
+        var refused: [String: Snapshot] = [:]
+        if let projectKey = projectIdentity(home: home) {
+            for record in try GenerationExecutionAuthorityStore.live().refusedRecords(projectKey: projectKey) {
+                refused[record.batch.id] = Snapshot(record: record)
+            }
+        }
+        let folder = try directory(home: home, create: false)
+        if FileManager.default.fileExists(atPath: folder.path) {
+            for id in try FileManager.default.contentsOfDirectory(atPath: folder.path) where !id.hasPrefix(".") && refused[id] == nil {
+                let journal = folder.appendingPathComponent(id + "/journal.json")
+                guard FileManager.default.fileExists(atPath: journal.path),
+                      try GenerationBatchJournal.mentionsRefusal(Data(contentsOf: journal)) else { continue }
+                refused[id] = try loadProjectIfPresent(id: id, home: home)
+            }
+        }
+        return refused.values.flatMap { snapshot in
+            snapshot.journal.executions.compactMap { execution -> ProviderRefusalLog.Binding? in
+                guard execution.refusal == .refused,
+                      let item = snapshot.batch.payload.items.first(where: { $0.id == execution.itemID }) else { return nil }
+                return .init(scope: item.refusalScope, refusedAt: execution.refusedAt ?? snapshot.journal.approvedAt,
+                    asset: item.purpose, transactionID: execution.transactionID)
+            }
+        }.sorted { $0.refusedAt < $1.refusedAt }
+    }
+
     /// Every transaction a validated project-local batch journal tracks; batch resume owns those runs.
     nonisolated static func batchTransactionIDs(home: URL) throws -> Set<String> {
         Set(try batchItemsByTransaction(home: home).keys)

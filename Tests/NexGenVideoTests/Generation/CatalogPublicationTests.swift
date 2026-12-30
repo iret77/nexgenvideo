@@ -68,6 +68,8 @@ struct CatalogPublicationTests {
         #expect(CatalogDiscovery.progress(isRunning: true, checking: [.fal]).awaitsFirstCatalog(in: catalog))
         catalog.applyDiscovered([entry], for: .fal)
         #expect(catalog.discoveredModalities(for: .fal) == "Video")
+        #expect(notifies({ _ = catalog.discoveredModalities(for: .fal) }, after: { catalog.applyDiscovered([], for: .fal) }))
+        catalog.applyDiscovered([entry], for: .fal)
         #expect(catalog.discoveredModalities(for: .higgsfield) == nil)
         #expect(!CatalogDiscovery.progress(isRunning: true, checking: [.fal]).awaitsFirstCatalog(in: catalog),
             "a persisted listing is used while it refreshes")

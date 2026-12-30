@@ -48,7 +48,7 @@ struct PluginCatalog: Decodable, Equatable {
             self.displayName = displayName
             self.tagline = tagline
             self.headline = headline
-            self.benefit = benefit
+            self.benefit = benefit.flatMap { $0.isEmpty ? nil : $0 }
             self.version = version
             self.projectSchema = projectSchema
             self.migratesFrom = migratesFrom

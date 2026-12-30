@@ -74,6 +74,9 @@ SIGNED_TRANSPORT_HARNESS_PATHS = SIGNED_ACCEPTANCE_EVIDENCE_PATHS
 SIGNED_SETTINGS_HARNESS_PATHS = SIGNED_ACCEPTANCE_EVIDENCE_PATHS
 
 
+MAC_RUNNERS = "macrunner or the hosted xcode-27 image"
+
+
 def on_mac_runner(job):
     """macrunner, or the GitHub-hosted macOS 27 image that stands in while macrunner is down."""
     return job.get("labels") in (["macrunner"], ["xcode-27"])
@@ -85,7 +88,7 @@ def verify(run, jobs, artifact, run_id, source_sha, artifact_id, digest, changed
                           changed_paths, harness_paths=CAPTURE_HARNESS_PATHS)
         release = next(job for job in jobs["jobs"] if job["name"] == "release")
         if run.get("actor", {}).get("login") != "iret77" or not on_mac_runner(release):
-            raise ValueError("RC capture must retain an owned macrunner release")
+            raise ValueError("RC capture must retain an owned release from " + MAC_RUNNERS)
         return mounted
     if not re.fullmatch(r"[0-9a-f]{40}", source_sha) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("invalid candidate identity")
@@ -168,7 +171,7 @@ def verify_signed_transport(*args, **kwargs):
     mounted = verify_signed_bpy(*args, artifact_name="release-user-journey-input", harness_paths=SIGNED_TRANSPORT_HARNESS_PATHS, **kwargs)
     release = next(job for job in args[1]["jobs"] if job["name"] == "release")
     if not on_mac_runner(release):
-        raise ValueError("retained transport DMG must be produced on macrunner")
+        raise ValueError("retained transport DMG must be produced on " + MAC_RUNNERS)
     return mounted
 
 
@@ -176,7 +179,7 @@ def verify_signed_settings(*args, **kwargs):
     mounted = verify_signed_bpy(*args, artifact_name="workspace-ui-app", harness_paths=SIGNED_SETTINGS_HARNESS_PATHS, **kwargs)
     release = next(job for job in args[1]["jobs"] if job["name"] == "release")
     if not on_mac_runner(release):
-        raise ValueError("retained Settings runtime must be produced on macrunner")
+        raise ValueError("retained Settings runtime must be produced on " + MAC_RUNNERS)
     return mounted
 
 
@@ -188,7 +191,7 @@ def verify_signed_desktop(*args, **kwargs):
     mounted = verify_signed_bpy(*args, artifact_name="workspace-ui-app", harness_paths=SIGNED_DESKTOP_HARNESS_PATHS, **kwargs)
     release = next(job for job in args[1]["jobs"] if job["name"] == "release")
     if not on_mac_runner(release):
-        raise ValueError("retained desktop runtime must be produced on macrunner")
+        raise ValueError("retained desktop runtime must be produced on " + MAC_RUNNERS)
     return mounted
 
 

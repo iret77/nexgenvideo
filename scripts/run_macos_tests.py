@@ -756,18 +756,6 @@ def run(args):
     if not re.fullmatch(r"[a-f0-9]{40}", source_sha):
         raise VerificationError("The actual Actions source SHA is required")
     serial_app = getattr(args, "serialize_app_tests", False)
-    selection_file = getattr(args, "internal_selection", None)
-    selection = None
-    if selection_file:
-        if (not serial_app or not args.scratch_path or args.swiftc_flag != ["-enable-testing"]
-                or os.environ.get("GITHUB_JOB") != "release-tests"):
-            raise VerificationError("Selected tests require the normal serial Release configuration")
-        from internal_test_selection import phase_filters, plan, reviewed_delta, verify_selected, xctest_ids
-        selection = json.loads(selection_file.read_bytes())
-        if (selection["inputs"]["sourceSHA"] != source_sha
-                or selection["inputs"]["runID"] != int(os.environ["GITHUB_RUN_ID"])
-                or selection != plan(selection["inputs"], reviewed_delta(selection["inputs"]), selection["inventory"])):
-            raise VerificationError("Selection belongs to another test producer")
     if serial_app and (args.scope != "all" or args.configuration != "release" or args.filter):
         raise VerificationError("App serialization requires the complete normal Release selection")
     if args.configuration == "debug":
@@ -803,10 +791,6 @@ def run(args):
         result["binPath"] = str(binary_root)
         filters = ["--filter", args.filter] if args.filter else []
         phases = (["xctest", "engine-swift-testing"] if args.scope == "all" else []) + ["app-swift-testing"]
-        if selection is not None:
-            selected = phase_filters(selection)
-            phases = [name for name in phases if name in selected]
-            result.update(scope="internal-selection", filter=selected, selection=selection)
 
         def receipt(folder, events, pid):
             return host_receipt(folder / "host-receipt.json", events, pid=pid, bundle=bundle, host=host,
@@ -816,14 +800,12 @@ def run(args):
         combined = args.evidence / "combined.log"
         combined.write_text("")
         for name in phases:
-            if selection is not None:
-                filters = ["--filter", selected[name]]
             folder = args.evidence / name
             folder.mkdir()
             log = folder / "console.log"
             events_path = folder / "events.jsonl"
             environment = dict(os.environ)
-            split_app = name == "app-swift-testing" and getattr(args, "serialize_app_tests", False) and selection is None
+            split_app = name == "app-swift-testing" and getattr(args, "serialize_app_tests", False)
             if name == "xctest":
                 command = ["swift", "test", *common, "--skip-build", "--disable-swift-testing", *filters]
             elif name == "engine-swift-testing":
@@ -866,8 +848,6 @@ def run(args):
                     phase.update(status="empty-selection", framework=framework_output(log, 0, 0))
                     continue
                 phase["framework"] = framework_output(log, 0, 2, xctest_filtered=bool(filters))
-                if selection is not None:
-                    phase["passedCaseIDs"] = xctest_ids("\n".join(lines))
                 if count == 0:
                     raise VerificationError("XCTest completed without executing a selected test")
                 phase["testCaseExecutions"] = count
@@ -890,13 +870,7 @@ def run(args):
             phase["status"] = "verified-execution"
         if executions == 0:
             raise VerificationError("The filter selected no executable test in any backend")
-        if selection is not None:
-            result["combinedFrameworks"] = framework_output(combined, len(set(phases) - {"xctest"}),
-                                                           2 if "xctest" in phases else 0, xctest_filtered=True)
-            result["freshTestExecutions"] = executions
-            result["reusedTestExecutions"] = sum(len(p["retain"]) for p in selection["phases"].values())
-            verify_selected(dict(result, completed=True, testExecutions=executions), selection["inputs"])
-        elif not args.filter:
+        if not args.filter:
             runs = sum(phase["events"]["runStarted"] for phase in result["phases"] if "events" in phase)
             result["combinedFrameworks"] = framework_output(combined, runs, 2 if args.scope == "all" else 0)
         result["testExecutions"] = executions
@@ -921,7 +895,6 @@ def main():
     parser.add_argument("--swiftc-flag", action="append", default=[])
     parser.add_argument("--filter", default="")
     parser.add_argument("--scope", choices=("all", "app-swift-testing"), default="all")
-    parser.add_argument("--internal-selection", type=Path)
     parser.add_argument("--serialize-app-tests", action="store_true")
     args = parser.parse_args()
     if args.filter and not args.filter.strip():

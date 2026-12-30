@@ -173,7 +173,7 @@ public enum ComplianceLinter {
 
     private static func heightMessage(_ matched: String, _ height: String) -> String {
         "\"\(matched)\" does not fit the planned camera height: \(height.replacingOccurrences(of: "_", with: " ")). "
-            + "Remove it, or change the camera in Shot Planning."
+            + "Remove it, or change End camera height under Edit production settings… in the Shot List."
     }
 
     /// Port of `_normalize`: `" ".join(text.lower().split())`.

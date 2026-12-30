@@ -214,6 +214,12 @@ enum AnthropicModelSelection {
         return defaultModel(in: models)
     }
 
+    /// Exactly this model, or nil once a current list no longer offers it.
+    static func offered(id: String, models: [AnthropicModelInfo], listIsCurrent: Bool) -> AnthropicModelInfo? {
+        let resolved = resolve(storedID: id, storedFamily: nil, models: models, listIsCurrent: listIsCurrent)
+        return resolved?.id == id ? resolved : nil
+    }
+
     static func pickerGroups(_ models: [AnthropicModelInfo]) -> PickerGroups {
         var current: [AnthropicModelInfo] = []
         var older: [AnthropicModelInfo] = []
@@ -281,19 +287,5 @@ struct AnthropicModelCatalogStore {
     func saveCatalog(_ models: [AnthropicModelInfo]) {
         guard let data = try? JSONEncoder().encode(models) else { return }
         defaults.set(data, forKey: Self.catalogKey)
-    }
-
-    /// Family pinned or concrete id pinned, resolved against the last discovered list.
-    func resolveRoute(_ value: String) -> (family: String?, modelID: String?) {
-        let models = cachedModels()
-        if let exact = models.first(where: { $0.id == value }) {
-            return (exact.family, exact.id)
-        }
-        let family = value.lowercased()
-        if let newest = AnthropicModelSelection.newest(in: models, family: family) {
-            return (family, newest.id)
-        }
-        let isFamilyToken = !value.isEmpty && value.allSatisfy { $0.isLetter }
-        return (isFamilyToken ? family : AnthropicModelInfo.derivedFamily(fromID: value), nil)
     }
 }

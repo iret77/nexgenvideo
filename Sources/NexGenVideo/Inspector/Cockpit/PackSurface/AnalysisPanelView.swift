@@ -183,7 +183,7 @@ struct DeclarativePackSurfaceView: View {
                 analysis: loaded.analysis
             )
             analysisStatus(loaded.analysis)
-            if beats.isEmpty { degradedBanner }
+            if beats.isEmpty { degradedBanner(hasSections: loaded.analysis?.hasCanonicalStructure == true) }
             if duration.isFinite, duration > 0 {
                 labelledBlock(title, detail: provenance(loaded.analysis, beats: beats, downbeats: downbeats)) {
                     listeningControls(loaded, duration: duration)
@@ -388,7 +388,7 @@ struct DeclarativePackSurfaceView: View {
         if let data {
             if !data.hasCanonicalStructure { structureBanner(data) }
             if data.requiresStructureReview { structureReviewBanner(data) }
-            if !data.nonSuccessStageDiagnostics.isEmpty { stageDiagnosticsBanner(data) }
+            if !data.failedStageDiagnostics.isEmpty { stageDiagnosticsBanner(data) }
         }
     }
 
@@ -397,25 +397,22 @@ struct DeclarativePackSurfaceView: View {
             ?? "This analysis predates structural confidence tracking. Re-run analysis before approval."
         return AnalysisProblemRow(
             consequence: AnalysisProblemWording.unresolvedStructure,
-            details: [detail], probe: "analysis.structure.unresolved", probeText: detail)
+            details: [detail, AnalysisProblemWording.runAgain], probe: "analysis.structure.unresolved")
     }
 
     private func structureReviewBanner(_ data: AnalysisSurfaceData) -> some View {
         let detail = data.structureResolution?.detail ?? "Some boundaries have one acoustic detector source."
         return AnalysisProblemRow(
             consequence: AnalysisProblemWording.uncertainBoundaries,
-            details: [detail], probe: "analysis.structure.review", probeText: detail)
+            details: [detail, AnalysisProblemWording.checkBoundaries], probe: "analysis.structure.review")
     }
 
+    /// Only failed stages. An unavailable analyzer or a partial result is a normal state and stays in Diagnostics.
     private func stageDiagnosticsBanner(_ data: AnalysisSurfaceData) -> some View {
-        let failures = data.nonSuccessStageDiagnostics
-        // An unavailable analyzer or a partial result is a normal state: neutral, not a problem (#1344).
-        let degraded = !data.failedStageDiagnostics.isEmpty
-        return AnalysisProblemRow(
-            consequence: degraded ? AnalysisProblemWording.reducedEvidence : AnalysisProblemWording.optionalStepsUnavailable,
-            isProblem: degraded,
-            details: failures.map { "\($0.stage.replacingOccurrences(of: "_", with: " ")): \($0.detail)" },
-            probe: "analysis.diagnostics", probeText: failures.map { $0.stage + ": " + $0.detail }.joined(separator: "\n"))
+        AnalysisProblemRow(
+            consequence: AnalysisProblemWording.reducedEvidence,
+            details: data.failedStageDiagnostics.map { "\($0.displayName): \($0.detail)" } + [AnalysisProblemWording.runAgain],
+            probe: "analysis.diagnostics")
     }
 
     private func provenance(
@@ -463,8 +460,8 @@ struct DeclarativePackSurfaceView: View {
         }
     }
 
-    private var degradedBanner: some View {
-        AnalysisProblemRow(consequence: AnalysisProblemWording.noBeatGrid,
+    private func degradedBanner(hasSections: Bool) -> some View {
+        AnalysisProblemRow(consequence: hasSections ? AnalysisProblemWording.noBeatGrid : AnalysisProblemWording.noBeatGridOrSections,
             details: [String(localized: "The track is rubato or beatless. Its key and duration are still usable.")])
     }
 
@@ -561,20 +558,22 @@ struct DeclarativePackSurfaceView: View {
 
 /// What an analysis problem means for the video, in one plain sentence; the recorded detail stays behind Details.
 enum AnalysisProblemWording {
-    static let unresolvedStructure = String(localized: "The song's sections are not settled yet, so the video cannot follow them. Run the analysis again.")
-    static let uncertainBoundaries = String(localized: "Some section boundaries are uncertain. Check them so cuts land where the song changes.")
+    static let unresolvedStructure = String(localized: "The song's sections are not settled yet, so the video cannot follow them.")
+    static let uncertainBoundaries = String(localized: "Some section boundaries are uncertain, so cuts may miss where the song changes.")
     static let reducedEvidence = String(localized: "Part of the analysis could not run, so cuts rely on fewer measurements.")
+    static let runAgain = String(localized: "Run the analysis again.")
+    static let checkBoundaries = String(localized: "Check the uncertain boundaries before approval.")
     static let noBeatGrid = String(localized: "No steady beat was found, so the video cuts on sections, not on beats.")
-    static let optionalStepsUnavailable = String(localized: "Some analysis steps are unavailable or partial; the video uses the complete measurements.")
+    static let noBeatGridOrSections = String(localized: "No steady beat was found and the sections are not settled, so cuts cannot follow the song yet.")
 }
 
 /// The one analysis problem the song header names: a red glyph on a neutral chip and its consequence for the video.
 /// A clean analysis has none, so normal states never show a warning (#1344).
 enum AnalysisHeaderProblem: Equatable, Sendable {
-    case noBeatGrid, unresolvedStructure, uncertainBoundaries, reducedEvidence
+    case noBeatGridOrSections, noBeatGrid, unresolvedStructure, uncertainBoundaries, reducedEvidence
 
     static func resolve(hasBeatGrid: Bool, canonicalStructure: Bool, needsReview: Bool, reducedEvidence: Bool) -> Self? {
-        if !hasBeatGrid { return .noBeatGrid }
+        if !hasBeatGrid { return canonicalStructure ? .noBeatGrid : .noBeatGridOrSections }
         if !canonicalStructure { return .unresolvedStructure }
         if needsReview { return .uncertainBoundaries }
         return reducedEvidence ? .reducedEvidence : nil
@@ -582,6 +581,7 @@ enum AnalysisHeaderProblem: Equatable, Sendable {
 
     var chipText: String {
         switch self {
+        case .noBeatGridOrSections: String(localized: "No beat or sections")
         case .noBeatGrid: String(localized: "No steady beat")
         case .unresolvedStructure: String(localized: "Sections unresolved")
         case .uncertainBoundaries: String(localized: "Section boundaries uncertain")
@@ -591,6 +591,7 @@ enum AnalysisHeaderProblem: Equatable, Sendable {
 
     var consequence: String {
         switch self {
+        case .noBeatGridOrSections: String(localized: "Cuts cannot follow the song's beat or sections yet.")
         case .noBeatGrid: String(localized: "The video cuts on sections, not on beats.")
         case .unresolvedStructure: String(localized: "The video cannot follow the song's sections yet.")
         case .uncertainBoundaries: String(localized: "Some cuts may miss where the song changes.")
@@ -602,27 +603,31 @@ enum AnalysisHeaderProblem: Equatable, Sendable {
 /// A problem that degrades the video: a red glyph, the consequence for the video, and the recorded detail behind Details.
 private struct AnalysisProblemRow: View {
     let consequence: String
-    var isProblem = true
     let details: [String]
+    /// Reports the consequence; the toggle and the opened details have probes of their own.
     var probe: String?
-    var probeText: String?
 
     var body: some View {
         HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
-            Image(systemName: isProblem ? "exclamationmark.triangle.fill" : "minus.circle")
+            Image(systemName: "exclamationmark.triangle.fill")
                 .interfaceFont(size: AppTheme.Typography.ui)
-                .foregroundStyle(isProblem ? AppTheme.Status.errorColor : AppTheme.Text.mutedColor)
-                .accessibilityLabel(isProblem ? String(localized: "Problem") : String(localized: "Not available"))
+                .foregroundStyle(AppTheme.Status.errorColor)
+                .accessibilityLabel(String(localized: "Problem"))
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
                 consequenceText
                 if !details.isEmpty {
-                    DisclosureSection(String(localized: "Details")) {
+                    DisclosureSection(String(localized: "Details"), probe: probe.map { $0 + ".details" }) {
                         ForEach(Array(details.enumerated()), id: \.offset) { item in
                             Text(item.element)
                                 .interfaceFont(size: AppTheme.Typography.ui)
                                 .foregroundStyle(AppTheme.Text.tertiaryColor)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .textSelection(.enabled)
+                                .background {
+                                    if let probe {
+                                        ReviewAcceptanceProbe(identifier: "\(probe).detail.\(item.offset)", state: nil, text: item.element)
+                                    }
+                                }
                         }
                     }
                     .interfaceFont(size: AppTheme.Typography.ui)
@@ -644,6 +649,6 @@ private struct AnalysisProblemRow: View {
             .interfaceFont(size: AppTheme.Typography.ui)
             .foregroundStyle(AppTheme.Text.primaryColor)
             .fixedSize(horizontal: false, vertical: true)
-        if let probe { text.reviewAcceptanceProbe(probe, text: probeText ?? consequence) } else { text }
+        if let probe { text.reviewAcceptanceProbe(probe, text: consequence) } else { text }
     }
 }

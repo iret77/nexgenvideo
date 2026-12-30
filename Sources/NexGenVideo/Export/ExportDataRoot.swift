@@ -14,21 +14,26 @@ enum ExportDataRoot {
     /// True when the project has no production files: its pipeline folder is missing, empty, or holds only exports.
     static func holdsNoProduction(_ home: URL) throws -> Bool {
         let fm = FileManager.default
-        for base in [home, home.appendingPathComponent(DataRootResolver.pipelineDirname)] {
-            for name in [PipelineLayout.projectFile, PipelineLayout.gatesFile, PipelineLayout.briefFile,
-                         ScriptV1.currentPath, StoryboardV2.currentPath, ShotPlanningDraftV1.currentPath] {
-                let path = base.appendingPathComponent(name)
-                if fm.fileExists(atPath: path.path) || (try? fm.destinationOfSymbolicLink(atPath: path.path)) != nil {
-                    return false
-                }
-            }
-        }
+        guard ![home, home.appendingPathComponent(DataRootResolver.pipelineDirname)]
+            .contains(where: { ProjectScaffold.holdsProductionFiles(in: $0) }) else { return false }
         let root = home.appendingPathComponent(DataRootResolver.pipelineDirname, isDirectory: true)
         if fm.fileExists(atPath: root.path) || (try? fm.destinationOfSymbolicLink(atPath: root.path)) != nil {
             let values = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
             guard values.isDirectory == true, values.isSymbolicLink != true else { return false }
             let names = try fm.contentsOfDirectory(atPath: root.path).filter { !$0.hasPrefix(".") }
-            return names.allSatisfy { $0 == "delivery" }
+            guard names.allSatisfy({ $0 == "delivery" }) else { return false }
+            return try names.isEmpty || holdsOnlyLocalFiles(root.appendingPathComponent("delivery", isDirectory: true))
+        }
+        return true
+    }
+
+    private static func holdsOnlyLocalFiles(_ folder: URL) throws -> Bool {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+        let values = try folder.resourceValues(forKeys: keys)
+        guard values.isDirectory == true, values.isSymbolicLink != true,
+              let entries = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: Array(keys)) else { return false }
+        for case let entry as URL in entries {
+            if try entry.resourceValues(forKeys: keys).isSymbolicLink == true { return false }
         }
         return true
     }

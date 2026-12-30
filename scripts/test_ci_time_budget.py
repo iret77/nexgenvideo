@@ -53,7 +53,7 @@ class EvaluationTests(unittest.TestCase):
         queued = [job("Light Checks", 0, 121, 601)]
         result = budget.evaluate(config, "pr-checks", "", queued)
         self.assertTrue(result["failed"])
-        self.assertEqual(result["findings"], ["over budget by 0.0 min"])
+        self.assertEqual(result["findings"], ["over budget by 1 s"])
         self.assertIn("Light Checks waited 2.0 min for a runner", result["growth"])
 
     def test_a_run_without_stage_jobs_or_without_a_baseline_is_a_defect(self):
@@ -223,16 +223,32 @@ class CommandTests(unittest.TestCase):
         self.assertIn("::error title=CI time budget::the verdict could not be published as a check run: pr-checks: "
                       "over budget by 6.7 min", output)
 
+    def test_a_check_run_answer_that_is_not_json_is_retried(self):
+        answers = [json.JSONDecodeError("cut", "{", 1), {"id": 1}]
+        with patch.object(budget, "github", side_effect=answers) as github, patch.object(budget.time, "sleep"):
+            self.assertTrue(budget.publish_check_run("owner/repo", "a" * 40, "name", False, "title", "summary"))
+        self.assertEqual(github.call_count, 2)
+
+    def test_timestamps_need_an_offset_in_either_notation(self):
+        self.assertEqual(budget.seconds("2026-12-20T12:00:00Z", "2026-12-20T14:00:40+02:00"), 40)
+        for value in ("2026-12-20T12:00:00", "yesterday", None):
+            with self.subTest(value=value), self.assertRaises(budget.BudgetError):
+                budget.timestamp(value)
+
     def test_a_recorded_baseline_round_trips_through_the_check(self):
         jobs = [job("Light Checks", 3, 20, 520, [("Tests", 150), ("Compile", 350)])]
+        config = json.loads(self.budgets.read_text())
+        config["stages"]["pr-checks"]["jobs"] = []
+        self.budgets.write_text(json.dumps(config))
         source = Path(self.directory.name) / "jobs.json"
-        source.write_text(json.dumps({"jobs": jobs}))
+        source.write_text(json.dumps({"jobs": [*jobs, job("ci-time-budget", 520, 530, 900)]}))
         output = io.StringIO()
         with redirect_stdout(output):
             self.assertEqual(budget.main(["record", "--stage", "pr-checks", "--run-id", "99", "--jobs-json", str(source),
                                           "--budgets", str(self.budgets), "--reason", "synthetic round trip"]), 0)
         entry = json.loads(output.getvalue())["default"]
         self.assertEqual((entry["runId"], entry["wallSeconds"], entry["executionSeconds"]), (99, 517, 500))
+        self.assertEqual(list(entry["jobs"]), ["Light Checks"])
         self.assertEqual(entry["jobs"]["Light Checks"]["steps"], {"Tests": 150, "Compile": 350})
         config = json.loads(self.budgets.read_text())
         config["stages"]["pr-checks"]["baselines"]["default"] = entry

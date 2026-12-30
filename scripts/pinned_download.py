@@ -1,5 +1,6 @@
 import hashlib
 import http.client
+import math
 import re
 import socket
 import sys
@@ -14,6 +15,10 @@ class TransferInterrupted(Exception):
         self.error = error
 
 
+class DigestMismatch(ValueError):
+    pass
+
+
 def network(operation):
     try:
         return operation()
@@ -26,20 +31,26 @@ def network(operation):
         raise ValueError(f"Pinned download failed ({type(error).__name__}); URL withheld") from None
 
 
-def download_file(open_response, destination, size, digest, limit):
+PROGRESS_BYTES = 1024 * 1024
+
+
+def download_file(open_response, destination, size, digest, limit, *, stall_seconds=None):
+    """With stall_seconds only a transfer without progress ends; otherwise the whole transfer has one deadline."""
     if (type(size) is not int or not 0 < size <= limit
             or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)):
         raise ValueError("Pinned download needs an exact bounded size and SHA256")
-    deadline = time.monotonic() + 1500
+    deadline = time.monotonic() + 1500 if stall_seconds is None else math.inf
     value = hashlib.sha256()
+    print(f"Pinned download of {size} bytes started", file=sys.stderr, flush=True)
     with destination.open("xb") as output:
-        for attempt in range(3):
+        attempt = attempted_at = 0
+        while True:
             try:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     raise ValueError("Pinned download exceeded its transfer deadline")
                 offset = output.tell()
-                with network(lambda: open_response(offset, min(120, remaining))) as response:
+                with network(lambda: open_response(offset, min(stall_seconds or 120, remaining))) as response:
                     if response.status == 200:
                         output.seek(0)
                         output.truncate()
@@ -73,6 +84,9 @@ def download_file(open_response, destination, size, digest, limit):
                 break
             except TransferInterrupted as interruption:
                 error = interruption.error
+                if stall_seconds is not None and output.tell() - attempted_at >= PROGRESS_BYTES:
+                    attempt = 0
+                attempted_at = output.tell()
                 if attempt == 2:
                     raise ValueError(f"Pinned download failed ({type(error).__name__}); URL withheld") from None
                 if output.tell() == size:
@@ -80,6 +94,8 @@ def download_file(open_response, destination, size, digest, limit):
                 print(f"Pinned download retry {attempt + 2}/3 at byte {output.tell()} "
                       f"after {type(error).__name__}", file=sys.stderr, flush=True)
                 time.sleep(2 * (attempt + 1))
+                attempt += 1
         if output.tell() != size or "sha256:" + value.hexdigest() != digest:
-            raise ValueError("Pinned download size or digest mismatch")
+            raise DigestMismatch("Pinned download size or digest mismatch")
+    print(f"Pinned download of {size} bytes finished and hashed", file=sys.stderr, flush=True)
     return destination

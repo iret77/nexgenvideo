@@ -12,11 +12,17 @@ struct DecisionHistoryProjection {
         var userText: String?
         let scope: String?
         var reason: String? = nil
+        /// The reason as recorded, for the tooltip; `reason` is worded for the row.
+        var recordedReason: String? = nil
+        /// Recorded by a build that kept neither the phase nor the question.
+        var isEarlier = false
         var history: [String] = []
         var userNotes: [String] = []
         var materials: [AgentWorkflowRecord] = []
-        var canEdit = false
         var editsProjectModel = false
+
+        /// Only the project's model has a control of its own; other answers change by asking again.
+        var canEdit: Bool { editsProjectModel && scope != "oneOff" }
 
         var value: String { values.joined(separator: ", ") }
     }
@@ -44,18 +50,20 @@ struct DecisionHistoryProjection {
                     if let text = presentation?.typedText, !text.isEmpty {
                         let phase = choice.phase ?? choice.selections.first { $0.label == "Phase" }?.values.first
                         append(Answer(id: message.id.uuidString, phase: phase, label: String(localized: "Direction"),
-                            values: [], userText: text, scope: nil), replace: false)
+                            values: [], userText: text, scope: nil, isEarlier: phase == nil && choice.decisionContextVersion == nil), replace: false)
                     }
                 } else if legacy {
                     let values = choice.selections.map { selection in
-                        ([selection.visibleLabel] + (selection.values.isEmpty ? [] : [selection.visibleValues.joined(separator: ", ")]))
-                            .joined(separator: ": ")
+                        // Words the user wrote stand in the quote below, not in the row as well.
+                        let written = selection.userText?.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let chosen = zip(selection.values, selection.visibleValues)
+                            .filter { $0.0.trimmingCharacters(in: .whitespacesAndNewlines) != written }.map(\.1)
+                        return ([selection.visibleLabel] + (chosen.isEmpty ? [] : [chosen.joined(separator: ", ")])).joined(separator: ": ")
                     }
                     append(Answer(id: message.id.uuidString, phase: nil,
                         label: Self.title(choice), values: values,
-                        userText: Self.distinct([presentation?.typedText].compactMap { $0 } + choice.selections.compactMap(\.userText))
-                            .joined(separator: "\n"),
-                        scope: nil,
+                        userText: Self.words(in: choice, typedText: presentation?.typedText),
+                        scope: nil, isEarlier: !choice.recordsItsQuestion,
                         materials: choice.attachmentNames.isEmpty ? [] : [.init(title: String(localized: "Attachments"),
                             symbol: "paperclip", detail: nil, attachmentNames: choice.attachmentNames, outcome: .attached)]), replace: false)
                 } else {
@@ -65,7 +73,7 @@ struct DecisionHistoryProjection {
                         let oneOff = choice.scope == "oneOff"
                         if !oneOff, let question = Self.freeQuestion(selection, in: choice) {
                             let answer = Answer(id: question, phase: choice.phase, label: selection.visibleLabel, values: selection.visibleValues,
-                                userText: selection.userText, scope: choice.scope, canEdit: selection.userText == nil)
+                                userText: selection.userText, scope: choice.scope)
                             if let position = answers.firstIndex(where: { $0.id == question }) {
                                 var changed = answer
                                 let earlier = answers[position]
@@ -80,6 +88,11 @@ struct DecisionHistoryProjection {
                         let key = [choice.phase, selection.questionKey, selection.subject].compactMap { $0 }.joined(separator: "|")
                         if !oneOff, let text = selection.userText,
                            let position = answers.firstIndex(where: { $0.id == key }) {
+                            let values = selection.visibleValues
+                            if !values.isEmpty, values != answers[position].values {
+                                answers[position].history.append(answers[position].value)
+                                answers[position].values = values
+                            }
                             answers[position].userNotes.append(text)
                             continue
                         }
@@ -89,8 +102,7 @@ struct DecisionHistoryProjection {
                             phase: choice.phase, label: oneOff ? String(localized: "\(label) for this generation") : label,
                             values: selection.visibleValues,
                             userText: selection.userText, scope: choice.scope,
-                            canEdit: !oneOff && selection.userText == nil && selection.questionKey != nil,
-                            editsProjectModel: selection.subject.flatMap(GenerationTask.init(rawValue:)) != nil),
+                            editsProjectModel: selection.userText == nil && task != nil),
                             replace: !oneOff && selection.userText == nil && selection.questionKey != nil)
                     }
                     if let text = presentation?.typedText, !text.isEmpty,
@@ -107,12 +119,13 @@ struct DecisionHistoryProjection {
             }
             if let material = presentation?.workflowRecord {
                 let phase = material.decisionContextVersion == nil ? nil : material.phase
-                let key = "materials|" + (phase ?? "legacy")
+                let isEarlier = material.decisionContextVersion == nil
+                let key = "materials|" + (phase ?? (isEarlier ? "legacy" : "session"))
                 if let index = answers.firstIndex(where: { $0.id == key }) {
                     answers[index].materials.append(material)
                 } else {
                     append(Answer(id: key, phase: phase, label: String(localized: "Materials"),
-                        values: [], scope: nil, materials: [material]), replace: false)
+                        values: [], scope: nil, isEarlier: isEarlier, materials: [material]), replace: false)
                 }
             }
             let states = message.hostStateRecords + [presentation?.hostStateRecord].compactMap { $0 }
@@ -130,7 +143,8 @@ struct DecisionHistoryProjection {
         for decision in techniques {
             let label = decision.status == .assumed ? String(localized: "Automatic prompt choice") : String(localized: "Confirmed prompt choice")
             append(Answer(id: "technique-\(decision.sequence)", phase: decision.phase, label: label,
-                          values: [decision.technique.title], scope: nil, reason: DecisionText.visible(decision.reason)), replace: false)
+                          values: [decision.technique.title], scope: nil, reason: DecisionText.visible(decision.reason),
+                          recordedReason: decision.reason), replace: false)
         }
         self.answers = answers
     }
@@ -138,8 +152,18 @@ struct DecisionHistoryProjection {
     /// Every card has its own ID, so a question the AI asks again is recognized by its card title, control and wording.
     private static func freeQuestion(_ selection: AgentChoiceRecord.Selection, in choice: AgentChoiceRecord) -> String? {
         guard let control = selection.questionKey, selection.subject?.hasPrefix("dialog:") == true else { return nil }
-        let wording = [choice.dialogTitle ?? "", selection.label].map { GenerationBatchFacts.words($0).joined(separator: " ") }
+        let wording = [choice.dialogTitle ?? "", selection.label].map(PhaseDecisionLedger.identity)
         return ([choice.phase ?? "", control] + wording).joined(separator: "|")
+    }
+
+    /// The user's own words in a record without a phase, one line per answer; nil without any. The turn's typed text is dropped
+    /// when it only repeats an answer, but the same words given to two questions stay twice.
+    private static func words(in choice: AgentChoiceRecord, typedText: String?) -> String? {
+        func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+        var words = choice.selections.compactMap(\.userText).map(trimmed).filter { !$0.isEmpty }
+        let answered = choice.selections.flatMap(\.values).map(trimmed) + words
+        if let typedText, !trimmed(typedText).isEmpty, !answered.contains(trimmed(typedText)) { words.insert(typedText, at: 0) }
+        return words.isEmpty ? nil : words.joined(separator: "\n")
     }
 
     private static func distinct(_ texts: [String]) -> [String] {

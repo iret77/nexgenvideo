@@ -88,7 +88,10 @@ enum PackSurfaceStatRowAcceptance {
                   let longRow = row(in: longHost) else {
                 throw Failure("The \(name)-width stat row with a long track file name rendered \(long.count) of \(longTiles.count) tiles")
             }
-            let longProblems = defects(row: longRow, tiles: long, scale: scale)
+            var longProblems = defects(row: longRow, tiles: long, scale: scale)
+            if let track = long.first(where: { $0.value == longTrackName }), let cut = try cutNameDefect(track, in: longHost) {
+                longProblems.append(cut)
+            }
             _ = WorkspaceUIAcceptance.snapshot(longHost, at: output.appendingPathComponent("\(name)-long-track.png"))
             if !longProblems.isEmpty {
                 throw Failure("Audio Analysis stat row with a long track file name at the \(name) width: "
@@ -125,6 +128,32 @@ enum PackSurfaceStatRowAcceptance {
             }
         }
         return problems
+    }
+
+    /// A shortened file name keeps its beginning and its extension. The frames are the same whichever end is cut, so this
+    /// reads the drawn text.
+    static func cutNameDefect(_ tile: Tile, in host: NSView) throws -> String? {
+        let area = tile.valueFrame.insetBy(dx: -AppTheme.Spacing.xs, dy: -AppTheme.Spacing.xs).intersection(host.bounds)
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(area.width * 3), pixelsHigh: Int(area.height * 3),
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: 0, bitsPerPixel: 0) else { throw Failure("The value of \(tile.id) could not be drawn") }
+        bitmap.size = area.size
+        host.cacheDisplay(in: area, to: bitmap)
+        guard let image = bitmap.cgImage else { throw Failure("The value of \(tile.id) could not be drawn") }
+        let shown = try NativeTextRecognition.recognize(image, correctingLanguage: false).observations
+            .sorted { $0.boundingBox.minX < $1.boundingBox.minX }
+            .compactMap { $0.topCandidates(1).first?.string }.joined()
+        return cutNameDefect(shown: shown, value: tile.value).map { "value of \(tile.id) \($0)" }
+    }
+
+    static func cutNameDefect(shown: String, value: String) -> String? {
+        func plain(_ text: String) -> String { text.lowercased().filter { $0.isLetter || $0.isNumber } }
+        let text = plain(shown), name = plain(value)
+        let suffix = plain((value as NSString).pathExtension)
+        guard text.hasPrefix(name.prefix(5)), text.hasSuffix(suffix) else {
+            return "reads “\(shown)” instead of keeping the start and the extension of “\(value)”"
+        }
+        return nil
     }
 
     /// The single-line size of a stat value in the row's value font.

@@ -54,7 +54,7 @@ struct ProductionCutChecksView: View {
             HStack(spacing: AppTheme.Spacing.sm) {
                 Button("Inspect cut") { inspect(cut) }.buttonStyle(InlineActionButtonStyle())
                     .reviewAcceptanceProbe("sequence.cut.inspect." + key)
-                Button("Open in timeline") { openTimeline(cut) }.buttonStyle(InlineActionButtonStyle()).disabled(!canOpenTimeline)
+                Button("Open in timeline", systemImage: "arrow.right") { openTimeline(cut) }.buttonStyle(InlineActionButtonStyle()).disabled(!canOpenTimeline)
                     .reviewAcceptanceProbe("sequence.cut.open." + key, state: canOpenTimeline)
             }
             LabeledContent("Decision") {

@@ -61,7 +61,7 @@ enum ProductionGeneratedImagesAcceptance {
         try editor.agentService.presentDialog(again)
         try await driver.wait("same exact image question restored") { driver.text("agent.dialog.images", in: window) == "7" }
         try await settledImageQuestion(question, editor: editor, driver: driver, in: window)
-        try await driver.click("agent.dialog.confirm", in: window)
+        try await driver.clickButton("agent.dialog.confirm", title: String(localized: "Keep all \(question.outputs.count)"), in: window)
         try await driver.wait("keep all seven recorded") {
             editor.agentService.pendingDialog == nil && !editor.agentService.isStreaming
                 && editor.agentService.messages.compactMap { $0.userPresentation?.choiceRecord?.generatedImageDecision }.last?.kept.count == 7
@@ -117,13 +117,18 @@ enum ProductionGeneratedImagesAcceptance {
         guard let first = images.first else { throw GateBlocked("The assigned location has no images.") }
         let oldSize = window.contentView?.bounds.size ?? window.frame.size
         let oldScale = UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)
+        let oldSidebar = editor.mediaPanelVisible, oldInspector = editor.inspectorPanelVisible
+        editor.mediaPanelVisible = true; editor.inspectorPanelVisible = true
         defer {
+            editor.mediaPanelVisible = oldSidebar; editor.inspectorPanelVisible = oldInspector
             UserDefaults.standard.set(oldScale, forKey: AppTheme.Typography.scaleKey)
             window.setContentSize(oldSize)
         }
         UserDefaults.standard.set(AppTheme.Typography.largestScale, forKey: AppTheme.Typography.scaleKey)
         window.setContentSize(NSSize(width: 960, height: oldSize.height))
-        try await driver.waitForPresentation(of: window, control: "bible.section", requiredViewport: NSSize(width: 960, height: oldSize.height))
+        try await driver.waitForPresentation(of: window, control: "bible.section", requiredViewport: NSSize(width: 960, height: oldSize.height)) {
+            editor.isSidebarPresented && editor.isInspectorPresented
+        }
         try await ProductionImageViewerAcceptance.inspect(control: "bible.sheet.location.\(location.id).\(location.sheets[0].key)",
             image: first, driver: driver, in: window, checkPixels: true)
         try await driver.click("bible.sheet.location.\(location.id).\(location.sheets[0].key)", in: window)
@@ -136,8 +141,11 @@ enum ProductionGeneratedImagesAcceptance {
         try driver.capture("location-views-same-height", target: window)
         try driver.pressKey(53, characters: "\u{1b}", in: window)
         try await driver.wait("comparison returns to references") { driver.state("production.image.rendered", in: window) != true }
+        guard editor.isSidebarPresented, editor.isInspectorPresented else {
+            throw GateBlocked("The narrow image viewer was not inspected with both side columns open.")
+        }
         try await ProductionMediaImageAcceptance.run(context: context, driver: driver)
         try driver.record("image viewer 960pt at 150 percent", fields: ["widthPt": 960, "interfaceScale": 1.5,
-            "fourAssignedSheets": true, "inspectorVisible": editor.inspectorPanelVisible])
+            "fourAssignedSheets": true, "bothSideColumns": true])
     }
 }

@@ -105,6 +105,28 @@ enum ProjectWorkingCopy {
         if SchemaVersions.anyAhead(SchemaVersions.checkProjectVersions(dataRoot: dataRoot)) || SchemaVersions.planIsAhead(dataRoot: dataRoot) {
             throw PersistError.newerProject
         }
+        if let pinned = savedKnowledgeRevision(dataRoot: dataRoot),
+           ProductionKnowledgeRevisionV1.allCases.compactMap({ SemanticVersion($0.rawValue) }).allSatisfy({ $0 < pinned }) {
+            throw PersistError.newerProject
+        }
+    }
+
+    /// Read as plain text: a revision this app doesn't bundle can't be decoded, and a missing or damaged pin doesn't block opening.
+    private static func savedKnowledgeRevision(dataRoot: URL) -> SemanticVersion? {
+        struct SavedPin: Decodable { let revision: String }
+        guard let data = try? Data(contentsOf: dataRoot.appendingPathComponent(ProductionKnowledgePinV1.filename)),
+              let pin = try? JSONDecoder().decode(SavedPin.self, from: data) else { return nil }
+        return SemanticVersion(pin.revision)
+    }
+
+    static func holdsNewerFiles(_ project: URL) -> Bool {
+        do { try requireSupportedVersion(project) } catch PersistError.newerProject { return true } catch {}
+        return false
+    }
+
+    /// A newer app may have written into the open working copy since it was opened.
+    static func requireSavable(key: String) throws {
+        if holdsNewerFiles(home(key)) { throw PersistError.newerProjectFiles }
     }
 
     private static func requireCompatibleRecovery(_ existing: URL, packageURL: URL, key: String) throws {
@@ -714,6 +736,7 @@ enum ProjectWorkingCopy {
             throw PersistError.noWorkingCopy(key: key)
         }
         try WorkingCopyCommit.finishInterrupted(in: source)
+        try requireSavable(key: key)
         let parent = packageURL.deletingLastPathComponent()
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
         let staging = parent.appendingPathComponent(
@@ -756,6 +779,7 @@ enum ProjectWorkingCopy {
         case readViewCloneUnavailable(package: String, detail: String)
         case symbolicLink(path: String)
         case newerProject
+        case newerProjectFiles
         case changedWhileSetAside
         case unsavedWorkInTrash(name: String)
 
@@ -788,6 +812,8 @@ enum ProjectWorkingCopy {
                     + "NexGenVideo projects must be self-contained."
             case .newerProject:
                 return "This project can't be opened in this version of NexGenVideo."
+            case .newerProjectFiles:
+                return "The project can't be saved in this version of NexGenVideo. The last save is unchanged."
             case .changedWhileSetAside:
                 return "The project changed while its unsaved work was moved to the Trash. Your latest changes are kept. Try again."
             case .unsavedWorkInTrash:
@@ -795,10 +821,16 @@ enum ProjectWorkingCopy {
             }
         }
 
+        var message: String {
+            [errorDescription, recoverySuggestion].compactMap { $0 }.joined(separator: " ")
+        }
+
         var recoverySuggestion: String? {
             switch self {
             case .newerProject:
                 return "It was saved by a newer version. Update NexGenVideo, then open the project again."
+            case .newerProjectFiles:
+                return "A newer version changed its files. Update NexGenVideo, then open the project again."
             case .unsavedWorkInTrash(let name):
                 return "Its last change was interrupted and is damaged. It is kept as “\(name)”. "
                     + "Open the project again to continue from the last save."

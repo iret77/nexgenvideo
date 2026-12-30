@@ -337,6 +337,7 @@ final class ModelCapabilityResearchController {
     var selectedFieldIDs: Set<String> = []
 
     @ObservationIgnored private let store: ModelCapabilityResearchStore
+    @ObservationIgnored private let backend: @Sendable () -> AgentBackend
     @ObservationIgnored private let locateExecutable: @Sendable () -> URL?
     @ObservationIgnored private let probe: Probe
     @ObservationIgnored private let research: Research
@@ -347,6 +348,7 @@ final class ModelCapabilityResearchController {
 
     init(
         store: ModelCapabilityResearchStore = ModelCapabilityResearchStore(),
+        backend: @escaping @Sendable () -> AgentBackend = { AgentBackendPreference.selected },
         locateExecutable: @escaping @Sendable () -> URL? = {
             ClaudeCodeLocator.locateOnly()
         },
@@ -358,6 +360,7 @@ final class ModelCapabilityResearchController {
         catalog: ModelCatalog = .shared
     ) {
         self.store = store
+        self.backend = backend
         self.locateExecutable = locateExecutable
         self.probe = probe
         self.research = research
@@ -370,7 +373,14 @@ final class ModelCapabilityResearchController {
         Task { await reloadRecords(refreshCatalog: true) }
     }
 
+    /// Why the user's AI account cannot research specifications; nil when it can.
+    var unavailableReason: String? {
+        backend() == .claudeCode ? nil
+            : String(localized: "Research runs only with Claude Code. The agent uses an API key; choose Claude Code in Settings → Agent to research specifications.")
+    }
+
     func startResearch(_ target: ModelCapabilityResearchTargetV1) {
+        guard unavailableReason == nil else { return }
         cancelResearch(reset: false)
         let operationID = UUID()
         self.operationID = operationID

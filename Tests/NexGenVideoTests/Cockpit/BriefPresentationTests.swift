@@ -27,12 +27,36 @@ struct BriefPresentationTests {
     }
 
     @Test func readableEditingDoesNotCreateAnUnappliedChange() {
-        #expect(BriefPresentation.editingDisplay("single_release") == "Single release")
-        #expect(BriefPresentation.editedValue("Single release", original: "single_release") == "single_release")
-        #expect(BriefPresentation.editedValue("Festival premiere", original: "single_release") == "Festival premiere")
-        #expect(BriefPresentation.editedValue("My premiere", original: "other", other: "My premiere") == "other")
+        #expect(BriefPresentation.missionDisplay("single_release") == "Single release")
+        #expect(BriefPresentation.editedMission("Single release", current: "single_release") == "single_release")
+        #expect(BriefPresentation.missionEdits("single_release", mission: "single_release", other: nil).isEmpty)
+        #expect(BriefPresentation.missionEdits("Social post", mission: "other", other: "Social post").isEmpty)
+        #expect(BriefPresentation.missionEdits(BriefPresentation.missionDraft("other", other: nil), mission: "other", other: nil).isEmpty)
         #expect(BriefPresentation.choice("section") == "Per song section")
         #expect(BriefPresentation.choices(["ironic", "other"], other: "Warm ending") == "Ironic, Warm ending")
+    }
+
+    @Test(arguments: ["McQueen's iPhone premiere", "generic", "other", "live_action_realistic cut"])
+    func aCustomMissionKeepsItsTextWhileItIsTyped(_ text: String) {
+        #expect(BriefPresentation.missionDisplay(BriefPresentation.editedMission(text, current: "single_release")) == text)
+    }
+
+    @Test func aMissionEditNamesOnlyTheFieldItChanges() throws {
+        func command(_ json: String, typing text: String) throws -> String? {
+            let brief = try JSONDecoder().decode(BriefData.self, from: Data(json.utf8))
+            let drafts = StoryPanelDrafts()
+            drafts.isSeeded = true
+            drafts.discard(brief: brief)
+            #expect(drafts.unappliedCommand(against: brief) == nil)
+            drafts.editedMission = BriefPresentation.editedMission(text, current: drafts.editedMission)
+            return drafts.unappliedCommand(against: brief)
+        }
+        let own = try #require(try command(#"{"mission":"other","mission_other":"Gallery loop"}"#, typing: "Gallery Loop II"))
+        #expect(own.contains(#"brief: mission_other → "Gallery Loop II"."#))
+        let listed = try #require(try command(#"{"mission":"other","mission_other":"Gallery loop"}"#, typing: "Social post"))
+        #expect(listed.contains(#"brief: mission → "social_post"."#))
+        let custom = try #require(try command(#"{"mission":"single_release"}"#, typing: "Gallery loop"))
+        #expect(custom.contains(#"brief: mission → "other"; mission_other → "Gallery loop"."#))
     }
 
     @Test("extra footage choices say where footage is added; back to back still adds it at fades")

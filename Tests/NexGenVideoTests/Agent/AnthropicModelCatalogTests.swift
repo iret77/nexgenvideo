@@ -260,6 +260,15 @@ struct AnthropicModelCatalogTests {
         #expect(AnthropicModelSelection.resolve(storedID: nil, storedFamily: nil, models: []) == nil)
     }
 
+    @Test("an approved review model is never replaced by its successor")
+    func approvedModelStays() {
+        let models = F.models([F.sonnet55, F.opus55, F.haiku45])
+        #expect(AnthropicModelSelection.offered(id: F.haiku45["id"] as? String ?? "", models: models, listIsCurrent: true)?.id
+            == "claude-haiku-4-5-20251001")
+        #expect(AnthropicModelSelection.offered(id: "claude-opus-4-8", models: models, listIsCurrent: true) == nil)
+        #expect(AnthropicModelSelection.offered(id: "claude-opus-4-8", models: models, listIsCurrent: false)?.id == "claude-opus-4-8")
+    }
+
     @Test("an active release outranks a newer deprecated one of the same family")
     func activePreferred() {
         let models = F.models([
@@ -356,23 +365,6 @@ struct AnthropicModelCatalogTests {
         await current.refreshModelCatalog(apiKey: "sk-test")
         #expect(current.effectiveModel?.id == "claude-opus-5-5")
         #expect(!current.pickerModels.map(\.id).contains("claude-opus-4-8"))
-    }
-
-    @Test("router families resolve to the newest discovered id; pinned ids stay pinned")
-    func routeResolution() throws {
-        let store = AnthropicModelCatalogStore(defaults: F.isolatedDefaults())
-        #expect(store.resolveRoute("haiku").family == "haiku")
-        #expect(store.resolveRoute("haiku").modelID == nil)
-        store.saveCatalog(F.models([F.haiku45, F.haiku55, F.opus55]))
-        #expect(store.resolveRoute("haiku").modelID == "claude-haiku-5-5")
-        #expect(store.resolveRoute("claude-haiku-4-5-20251001").modelID == "claude-haiku-4-5-20251001")
-        #expect(store.resolveRoute("claude-opus-4-8").modelID == nil)
-        #expect(store.resolveRoute("claude-opus-4-8").family == "opus")
-        #expect(store.resolveRoute("sonnet").modelID == nil)
-        let data = try NativeCockpitReader.routerJSON(catalog: store)
-        let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        #expect(object["tiers"] as? [String: String] == ModelRouter.defaultManifest)
-        #expect(object["models"] as? [String: String] == ["fast": "claude-haiku-5-5", "deep": "claude-opus-5-5"])
     }
 
     @Test("request body follows the selected model's capabilities")

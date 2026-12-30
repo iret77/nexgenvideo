@@ -149,6 +149,9 @@ struct PlannedShotV1: Sendable {
 
     var id: String { execution.id }
     var delivery: ShotDeliveryModeV1? { ShotDeliveryModeResolverV1.resolve(execution) }
+    var isDeclaredLongTake: Bool {
+        execution.risks.contains(RenderabilityRisk.longTake.rawValue) && execution.rescue?.isEmpty == false
+    }
     /// Nil when the plan names no place.
     var places: Set<String>? {
         let ids = Set((shows ?? []).filter { $0.kind == .location }.map(\.shownEntityID))

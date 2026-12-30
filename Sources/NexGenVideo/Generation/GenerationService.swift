@@ -1063,7 +1063,10 @@ final class GenerationService {
                 try batchItem.consume(authorization: authorization, editor: editor, bible: bible)
             }
         } catch {
-            return failBeforeSubmission(placeholders, error.localizedDescription,
+            // Canceled while its references uploaded: nothing was sent, and nothing failed.
+            let canceled = authorization.batchItem.flatMap { try? GenerationBatchStore.recordedState(of: $0, editor: editor) } == .canceled
+            return failBeforeSubmission(placeholders,
+                canceled ? MediaAsset.GenerationStatus.generationCanceledMessage : error.localizedDescription,
                 authorization: authorization, editor: editor, onFailure: onFailure)
         }
         Log.generation.notice(
@@ -1780,13 +1783,8 @@ final class GenerationService {
             }
             let tool = selectedToolName ?? "<undiscovered>"
             let model = modelParam ?? "<implicit>"
-            switch Self.classifyMCPFailure(
-                error,
-                didDispatch: submissionState.didDispatch,
-                providerName: provider.displayName,
-                toolName: tool,
-                modelName: model
-            ) {
+            Log.generation.error("MCP request failed provider=\(provider.rawValue) tool=\(tool) model=\(model) sent=\(submissionState.didDispatch)")
+            switch Self.classifyMCPFailure(error, didDispatch: submissionState.didDispatch, providerName: provider.displayName) {
             case .failJob(let message):
                 markMCPSubmitted(jobIDs: (error as? MCPGenerationExecutor.JobFailure)?.jobIDs ?? [], requestID: requestId,
                     tools: discoveredTools, state: submissionState, authorization: authorization, editor: editor)
@@ -1845,22 +1843,22 @@ final class GenerationService {
         }
     }
 
+    /// The message is what a filmmaker reads; tool, model and job IDs go to the log.
     nonisolated static func classifyMCPFailure(
         _ error: any Error,
         didDispatch: Bool,
-        providerName: String,
-        toolName: String,
-        modelName: String
+        providerName: String
     ) -> MCPFailureHandling {
         let message: String
         if error is CancellationError {
             message = MediaAsset.GenerationStatus.generationCanceledMessage
         } else if error is MCPGenerationArguments.MappingError {
-            message = "NexGenVideo cannot map \(providerName) MCP tool '\(toolName)' for model '\(modelName)': \(error.localizedDescription) The generation request was not sent."
+            message = "NexGenVideo cannot prepare this request for \(providerName): \(error.localizedDescription) The generation request was not sent."
         } else if error is MCPMediaUpload.UploadError, !didDispatch {
             message = "\(providerName) reference upload failed before generation: \(error.localizedDescription)"
         } else {
-            message = "\(providerName) MCP tool '\(toolName)' for model '\(modelName)' failed: \(error.localizedDescription)"
+            let reason = (error as? MCPGenerationExecutor.JobFailure)?.message ?? error.localizedDescription
+            message = "Generation with \(providerName) failed: \(reason)"
         }
         return didDispatch ? .failJob(message) : .failBeforeSubmission(message)
     }

@@ -12,6 +12,8 @@ struct CompileRequestInputsV1: Codable, Sendable, Equatable {
         let sha256: String
         var startFrame: Int? = nil
         var endFrame: Int? = nil
+        /// The frame rate the frames are counted in.
+        var fps: Int? = nil
     }
 
     var schema = "compile-request-inputs/v1"

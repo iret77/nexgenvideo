@@ -248,6 +248,7 @@ struct PhaseWorkingView: View {
             content
             ScrollView { content }
         }
+        .preference(key: PhaseWorkShownKey.self, value: true)
     }
 
     private var content: some View {
@@ -346,5 +347,12 @@ struct PhaseWorkingBanner: View {
             if work.canStop { PhaseWorkingStopButton() }
         }
         .modifier(PhaseBannerChrome())
+        .preference(key: PhaseWorkShownKey.self, value: true)
     }
+}
+
+/// Whether the shown surface displays the running work with its Stop itself.
+struct PhaseWorkShownKey: PreferenceKey {
+    static let defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
 }

@@ -196,14 +196,18 @@ extension OwnerFlowData {
         { batchID, ready in
             let coordinator = editor.generationBatchCoordinator
             let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(30))
+            @MainActor func requireRepeatable() throws {
+                if let reason = coordinator.error ?? coordinator.preflightIssue { throw GateBlocked(reason) }
+                guard clock.now < deadline else { throw GateBlocked("The generation batch approval was refused without a reason for 30 seconds.") }
+            }
             while true {
                 try ready()
                 guard let pending = coordinator.pending, pending.id == batchID else { throw GateBlocked("The generation batch is no longer pending.") }
                 if await coordinator.approve(editor: editor, expectedBatchID: batchID,
                     approval: pending.totalEUR == nil ? .acceptUnknownPrices : .verifiedPrices) { return }
-                if let reason = coordinator.error ?? coordinator.preflightIssue { throw GateBlocked(reason) }
-                guard clock.now < deadline else { throw GateBlocked("The generation batch approval was refused without a reason for 30 seconds.") }
+                try requireRepeatable()
                 try await clock.sleep(for: .milliseconds(50))
+                try requireRepeatable()
             }
         }
     }

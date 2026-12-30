@@ -73,7 +73,8 @@ enum PipelineRenderReviewWriter {
 
     /// Read-only: whether shown inputs still match the project, so showing them again needs no preparation lease.
     static func isStillCurrent(_ snapshot: Snapshot, editor: EditorViewModel) async -> Bool {
-        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return false }
+        guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+              (try? PipelineProductionPromptCompiler.workflow(editor: editor)) == snapshot.workflow else { return false }
         let check = Task.detached(priority: .userInitiated) {
             (try? PipelineRenderReviewSnapshotCheck.capture(snapshot, root: root)) != nil
         }

@@ -387,11 +387,14 @@ struct ProductionPlanChecksV1Tests {
         #expect(try plan.report().findings.contains { $0.code == SanityFindingCodeV1.visualRedundancy.rawValue })
     }
 
-    @Test("a deliberately long take is named, but never an error")
+    @Test("a deliberately long take is named once, but never an error")
     func deliberatelyLongTake() throws {
         var plan = try PlanSketch()
-        plan.shots[1].seconds = 18
-        plan.shots[1].beats = 6
+        plan.shots[1].seconds = 30
+        plan.shots[1].beats = 1
+        let undeclared = try plan.report().findings.map(\.code)
+        #expect(undeclared.contains(SanityFindingCodeV1.pacingDrift.rawValue)
+            && undeclared.contains(SanityFindingCodeV1.shotPacingImplausible.rawValue))
         plan.shots[1].risks = [RenderabilityRisk.longTake.rawValue]
         plan.shots[1].rescue = "Cut to the hands"
         #expect(try plan.report().findings.map(\.code) == [SanityFindingCodeV1.shotOverTempoCap.rawValue])

@@ -78,6 +78,7 @@ struct ShotPlanningView: View {
         }
         .interfaceFont(size: AppTheme.Typography.ui)
         .reviewAcceptanceProbe("shot-planning.workspace")
+        .preference(key: ProductionShotCountKey.self, value: draft?.shots.count)
         .alert("Remove all blockout assignments?", isPresented: $confirmingBlockoutRecovery) {
             Button("Cancel", role: .cancel) {}
             Button("Remove all assignments", role: .destructive) { recoverBlockouts() }
@@ -285,7 +286,7 @@ private struct ShotPlanningRow: View {
                 summary
                 DisclosureSection("Camera and continuity", probe: "shot-planning.camera.disclosure.\(shot.shotID)") { camera }
                 if sourceMode != .generated || !candidate.obligations.isEmpty {
-                    DisclosureSection("References needed", probe: "shot-planning.references.disclosure.\(shot.shotID)",
+                    DisclosureSection("References needed · \(candidate.obligations.count)", probe: "shot-planning.references.disclosure.\(shot.shotID)",
                                       isExpanded: $referencesOpen) { references }
                 }
                 if let failure { Text(failure).foregroundStyle(AppTheme.Status.errorColor) }

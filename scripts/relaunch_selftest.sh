@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [ "$#" -ne 3 ]; then
-  echo "usage: $0 /path/to/NexGenVideo.app /path/to/old.ngvpack /path/to/new.ngvpack" >&2
+control="${4:-home}"
+if [ "$#" -lt 3 ] || [ "$#" -gt 4 ] || { [ "$control" != home ] && [ "$control" != settings ]; }; then
+  echo "usage: $0 /path/to/NexGenVideo.app /path/to/old.ngvpack /path/to/new.ngvpack [home|settings]" >&2
   exit 2
 fi
 
@@ -149,6 +150,7 @@ selftest_arguments=(
   "--ngv-relaunch-pack=$pack_id"
   "--ngv-relaunch-old-version=$old_version"
   "--ngv-relaunch-new-version=$new_version"
+  "--ngv-relaunch-control=$control"
 )
 
 host_version="$(sw_vers -productVersion)"
@@ -183,7 +185,7 @@ while [ "$attempts" -lt 900 ]; do
         echo "relaunch self-test produced a main-thread hang report: $fresh_hang" >&2
         exit 1
       }
-      echo "OK: the real What's New and Home buttons activated $pack_id $new_version and Home remained interactive"
+      echo "OK: the real What's New and $control buttons activated $pack_id $new_version and Home remained interactive"
       exit 0
       ;;
     failed:*)

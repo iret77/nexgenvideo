@@ -677,6 +677,9 @@ struct GenerationBatchTests {
             if canceled {
                 #expect(current.journal.executions.allSatisfy { $0.state == .canceled })
                 try coordinator.requireAfterGenerationWait(batchItem, placeholderID: placeholder, editor: editor)
+                let asset = try #require(editor.mediaAssets.first { $0.id == placeholder })
+                #expect(asset.generationStatus == .failed(MediaAsset.GenerationStatus.generationCanceledMessage))
+                #expect(editor.generationLog.spendEvents.contains { $0.transactionId == reserved.transactionId && $0.kind == .released })
             } else {
                 #expect(current.journal == approved.journal)
                 #expect(throws: (any Error).self) {
@@ -3099,6 +3102,25 @@ struct GenerationBatchTests {
         coordinator.cancelRemaining(batchID: replacement.id, editor: editor)
         #expect(runs.map { $0.counting(coordinator.snapshots) }.map(\.images) == [0])
         #expect(runs.map { $0.counting(coordinator.snapshots) }.map(\.costEUR) == [0])
+    }
+
+    @Test func aStoppedRequestCountsTheImagesItAlreadyStored() async throws {
+        let (root, editor, batch) = try await fixture()
+        defer { cleanup(root) }
+        let item = try #require(batch.payload.items.first { $0.package.imageCount > 0 })
+        let approved = try await GenerationBatchStore.approve(batch, editor: editor)
+        let placeholders = self.placeholders(item, transaction: "stopped")
+        let stopped = try GenerationBatchStore.update(approved, editor: editor) {
+            try $0.beginSubmission(itemID: item.id, packageID: item.package.id, transactionID: "stopped",
+                placeholders: placeholders, batch: batch)
+            try $0.stop(itemID: item.id, state: .blocked, detail: "The connection was lost.")
+            $0.cancelRemaining()
+        }
+        let run = PhaseSpendApproval.Run(id: "run", label: "Batch", detail: "", batchID: batch.id, at: Date())
+        #expect(run.counting([stopped]).images == 0)
+        let counted = run.counting([stopped], stored: [placeholders[0].id, "unrelated"])
+        #expect(counted.images == 1)
+        #expect(counted.costEUR == nil)
     }
 
     @Test func cancellationAfterFinalInputChecksCannotPublishThePackage() async throws {

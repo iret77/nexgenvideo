@@ -72,7 +72,7 @@ struct AssetProvenanceSection: View {
                     if let revision = package?.payload.promptRevisionID { row("Prompt revision", revision) }
                     if !mediaDetails, let prompt = package?.payload.prompt { row("Submitted prompt", prompt, prompt: true) }
                     if let loadFailure {
-                        Text(loadFailure).foregroundStyle(AppTheme.Status.errorColor).textSelection(.enabled)
+                        Text(loadFailure).foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled)
                             .reviewAcceptanceProbe("asset.production-origin.error", text: loadFailure)
                     }
                 }
@@ -148,7 +148,7 @@ struct AssetProvenanceSection: View {
                 }
             } else if let loadFailure {
                 InspectorSection("Origin") { row("Source", "Unavailable — production provenance needs review")
-                    Text(loadFailure).foregroundStyle(AppTheme.Status.errorColor).textSelection(.enabled)
+                    Text(loadFailure).foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled)
                         .reviewAcceptanceProbe("asset.production-origin.error", text: loadFailure)
                 }
             } else if loadedReceipt == nil {

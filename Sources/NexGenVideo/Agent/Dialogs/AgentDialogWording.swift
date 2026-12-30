@@ -18,7 +18,7 @@ enum AgentDialogWording {
     ]
     /// Sentences that send the user to the chat; an option such as "Use the text below" is a choice about the picture.
     private static let chatPointers: [String] = [
-        #"(?i)(?<![\p{L}\p{N},]\s)\b(?:please\s+)?(?:see|read|use|check|review)\s+(?:(?:the|my)\s+(?:[\p{L}-]+\s+)?(?:message|chat|summary|reading|text|notes?|list)\s+)?(?:above|below)(?=\s*(?:[.,;:!)]|$)|\s+(?:before|first|then)\b)"#,
+        #"(?i)(?<![\p{L}\p{N},]\s)\b(?:please\s+)?(?:see|read|use|check|review)\s+(?:(?:the|my)\s+(?:[\p{L}-]+\s+)?(?:message|chat|summary|reading|text|notes?|list)\s+)?(?:above|below)(?:\s+this\s+(?:card|question|form|dialog))?(?=\s*(?:[.,;:!)]|$)|\s+(?:before|first|then)\b)"#,
         #"(?i)\bmy\s+[^.!?]{1,60}\s(?:is|are)\s+in\s+(?:the|my)\s+(?:message|chat|summary)\s+(?:above|below)(?:\s+this\s+(?:card|question|form|dialog))?(?=\s*(?:[.,;:!)]|$))"#,
         #"(?i)\bfollows\s+(?:the|my)\s+summary\s+(?:above|below)(?=\s*(?:[.,;:!)]|$))"#,
         #"(?i)(?<![\p{L}\p{N},]\s)\b(?:lies|lesen\s+Sie|beachte|beachten\s+Sie)\s+(?:die|den|meine|meinen)\s+(?:Nachricht|Zusammenfassung|Text|Chat)\s+(?:oben|unten)(?=\s*(?:[.,;:!)]|$))"#,

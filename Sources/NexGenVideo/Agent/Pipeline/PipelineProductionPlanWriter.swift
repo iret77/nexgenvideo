@@ -457,7 +457,8 @@ enum PipelineProductionPlanWriter {
         do { format = try Aspect.resolveBriefAspect(aspectRatio: brief.aspectRatio.rawValue, aspectRatioOther: brief.aspectRatioOther) }
         catch let error as Aspect.Unresolvable { throw GateBlocked(error.message) }
         let route = ProductionRouteDisciplineV1(capabilityProfile: candidate.capabilities.effective)
-        switch Aspect.order(requirement.aspectRatio, brief: format, offered: route.aspectRatios ?? []) {
+        switch Aspect.order(requirement.aspectRatio, brief: format,
+            typed: brief.aspectRatio == .other ? brief.aspectRatioOther : nil, offered: route.aspectRatios ?? []) {
         case .ratio(let ratio): return requirement.ordering(aspectRatio: ratio)
         case .refused(let reason): throw GateBlocked(reason)
         }

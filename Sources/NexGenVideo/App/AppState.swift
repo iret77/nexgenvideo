@@ -773,10 +773,10 @@ final class AppState {
             return await installPack(id: pinned.id, version: pinned.version, for: projectURL, using: manager)
         case .upgrade(let entry):
             guard confirm(
-                message: "Install \(packName) \(entry.version)?",
-                informative: "\(reason) NexGenVideo can update a protected copy of the project to \(entry.version). "
+                message: "Update “\(Self.projectName(projectURL))” to \(packName) \(entry.version)?",
+                informative: "\(reason) NexGenVideo installs \(packName) \(entry.version) and updates a protected copy of the project. "
                     + "The saved project remains unchanged until you save.",
-                action: "Install") else { return false }
+                action: "Install and Update") else { return false }
             return await installPack(id: pinned.id, version: entry.version, for: projectURL, upgradeFrom: pinned, using: manager)
         case .unavailable:
             let incompatibility: PluginIncompatibility?

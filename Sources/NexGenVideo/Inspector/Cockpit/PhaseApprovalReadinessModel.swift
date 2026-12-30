@@ -78,7 +78,7 @@ final class PhaseApprovalReadinessModel {
         let size: [Int]
         let media: [Medium]?
 
-        @MainActor init?(phase: String?, editor: EditorViewModel) {
+        @MainActor init?(phase: String?, editor: EditorViewModel, dataRoot: URL?) {
             guard let root = editor.workingRoot else { return nil }
             self.phase = phase
             self.root = root
@@ -87,13 +87,18 @@ final class PhaseApprovalReadinessModel {
             declaredPack = editor.declaredPluginName
             declaredBinding = editor.declaredPluginBinding
             declaredContract = editor.declaredProductionContract
-            operation = DataRootResolver.dataRoot(of: root)
+            operation = dataRoot
                 .flatMap { editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: $0) }
             streaming = editor.agentService.isStreaming
             timeline = phase == "render" ? editor.timeline : nil
             size = [editor.timeline.width, editor.timeline.height]
             media = phase == "render" ? editor.mediaAssets.map { Medium(id: $0.id, url: $0.url) } : nil
         }
+    }
+
+    /// The phase's first check still runs and will end in the Start question.
+    func expectsStart(of requested: String) -> Bool {
+        phase == requested && documentMissing && settled?.phase != requested
     }
 
     var snapshot: PhaseApprovalSnapshot {
@@ -149,8 +154,10 @@ final class PhaseApprovalReadinessModel {
     }
 
     /// Asking again for unchanged inputs keeps the pending or settled verdict; only an explicit retry forces a new check.
-    func refresh(phase requested: String?, editor: EditorViewModel, force: Bool = false) {
-        let request = Request(phase: requested, editor: editor)
+    /// A panel that already resolved the project's data root passes it, so the project file is not read again here.
+    func refresh(phase requested: String?, editor: EditorViewModel, dataRoot resolved: URL? = nil, force: Bool = false) {
+        let dataRoot = resolved ?? editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) }
+        let request = Request(phase: requested, editor: editor, dataRoot: dataRoot)
         if !force, let request, request == self.request, isRefreshing || mutation == .ready { return }
         self.request = request
         token += 1
@@ -158,8 +165,7 @@ final class PhaseApprovalReadinessModel {
         noOpenPhase = false
         phase = requested
         documentMissing = requested.flatMap { phase in
-            editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) }
-                .map { PhaseArtifactReadState.isMissing(phase: phase, dataRoot: $0) }
+            dataRoot.map { PhaseArtifactReadState.isMissing(phase: phase, dataRoot: $0) }
         } ?? false
         approval = .blocked("Checking approval readiness.")
         mutation = .checking

@@ -20,14 +20,14 @@ struct ScriptPanelView: View {
     }
 
     private var editable: Bool {
-        guard !loading, editor.projectState?.nextPhaseName == "script",
+        guard review != nil, editor.projectState?.nextPhaseName == "script",
               let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return false }
         _ = editor.pipelinePhaseExecution.snapshot
         return editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil
     }
 
     private var editingGuidance: String {
-        if loading { return "Loading Script…" }
+        if review == nil, loading { return "Loading Script…" }
         guard let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else {
             return "Open a project to edit its Script."
         }
@@ -53,7 +53,7 @@ struct ScriptPanelView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
-                if loading { ProgressView().controlSize(.small) }
+                if loading, review == nil { ProgressView().controlSize(.small) }
                 if let failure {
                     Text(failure).foregroundStyle(AppTheme.Status.errorColor)
                     Button("Reload Script") { Task { await load() } }.buttonStyle(InlineActionButtonStyle())
@@ -87,20 +87,22 @@ struct ScriptPanelView: View {
         let home = editor.workingRoot
         let generation = UUID()
         loadGeneration = generation
-        review = nil; failure = nil; loading = true
+        // The shown Script stays until the new one is read, so a refresh never takes a scene away under a click.
+        if reviewHome != home { review = nil; expandedScenes = []; fullScriptExpanded = false }
+        failure = nil; loading = true
         defer { if loadGeneration == generation { loading = false } }
-        guard let home, let root = DataRootResolver.dataRoot(of: home) else { return }
+        guard let home, let root = DataRootResolver.dataRoot(of: home) else { review = nil; return }
         do {
             _ = try ProjectPackGate.requireLiveMutation(projectURL: home, declaredPack: editor.declaredPluginName,
                 declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
-            guard FileManager.default.fileExists(atPath: root.appendingPathComponent(ScriptV1.currentPath).path) else { return }
+            guard FileManager.default.fileExists(atPath: root.appendingPathComponent(ScriptV1.currentPath).path) else { review = nil; return }
             let value = try await Task.detached(priority: .userInitiated) { try ProductionPlanningPresentation.scriptReview(dataRoot: root) }.value
             guard !Task.isCancelled, editor.workingRoot == home, loadGeneration == generation else { return }
-            if reviewHome != home { expandedScenes = []; fullScriptExpanded = false }
             review = value
             reviewHome = home
         } catch {
             guard !Task.isCancelled, editor.workingRoot == home, loadGeneration == generation else { return }
+            review = nil
             failure = error.localizedDescription
         }
     }
@@ -123,7 +125,9 @@ struct ScriptSummaryView: View {
                 Text(lead)
                     .foregroundStyle(AppTheme.Text.primaryColor)
                     .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help(lead)
                     .frame(maxWidth: AppTheme.ComponentSize.treatmentReadingMaxWidth, alignment: .leading)
                     .reviewAcceptanceProbe("script.summary", text: lead)
             }
@@ -228,7 +232,7 @@ struct ScriptSceneBody: View {
                 DocumentFacts(rows: adaptation.parts.enumerated().map { DocumentFact(id: $0.offset, label: $0.element.label,
                                                                                       value: $0.element.value) })
                     .reviewAcceptanceProbe("\(probePrefix).parts.\(scene.id)",
-                                           text: adaptation.parts.map { "\($0.label): \($0.value)" }.joined(separator: "\n"))
+                                           text: adaptation.parts.map { "\($0.label): \(TreatmentDisplayText.inline($0.value))" }.joined(separator: "\n"))
             }
             if let remainder = adaptation.remainder {
                 MarkdownText(text: remainder)
@@ -236,14 +240,23 @@ struct ScriptSceneBody: View {
             }
             ForEach(Array(scene.events.enumerated()), id: \.element.id) { offset, event in
                 DocumentNumberedRow(number: offset + 1) { eventContent(event) }
-                    .reviewAcceptanceProbe(eventProbePrefix + event.id, text: event.action)
+                    .reviewAcceptanceProbe(eventProbePrefix + event.id, text: Self.shownText(event))
             }
         }
     }
 
+    /// An action's text as the row shows it, with its dialogue on the next line.
+    static func shownText(_ event: ScriptV1.Event) -> String {
+        [actionText(event), event.dialogue].compactMap { $0 }.joined(separator: "\n")
+    }
+
+    private static func actionText(_ event: ScriptV1.Event) -> String {
+        TreatmentDisplayText.clean(event.action)
+    }
+
     @ViewBuilder
     private func eventContent(_ event: ScriptV1.Event) -> some View {
-        MarkdownText(text: TreatmentDisplayText.clean(event.action))
+        MarkdownText(text: Self.actionText(event))
         if let dialogue = event.dialogue {
             Text(dialogue).italic()
                 .interfaceFont(size: AppTheme.Typography.reading)
@@ -252,20 +265,22 @@ struct ScriptSceneBody: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
-        DisclosureSection("Treatment and source references") {
+        DisclosureSection(accessibilityTitle: Text("Treatment and source references")) {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                 Text("Treatment").fontWeight(AppTheme.FontWeight.medium)
                 ForEach(Array((review.treatmentExcerpts[event.id] ?? []).enumerated()), id: \.offset) { _, excerpt in
-                    ArtifactDocumentView(text: excerpt)
+                    ArtifactDocumentView(text: excerpt, textColor: AppTheme.Text.tertiaryColor)
                 }
                 if let excerpts = review.sourceExcerpts[event.id], !excerpts.isEmpty {
                     Text("Original story").fontWeight(AppTheme.FontWeight.medium)
                     ForEach(Array(excerpts.enumerated()), id: \.offset) { _, excerpt in
-                        ArtifactDocumentView(text: excerpt)
+                        ArtifactDocumentView(text: excerpt, textColor: AppTheme.Text.tertiaryColor)
                     }
                 }
             }
             .foregroundStyle(AppTheme.Text.tertiaryColor)
+        } label: {
+            Text("Treatment and source references").foregroundStyle(AppTheme.Text.tertiaryColor)
         }
     }
 }
@@ -281,7 +296,7 @@ struct ScriptDocumentView: View {
         let script = review.script
         let summary = TreatmentDisplayText.clean(script.summary).trimmingCharacters(in: .whitespacesAndNewlines)
         DocumentColumn {
-            if !summary.isEmpty { DocumentLead(text: summary, probe: "script.document.lead") }
+            if !summary.isEmpty { DocumentOpening(text: summary, probePrefix: "script.document") }
             ForEach(Array(script.scenes.enumerated()), id: \.element.id) { offset, scene in
                 if offset > 0 { AppDivider() }
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {

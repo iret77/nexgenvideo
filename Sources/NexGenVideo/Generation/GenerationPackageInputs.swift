@@ -247,6 +247,15 @@ extension GenerationPackageInputs {
         })?.element.path
     }
 
+    /// The Bible subject a frame's reference plan names for this input; nil when none was recorded.
+    static func recordedSubjectID(_ reference: GenerationReferenceReceipt, package: GenerationPackageV1) -> String? {
+        guard let bindings = package.payload.generationInput.frameReferencePlan?.bindings,
+              let id = bindings.enumerated().first(where: {
+                  "frame-reference:\($0.offset):\($0.element.sha256)" == reference.assetID
+              })?.element.entityID, !id.isEmpty else { return nil }
+        return id
+    }
+
     /// Nil for a library reference.
     static func projectReferenceStatus(_ reference: GenerationReferenceReceipt, package: GenerationPackageV1,
                                        home: URL) -> ProjectReferenceStatus? {

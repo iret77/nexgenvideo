@@ -131,6 +131,36 @@ def latest_writes(output, limit=8):
             for mtime, name in sorted(rows, reverse=True)[:limit]]
 
 
+def rebuild_progress(output):
+    """Completes each progress document from the journal a crashed or killed app left behind."""
+    for journal in sorted(output.rglob('*.journal.jsonl')):
+        document = journal.with_name(journal.name.removesuffix('.journal.jsonl') + '.json')
+        try:
+            value = json.loads(document.read_text()) if document.is_file() else {
+                'schema': 'native-visual-source-progress/v1', 'interactions': [], 'screenshots': [],
+                'screenshotUptimes': [], 'latestField': {}, 'diagnostic': None, 'failure': None}
+            applied = 0
+            for raw in journal.read_bytes().split(b'\n')[:-1]:
+                line = json.loads(raw)
+                # The document already holds every line up to its own last persist.
+                if line['uptime'] <= value.get('persistedUptime', -1):
+                    continue
+                if line['from'] > len(value['interactions']):
+                    raise ValueError('The journal does not continue its progress document')
+                value['interactions'][line['from']:] = line['interactions']
+                for key in ('screenshots', 'screenshotUptimes'):
+                    value[key] += line.get(key, [])
+                for key in ('latestField', 'diagnostic'):
+                    if key in line:
+                        value[key] = line[key]
+                value.update(stage=line['stage'], persistedUptime=line['uptime'])
+                applied += 1
+            if applied:
+                atomic_json(document, {**value, 'rebuiltFromJournal': True})
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f'Native progress not rebuilt from {journal.name}: {error}', file=sys.stderr)
+
+
 def validate_processes(case, rows, scale):
     starts = [row for row in rows if row.get('event') == 'started']
     count = 3 if case == 'generationrecovery' else 2 if case == 'exportrecovery' else 1
@@ -178,8 +208,9 @@ def run_case(executable, output, case, scale, section=None):
                            'NGV_WORKSPACE_UI_CASE': case, 'NGV_INSPECTOR_UI_ACCEPTANCE': '1'}
             if section is not None:
                 environment['NGV_WORKSPACE_UI_SECTION'] = section
-            scenario = case if case in {'analysis', 'appnle', 'corefilmreview', 'filmreview', 'frames', 'genericnle',
-                                        'hoststates', 'performance', 'performanceroles'} else None
+            scenario = case if case in {'aienhanced', 'analysis', 'animatedstill', 'appnle', 'corefilmreview', 'filmreview',
+                                        'framecontinuation', 'frames', 'genericnle', 'hoststates', 'medialibrary',
+                                        'nativeextension', 'performance', 'performanceroles'} else None
             if scenario and section is not None:
                 scenario = case + '.' + section
             with session(Path(executable).parents[2], environment, output, scenario, scale=round(scale * 100)) as client, log_path.open('w') as log:
@@ -228,6 +259,7 @@ def run_case(executable, output, case, scale, section=None):
                 result['latestEvidenceWrites'] = latest_writes(output)
             except OSError as error:
                 result['latestEvidenceWrites'] = {'error': type(error).__name__}
+            rebuild_progress(output)
         result.update(exitCode=code, elapsedSeconds=time.monotonic() - started)
         atomic_json(result_path, result)
     print(json.dumps(result, sort_keys=True))

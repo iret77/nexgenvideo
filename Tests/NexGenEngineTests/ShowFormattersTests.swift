@@ -34,6 +34,38 @@ struct ShowFormattersTests {
         #expect(ShowArtifact.gate("production_design", dataRoot: dataRoot) == "_No production_design.yaml exists — Production Design has not run._")
     }
 
+    @Test("a linked artifact is refused instead of shown")
+    func linkedArtifactIsRefused() throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let dataRoot = try ProjectScaffold.initProject(home: home, name: "demo")
+        let target = home.appendingPathComponent("elsewhere.json")
+        try Data("{}".utf8).write(to: target)
+        let script = dataRoot.appendingPathComponent(ScriptV1.currentPath)
+        try FileManager.default.createDirectory(at: script.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: script, withDestinationURL: target)
+        #expect(throws: ProjectLocalFileError.symbolicLink(ScriptV1.currentPath)) { try ShowFormatters.showScript(dataRoot) }
+    }
+
+    @Test("the Storyboard preview names a step its shots use but the Storyboard lacks")
+    func missingStepIsNamed() throws {
+        let home = tempHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let dataRoot = try ProjectScaffold.initProject(home: home, name: "demo")
+        let header = PlanningArtifactHeaderV1(projectID: "demo", revision: 1, origin: .userRevision, inputs: [])
+        try YAMLArtifactStore(dataRoot: dataRoot).save(StoryboardV2(header: header, summary: "A jump.", steps: [
+            .init(id: "run", sceneID: "roof", eventIDs: [], function: .story, action: "Mara runs."),
+        ]), to: StoryboardV2.currentPath)
+        try JSONArtifactStore(dataRoot: dataRoot).save(StoryboardTimingV1(header: header, timebase: .init(ticksPerSecond: 24),
+            mode: .generic, rangeDurationTicks: 48, shots: [
+                .init(id: "s1", primaryStepID: "run", additionalStepIDs: ["jump"], startTicks: 0, durationTicks: 48,
+                      framing: .init(scale: "wide", composition: "centered", cameraView: "front"), moments: []),
+            ]), to: StoryboardTimingV1.currentPath)
+        let shown = try ShowFormatters.showStoryboard(dataRoot)
+        #expect(shown.contains("  > Mara runs."))
+        #expect(shown.contains("  > Step `jump` is missing from the Storyboard."))
+    }
+
     @Test("brief gate renders the artifact once written")
     func briefSmoke() throws {
         let home = tempHome()

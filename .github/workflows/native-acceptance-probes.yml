@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: Native detail tests (image viewer, generation review, reopen question) or the reviewed Release test selection
+        description: Native detail tests (image viewer, generation review, reopen question)
         type: choice
-        options: [viewer-shortcuts, release-test-plan]
+        options: [viewer-shortcuts]
         default: viewer-shortcuts
 
 permissions:
@@ -18,24 +18,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release-test-plan:
-    if: inputs.scope == 'release-test-plan'
-    runs-on: macrunner
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-native-test-python
-      - uses: ./.github/actions/setup-xcode-27
-      - name: Verify the reviewed test selection against the sealed original run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
-          export HOME="$RUNNER_TEMP/nexgenvideo-test-home" CFFIXED_USER_HOME="$RUNNER_TEMP/nexgenvideo-test-home"
-          python3 scripts/internal_test_selection.py --preview
-
   viewer-shortcuts:
     if: inputs.scope == 'viewer-shortcuts'
     runs-on: macrunner
