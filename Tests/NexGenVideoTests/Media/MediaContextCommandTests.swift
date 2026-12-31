@@ -48,6 +48,31 @@ struct MediaContextCommandTests {
         #expect(editor.folders.isEmpty)
         #expect(editor.mediaAssets.isEmpty)
     }
+    @Test func aTileMenuDeletesItsOwnTileWhenTheSelectionIsElsewhere() {
+        let editor = EditorViewModel()
+        let folder = editor.createFolder(name: "Shots")
+        let other = editor.createFolder(name: "Audio")
+        let asset = MediaAsset(id: "asset", url: URL(fileURLWithPath: "/tmp/context.mov"), type: .video, name: "Context")
+        let kept = MediaAsset(id: "kept", url: URL(fileURLWithPath: "/tmp/kept.mov"), type: .video, name: "Kept")
+        editor.mediaAssets = [asset, kept]
+
+        #expect(editor.deleteMedia(fromFolder: folder))
+        #expect(editor.folders.map(\.id) == [other])
+
+        editor.selectedFolderIds = [other]
+        editor.selectedMediaAssetIds = [kept.id]
+        #expect(!editor.deletesMediaSelection(fromAsset: asset.id))
+        #expect(editor.deleteMedia(fromAsset: asset.id))
+        #expect(editor.mediaAssets.map(\.id) == [kept.id])
+        #expect(editor.folders.map(\.id) == [other])
+
+        editor.selectedFolderIds = [other]
+        editor.selectedMediaAssetIds = [kept.id]
+        #expect(editor.deletesMediaSelection(fromFolder: other))
+        #expect(editor.deleteMedia(fromFolder: other))
+        #expect(editor.folders.isEmpty && editor.mediaAssets.isEmpty)
+    }
+
     @Test func previewFallbackIsNeverAddedToTheDeletionScope() {
         let editor = EditorViewModel()
         let folder = editor.createFolder(name: "Shots")
