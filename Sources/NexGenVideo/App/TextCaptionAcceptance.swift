@@ -69,7 +69,8 @@ enum TextCaptionAcceptance {
             let titleCreated = title.mediaType == .text && added != timeline
             let titleUndone = try await undo(timeline); let titleRedone = try await undo(added, redo: true)
             try await GenericNLEAcceptance.pointerOnClip(title, editor: editor, window: window, driver: driver)
-            try await driver.click("inspector.tab.Text", in: window, enabled: false)
+            // A single title has one inspector page, so there is no tab to choose.
+            try await driver.wait("title inspector") { editor.selectedClipIds == [title.id] && driver.text("text.content", in: window) == "Text" }
             try await driver.fill("text.content", value: "Release title", in: window, requireFocusExit: true)
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
             try await driver.wait("clean document before pending text edit", seconds: 30) { !document.isDocumentEdited }
@@ -144,7 +145,7 @@ enum TextCaptionAcceptance {
             }
             try driver.capture("styled-title", target: window)
             let second = try await addTitle()
-            try await driver.click("inspector.tab.Text", in: window, enabled: false)
+            try await driver.wait("second title inspector") { editor.selectedClipIds == [second.id] && driver.text("text.content", in: window) == "Text" }
             try await driver.fill("text.content", value: "Second layer", in: window, requireFocusExit: true)
             let independentLayers = second.id != title.id && editor.clipFor(id: title.id)?.textContent == "Release title"
                 && editor.clipFor(id: second.id)?.textContent == "Second layer"

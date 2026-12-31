@@ -44,7 +44,10 @@ enum ProductionSourceVideoOwnerAcceptance {
                 })
             if kind == .aiEnhanced { try await prepareSourceOnlyReferences(context: context, driver: driver) }
             else { try await ProductionV2PreRenderAcceptance.references(context: context, driver: driver) }
-            try await ProductionV2PlanningAcceptance.sketchPass(context: context, generation: generation.first, driver: driver)
+            // The image offering lives in the first generation's catalog, so its executor compiles the sketches.
+            let sketchContext = ProductionPlanningAcceptanceFixture.Context(document: context.document, packageURL: context.packageURL,
+                dataRoot: root, executor: generation.first.executor(editor: editor))
+            try await ProductionV2PlanningAcceptance.sketchPass(context: sketchContext, generation: generation.first, driver: driver)
             let draft = try await readDraft(root)
             guard draft.shots.count == 2 else { throw GateBlocked("The actual source-recipe plan no longer has two shots.") }
             let nativeDraftChoice = kind == .aiEnhanced

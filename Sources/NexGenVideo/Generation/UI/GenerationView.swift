@@ -103,6 +103,8 @@ struct GenerationView: View {
     @State private var dragStartExtra: Double?
     @State private var measuredPanelHeight: CGFloat = 0
     @State private var measuredPromptHeight: CGFloat = 0
+    @State private var measuredReviewHeight: CGFloat = 0
+    @State private var reviewContentHeight: CGFloat = 0
 
     private var reviewDraft: [String] {
         var values = [prompt, selectedType.rawValue, selectedModelID, String(describing: selectedDuration), selectedAspectRatio, selectedResolution,
@@ -144,6 +146,14 @@ struct GenerationView: View {
             - Double(chromeHeight)
             - Double(AppTheme.GenerationPanel.promptMinHeight)
         return max(0, available)
+    }
+
+    /// The asset list takes all flexible height, so the review asks for its own; an enlarged prompt gives way to it.
+    private var reviewHeight: CGFloat {
+        guard measuredPanelHeight > 0, maxPanelHeight > 0 else { return 0 }
+        let available = CGFloat(maxPanelHeight) - AppTheme.Spacing.sm * 2 - (chromeHeight - measuredReviewHeight)
+            - AppTheme.GenerationPanel.promptMinHeight
+        return max(0, min(reviewContentHeight, AppTheme.ComponentSize.agentAssetPickerHeight, available))
     }
 
     private var promptHeight: CGFloat {
@@ -1023,6 +1033,7 @@ struct GenerationView: View {
     private var promptArea: some View {
         ZStack(alignment: .topLeading) {
             TextEditor(text: $prompt)
+                .accessibilityLabel("Prompt")
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .scrollContentBackground(.hidden)
                 .scrollIndicators(.automatic)
@@ -1158,6 +1169,7 @@ struct GenerationView: View {
     ) -> some View {
         ZStack(alignment: .topLeading) {
             TextEditor(text: text)
+                .accessibilityLabel(placeholder)
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .scrollContentBackground(.hidden)
                 .scrollIndicators(.automatic)
@@ -1186,8 +1198,11 @@ struct GenerationView: View {
                     GenerationPackageReviewView(package: package, probePrefix: probeID("package"))
                         .interfaceFont(size: AppTheme.Typography.ui)
                         .padding(AppTheme.Spacing.md)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { reviewContentHeight = $0 }
                 }
-                .frame(maxHeight: AppTheme.ComponentSize.agentAssetPickerHeight)
+                .frame(height: reviewHeight)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredReviewHeight = $0 }
+                .onDisappear { measuredReviewHeight = 0 }
                 WrapLayout(spacing: AppTheme.Spacing.sm, trailingLastItem: true) {
                     Button("Discard Review") { reviewAttemptID = nil; reviewedGeneration = nil; reviewedDraft = nil }
                         .reviewAcceptanceProbe(probeID("discard"))

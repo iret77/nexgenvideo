@@ -24,10 +24,11 @@ final class ProductionRepairAcceptanceRuntime: AgentRuntimeAdapter {
     func send(_ request: AgentRuntimeTurnRequest) throws -> AsyncStream<AgentRuntimeEventEnvelope> {
         guard let session, session.sessionID == request.sessionID else { throw GateBlocked("The native planning session changed.") }
         guard let next else {
+            let reply = ProductionV2PlanningAcceptance.recordingReply(request, phase: try currentPhase(session))
             state = .ready(sessionID: request.sessionID)
             return AsyncStream { continuation in
                 continuation.yield(.init(sessionID: request.sessionID, turnID: request.turnID,
-                    event: .text(messageID: nil, value: "The isolated transport received the actual current phase.", isDelta: false)))
+                    event: .text(messageID: nil, value: reply, isDelta: false)))
                 continuation.yield(.init(sessionID: request.sessionID, turnID: request.turnID, event: .terminal(.completed(.endTurn))))
                 continuation.finish()
             }
@@ -50,6 +51,18 @@ final class ProductionRepairAcceptanceRuntime: AgentRuntimeAdapter {
                 state = .ready(sessionID: request.sessionID); continuation.finish()
             }
         }
+    }
+    private func currentPhase(_ session: AgentRuntimeSessionRequest) throws -> String {
+        guard let home = session.workingDirectory, let root = DataRootResolver.dataRoot(of: home),
+              let workflow = try PhaseContractRuntime.resolveWorkflow(dataRoot: root, expectedPack: nil, expectedProductionContract: .current) else {
+            throw GateBlocked("The planning turn has no Core production.")
+        }
+        let project = try JSONDecoder().decode(ProjectStateData.self,
+            from: NativeCockpitReader.stateJSON(dataRoot: root, workflow: workflow))
+        guard let phase = project.isComplete ? "complete" : project.nextPhaseName else {
+            throw GateBlocked("The planning turn has no current production phase.")
+        }
+        return phase
     }
     func cancel(sessionID: UUID) { task?.cancel(); task = nil; state = .ready(sessionID: sessionID) }
     func end(sessionID: UUID) { task?.cancel(); task = nil; session = nil; state = .ended(sessionID: sessionID) }

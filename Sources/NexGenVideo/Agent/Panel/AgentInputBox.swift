@@ -157,6 +157,7 @@ struct AgentInputBox<LeadingTools: View>: View {
         ZStack(alignment: .topLeading) {
             TextEditor(text: $draft)
                 .id(textEditorID)
+                .accessibilityLabel("Message")
                 .reviewAcceptanceProbe("agent.composer.input", text: draft)
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .scrollContentBackground(.hidden)

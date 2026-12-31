@@ -2125,6 +2125,8 @@ enum WorkspaceUIAcceptance {
         defaults.set(true, forKey: "inspectorPanelVisible")
         defaults.set(false, forKey: "keyframesPanelVisible")
         defaults.set(true, forKey: SearchIndexConfig.enabledDefaultsKey)
+        // An earlier section on this machine may have chosen another layout.
+        defaults.removeObject(forKey: "layoutPreset")
         resetSplitAutosaveDefaults()
     }
 
@@ -2756,6 +2758,7 @@ enum WorkspaceUIAcceptance {
     }
 
     static func recordEditorSizeProbe(proposal: ProposedViewSize, result: CGSize) {
+        NativeLayoutTrace.note("measure", id: "editor", size: result)
         guard isRequested, editorSizeProbes.count < 32 else { return }
         editorSizeProbes.append([
             "proposalWidth": String(describing: proposal.width),

@@ -86,6 +86,7 @@ struct FeedbackView: View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
             fieldLabel("Describe the issue or feedback")
             TextEditor(text: $message)
+                .accessibilityLabel("Describe the issue or feedback")
                 .interfaceFont(size: AppTheme.Typography.ui)
                 .foregroundStyle(AppTheme.Text.primaryColor)
                 .scrollContentBackground(.hidden)

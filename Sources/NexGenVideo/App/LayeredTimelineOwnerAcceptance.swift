@@ -89,7 +89,8 @@ enum LayeredTimelineOwnerAcceptance {
                 try await revealTrack(titleTrack.id, editor: editor, window: window, driver: driver)
                 try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
                 try await driver.wait("native title selection") { editor.selectedClipIds == [clip.id] && editor.activePreviewTab == .timeline }
-                try await driver.click("inspector.tab.Text", in: window, enabled: false)
+                // A single title has one inspector page, so there is no tab to choose.
+                try await driver.wait("title inspector " + text) { driver.text("text.content", in: window) == "Text" }
                 try await driver.fill("text.content", value: text, in: window, requireFocusExit: true)
                 try await driver.fill("inspector.value.Text size", value: "144", in: window, requireFocusExit: true)
                 if editor.clipFor(id: clip.id)?.textStyle?.shadow.enabled == true { try await driver.click("text.toggle.Shadow", in: window) }

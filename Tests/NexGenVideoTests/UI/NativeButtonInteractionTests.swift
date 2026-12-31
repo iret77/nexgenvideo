@@ -3800,8 +3800,11 @@ struct GenerationReviewCatalogTests {
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.contentView = nil; window.close() }
-        window.contentView = NSHostingView(rootView: GenerationView(maxPanelHeight: 600, workspace: .media, services: services)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        // The Media panel's asset list claims all flexible height above the panel.
+        window.contentView = NSHostingView(rootView: VStack(spacing: 0) {
+            Color.clear.layoutPriority(1)
+            GenerationView(maxPanelHeight: 480, workspace: .media, services: services)
+        }
             .environment(editor).environment(\.pipelineAcceptanceProbes, true))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -3816,6 +3819,12 @@ struct GenerationReviewCatalogTests {
         try await driver.wait("review or its reason") {
             changed && (driver.state("generation.media.approve", in: window) == true
                 || driver.text("generation.media.error", in: window) != nil)
+        }
+        if driver.state("generation.media.approve", in: window) == true {
+            try await driver.wait("the request to approve is readable") {
+                driver.shown("generation.media.package.details", in: window)
+                    && driver.shown("generation.media.approve", in: window)
+            }
         }
         return (driver.state("generation.media.approve", in: window) == true,
                 driver.text("generation.media.model", in: window), driver.text("generation.media.error", in: window))
@@ -3930,6 +3939,21 @@ extension NativeButtonInteractionTests {
             tolerating: [kAXTitleAttribute])
         #expect(untolerated.failure != nil && untolerated.values.isEmpty)
         #expect(untolerated.statuses[kAXValueAttribute] == AXError.cannotComplete.rawValue)
+    }
+
+    @Test func onlyATextAreaMayFailItsDescription() {
+        let failed = AXError.failure.rawValue
+        #expect(Query.descriptionFailure(role: kAXTextAreaRole, status: failed) == nil)
+        let strict: [String?] = [kAXButtonRole, kAXStaticTextRole, kAXTextFieldRole, nil]
+        for role in strict {
+            #expect(Query.descriptionFailure(role: role, status: failed) == "AX-read-AXDescription:-25200")
+            #expect(Query.descriptionFailure(role: role, status: AXError.noValue.rawValue) == nil)
+            #expect(Query.descriptionFailure(role: role, status: AXError.success.rawValue) == nil)
+        }
+        let area = node(role: kAXTextAreaRole, label: nil, failure: kAXDescriptionAttribute)
+        #expect(Query.buttons(snapshot([area, node()]), title: "Undo", inside: probe).count == 1)
+        let button = node(label: nil, failure: kAXDescriptionAttribute)
+        #expect(Query.buttons(snapshot([button, node()]), title: "Undo", inside: probe).isEmpty)
     }
 
     @Test func aHelpTagAtTheWindowFrameIsNeverTheTargetWindow() {

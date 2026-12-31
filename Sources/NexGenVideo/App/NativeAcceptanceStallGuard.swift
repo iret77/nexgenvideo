@@ -9,6 +9,51 @@ enum NativeAcceptancePatience {
     static let factor = 4.0
 }
 
+/// The latest updates and sizes of the acceptance probes. A stalled main thread that keeps adding entries shows which
+/// view never settles; one that adds none loops inside the framework.
+enum NativeLayoutTrace {
+    struct Entry: Sendable {
+        let uptime: TimeInterval
+        let kind: String
+        let id: String
+        let size: CGSize?
+    }
+
+    struct Reading: Sendable {
+        var total = 0
+        var entries: [Entry] = []
+    }
+
+    private struct State: Sendable {
+        var active = false
+        var total = 0
+        var ring: [Entry] = []
+    }
+
+    private static let capacity = 512
+    private static let state = OSAllocatedUnfairLock(initialState: State())
+
+    static func start() { state.withLock { $0.active = true } }
+
+    static func note(_ kind: String, id: String, size: CGSize? = nil) {
+        let uptime = ProcessInfo.processInfo.systemUptime
+        state.withLock { current in
+            guard current.active else { return }
+            let entry = Entry(uptime: uptime, kind: kind, id: id, size: size)
+            if current.ring.count < capacity { current.ring.append(entry) } else { current.ring[current.total % capacity] = entry }
+            current.total += 1
+        }
+    }
+
+    /// Oldest entry first.
+    static func read() -> Reading {
+        state.withLock { current in
+            let start = current.ring.count < capacity ? 0 : current.total % capacity
+            return Reading(total: current.total, entries: Array(current.ring[start...] + current.ring[..<start]))
+        }
+    }
+}
+
 /// Ends a native acceptance run whose main queue stops serving work. It ticks on its own queue, so a stalled main
 /// thread cannot hold it back, and leaves the stalled stage, its pointer step and the thread stacks as evidence.
 enum NativeAcceptanceStallGuard {
@@ -16,6 +61,7 @@ enum NativeAcceptanceStallGuard {
     static let limitSeconds: TimeInterval = 60
     static let recordName = "native-stall.json"
     static let sampleName = "native-stall.sample.txt"
+    static let layoutName = "native-stall-layout.json"
     private static let suspensionSeconds: TimeInterval = 3.5
     private static let stackCaptures = 3
     // Bounds the captures, so the run ends even if a capture never returns.
@@ -80,7 +126,10 @@ enum NativeAcceptanceStallGuard {
             current.scale = scale
             return true
         }
-        if begins { queue.async { tick() } }
+        if begins {
+            NativeLayoutTrace.start()
+            queue.async { tick() }
+        }
     }
 
     /// A new driver stage; it ends the previous stage's pointer step.
@@ -172,6 +221,7 @@ enum NativeAcceptanceStallGuard {
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + exitDeadlineSeconds) {
             finish(stall, stacks: [], sample: "timedOut")
         }
+        let traced = NativeLayoutTrace.read()
         var stacks: [[String: Any]] = []
         for index in 0..<stackCaptures {
             // Repeated captures tell a blocked main thread from one that keeps running.
@@ -180,6 +230,12 @@ enum NativeAcceptanceStallGuard {
             let result = stall.evidence.appendingPathComponent(name).path.withCString { ngv_capture_self($0) }
             stacks.append(["file": name, "result": Int(result)])
         }
+        let later = NativeLayoutTrace.read()
+        write(["entriesBeforeStacks": traced.total, "entriesAfterStacks": later.total,
+               "latest": later.entries.map { entry -> [String: Any] in
+                   ["uptime": entry.uptime, "kind": entry.kind, "id": entry.id,
+                    "size": entry.size.map { [Double($0.width), Double($0.height)] } as Any? ?? NSNull()]
+               }], to: stall.evidence.appendingPathComponent(layoutName))
         let sample = MainThreadHangWatchdog.captureProcessSample(to: stall.evidence.appendingPathComponent(sampleName))
         finish(stall, stacks: stacks, sample: sample)
     }

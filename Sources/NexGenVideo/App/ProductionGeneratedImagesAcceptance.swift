@@ -109,8 +109,7 @@ enum ProductionGeneratedImagesAcceptance {
         }
         var stops = [editor.focusedImageThumbnail], forward = [assetIDs[0]], backward: [String] = []
         for _ in assetIDs.dropFirst() {
-            try driver.pressKey(48, characters: "\t", in: window)
-            try await driver.wait("Tab reaches another batch picture") {
+            try await GenerationBatchBusyOwnerAcceptance.tab("Tab reaches another batch picture", in: window, driver: driver) {
                 editor.focusedImageThumbnail.map { !stops.contains($0) } == true
             }
             let focus = editor.focusedImageThumbnail
@@ -118,8 +117,7 @@ enum ProductionGeneratedImagesAcceptance {
             stops.append(focus)
         }
         for focus in stops.dropLast().reversed() {
-            try driver.pressKey(48, characters: "\u{19}", modifiers: .shift, in: window)
-            try await driver.wait("Shift-Tab returns to the previous batch picture") { editor.focusedImageThumbnail == focus }
+            try await GenerationBatchBusyOwnerAcceptance.tab("Shift-Tab returns to the previous batch picture", back: true, in: window, driver: driver) { editor.focusedImageThumbnail == focus }
             backward.append(try await openFocused(focus))
         }
         guard forward == assetIDs, backward == Array(assetIDs.dropLast().reversed()) else {

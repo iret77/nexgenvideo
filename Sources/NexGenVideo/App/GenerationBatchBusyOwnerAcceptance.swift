@@ -192,10 +192,8 @@ enum GenerationBatchBusyOwnerAcceptance {
                 driver.state("production.image.rendered", in: window) != true && editor.focusedImageThumbnail == focus
             }
         }
-        try driver.pressKey(48, characters: "\t", in: window)
-        try await driver.wait("Tab leaves the batch picture") { editor.focusedImageThumbnail == nil }
-        try driver.pressKey(48, characters: "\u{19}", modifiers: .shift, in: window)
-        try await driver.wait("Shift-Tab returns to the batch picture") { editor.focusedImageThumbnail == focus }
+        try await tab("Tab leaves the batch picture", in: window, driver: driver) { editor.focusedImageThumbnail == nil }
+        try await tab("Shift-Tab returns to the batch picture", back: true, in: window, driver: driver) { editor.focusedImageThumbnail == focus }
         let deadline = ProcessInfo.processInfo.systemUptime + 10 * NativeAcceptancePatience.factor
         var spoken: [String] = []
         repeat {
@@ -213,6 +211,17 @@ enum GenerationBatchBusyOwnerAcceptance {
         try driver.capture("batch-picture-focus", target: window)
         try driver.record("batch picture by keyboard", fields: ["assetID": assetID, "spokenLabel": spoken[0], "openedWith": ["click", "return", "space"],
             "focusReturned": true, "tabAndBack": true])
+    }
+
+    /// One Tab moves the focus on; the record names the owner when it does not.
+    static func tab(_ label: String, back: Bool = false, in window: NSWindow, driver: ProductionVisualSourcesDriver,
+                    until reached: () -> Bool) async throws {
+        try driver.pressKey(48, characters: back ? "\u{19}" : "\t", modifiers: back ? .shift : [], in: window)
+        let deadline = ProcessInfo.processInfo.systemUptime + NativeAcceptancePatience.factor
+        while !reached(), ProcessInfo.processInfo.systemUptime < deadline { try await Task.sleep(for: .milliseconds(50)) }
+        try driver.observe("tab stop", fields: ["label": label, "reached": reached(),
+            "fullKeyboardAccess": NSApp.isFullKeyboardAccessEnabled, "firstResponder": String(describing: window.firstResponder)])
+        try await driver.wait(label, reached)
     }
 
     // The same project-filtered snapshots, newest first, that the activity panel's batch history renders.

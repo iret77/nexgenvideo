@@ -137,7 +137,7 @@ enum ProductionChronologyOwnerAcceptance {
         let approvedBefore = try await Task.detached { try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile) }.value.get("treatment").approved
         guard approvedBefore else { throw GateBlocked("Treatment was not canonically approved before Needs revision.") }
         try before.write(to: driver.output.appendingPathComponent("needs-revision-before-gates.yaml"))
-        try await confirmRevision("Needs revision", context: context, driver: driver)
+        try await confirmRevision("Needs revision", phase: "treatment", context: context, driver: driver)
         try await driver.wait("native Needs revision is reflected in the selected phase") {
             guard let phase = editor.projectState?.phases.first(where: { $0.phase == "treatment" }) else { return false }
             return !phase.approved && phase.state == "needs_revision" && editor.projectState?.nextPhaseName == "treatment"
@@ -162,18 +162,18 @@ enum ProductionChronologyOwnerAcceptance {
                                         driver: ProductionVisualSourcesDriver) async throws {
         let editor = context.editor
         try await ProductionV2PlanningAcceptance.selectPhase("treatment", context: context, driver: driver)
-        try await confirmRevision("Rewind to Treatment", context: context, driver: driver)
+        try await confirmRevision("Rewind to Treatment", phase: "treatment", context: context, driver: driver)
         try await driver.wait("explicit rewind persisted") {
             editor.projectState?.nextPhaseName == "treatment" && editor.projectState?.phases.first(where: { $0.phase == "treatment" })?.approved == false
         }
         try await ProductionV2PlanningAcceptance.selectPhase("treatment", context: context, driver: driver)
     }
 
-    private static func confirmRevision(_ action: String, context: ProductionPlanningAcceptanceFixture.Context,
-                                        driver: ProductionVisualSourcesDriver) async throws {
+    static func confirmRevision(_ action: String, phase: String, context: ProductionPlanningAcceptanceFixture.Context,
+                                driver: ProductionVisualSourcesDriver) async throws {
         let editor = context.editor, window = driver.window
-        try await driver.wait("approved Treatment ready to revise") {
-            !editor.agentService.isStreaming && editor.shownProductionPhase == "treatment"
+        try await driver.wait("approved " + phase + " ready to revise") {
+            !editor.agentService.isStreaming && editor.shownProductionPhase == phase
                 && driver.state("pipeline.overview.dock.revise", in: window) == true
         }
         try await driver.click("pipeline.overview.dock.revise", in: window)
@@ -202,7 +202,7 @@ enum ProductionChronologyOwnerAcceptance {
             }
             return now - stableSince >= 0.25
         }
-        guard let dialog = observedDialog else { throw GateBlocked("The Treatment revision confirmation disappeared.") }
+        guard let dialog = observedDialog else { throw GateBlocked("The revision confirmation of " + phase + " disappeared.") }
         try driver.capture("revision-confirmation", target: dialog)
         try AppNativeMenuAcceptance.accessibilityClick(action, in: dialog, driver: driver)
         try await driver.wait("revision confirmation closed") { !dialog.isVisible && window.isKeyWindow }

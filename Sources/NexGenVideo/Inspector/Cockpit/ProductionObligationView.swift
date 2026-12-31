@@ -470,6 +470,8 @@ private struct ProductionReferenceTile: View {
     var body: some View {
         Button { focused = true; select() } label: { face }
             .buttonStyle(FilmTileButtonStyle())
+            // One Tab stop: with keyboard navigation the button would be a second one.
+            .focusable(false)
             .focusable().focused($focused)
             .focusEffectDisabled()
             .onKeyPress(.return) { select(); return .handled }

@@ -10,12 +10,16 @@ final class PerformanceSpeechCapture: NSObject, AVSpeechSynthesizerDelegate, @un
     private var failure: String?
     private var endBufferReceived = false
     private var utteranceFinished = false
+    // macOS 27.3 sends no end buffer; then the speech ends once this long passes after its finish without a sample.
+    static let quietSeconds = 1.0
+    private var lastSignal = 0.0
 
     init(url: URL) { self.url = url; super.init() }
 
-    func append(_ buffer: AVAudioBuffer) {
+    func append(_ buffer: AVAudioBuffer, at now: Double = ProcessInfo.processInfo.systemUptime) {
         lock.lock(); defer { lock.unlock() }
         guard !done, failure == nil else { return }
+        lastSignal = now
         guard let pcm = buffer as? AVAudioPCMBuffer else {
             failure = "The installed voice returned unsupported compressed audio."
             file = nil; done = true
@@ -36,11 +40,23 @@ final class PerformanceSpeechCapture: NSObject, AVSpeechSynthesizerDelegate, @un
     }
 
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) { receivedUtteranceFinish() }
-    func receivedUtteranceFinish() { lock.lock(); defer { lock.unlock() }; utteranceFinished = true; completeIfReady() }
+    func receivedUtteranceFinish(at now: Double = ProcessInfo.processInfo.systemUptime) {
+        lock.lock(); defer { lock.unlock() }
+        utteranceFinished = true; lastSignal = now
+        completeIfReady()
+    }
     private func completeIfReady() { if endBufferReceived && utteranceFinished { file = nil; done = true } }
     func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) { finish("Speech synthesis was cancelled.") }
     func finish(_ message: String?) { lock.lock(); defer { lock.unlock() }; guard !done else { return }; if let message { failure = message }; file = nil; done = true }
-    func status() -> (Bool, String?) { lock.lock(); defer { lock.unlock() }; return (done, failure) }
+    func status(at now: Double = ProcessInfo.processInfo.systemUptime) -> (Bool, String?) {
+        lock.lock(); defer { lock.unlock() }
+        if utteranceFinished, file != nil, failure == nil, now - lastSignal >= Self.quietSeconds { file = nil; done = true }
+        return (done, failure)
+    }
+    func missingSignals() -> String {
+        lock.lock(); defer { lock.unlock() }
+        return "samples \(file != nil), end buffer \(endBufferReceived), utterance finish \(utteranceFinished)"
+    }
 }
 
 private struct PerformanceVoiceEvidence: Codable, Sendable {
@@ -355,7 +371,7 @@ enum ProductionPerformanceRoleAcceptance {
             if let failure = current.1 { throw failed(failure) }
             if current.0 { break }
             try Task.checkCancellation()
-            guard ProcessInfo.processInfo.systemUptime < deadline else { throw failed("The installed voice did not finish producing actual PCM within 30 seconds.") }
+            guard ProcessInfo.processInfo.systemUptime < deadline else { throw failed("The installed voice did not finish producing actual PCM within 30 seconds: " + capture.missingSignals() + ".") }
             try await Task.sleep(for: .milliseconds(20))
         }
         if let failure = capture.status().1 { throw failed(failure) }

@@ -435,6 +435,13 @@ enum NativeButtonAccessibility {
         }
     }
 
+    /// AppKit fails the description of an unnamed text area; every other role must answer for its name.
+    static func descriptionFailure(role: String?, status: Int32?) -> String? {
+        guard let status, role != kAXTextAreaRole,
+              ![AXError.success, .attributeUnsupported, .noValue].map(\.rawValue).contains(status) else { return nil }
+        return "AX-read-" + kAXDescriptionAttribute + ":" + String(status)
+    }
+
     /// An attribute in `optional` keeps its failed status but does not fail the read; its value is then absent.
     static func decodeAttributes(_ raw: [AnyObject], attributes: [String], tolerating optional: Set<String> = [])
         -> (values: [String: CFTypeRef], statuses: [String: Int32], failure: String?) {
@@ -670,8 +677,12 @@ enum NativeButtonAccessibility {
             var statuses: [String: Int32] = [:]
             let pid = reader.pid(element, statuses: &statuses) ?? 0
             let values = reader.values(element, [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute,
-                kAXEnabledAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute], statuses: &statuses)
+                kAXEnabledAttribute, kAXPositionAttribute, kAXSizeAttribute, kAXChildrenAttribute],
+                tolerating: [kAXDescriptionAttribute], statuses: &statuses)
             let role = reader.string(values[kAXRoleAttribute], attribute: kAXRoleAttribute)
+            if let failed = descriptionFailure(role: role, status: statuses[kAXDescriptionAttribute]) {
+                reader.failure = reader.failure ?? failed
+            }
             let title = reader.string(values[kAXTitleAttribute], attribute: kAXTitleAttribute)
             let label = reader.string(values[kAXDescriptionAttribute], attribute: kAXDescriptionAttribute)
             let rawEnabled = values[kAXEnabledAttribute]

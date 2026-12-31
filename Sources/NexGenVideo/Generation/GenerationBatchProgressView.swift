@@ -631,6 +631,8 @@ private struct GenerationBatchMediaTile: View {
             }
         }
         .buttonStyle(.plain)
+        // One Tab stop: with keyboard navigation the button would be a second one.
+        .focusable(false)
         .focusable().focused($focused)
         .onKeyPress(.space) { activate(); return .handled }
         .onKeyPress(.return) { activate(); return .handled }

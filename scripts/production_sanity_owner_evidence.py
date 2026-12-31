@@ -74,8 +74,9 @@ def validate(directory):
     require(any(row.get("kind") == "menu" and row.get("id") == "agent.task.choose"
                 and row.get("item") == "Revise Selected Object" and row.get("closed") for row in interactions),
             "The actual selected-object task was not chosen")
-    require(any(row.get("kind") == "menu" and row.get("id") == "pipeline.overview.actions.shotlist"
-                and row.get("item") == "Rewind to here…" and row.get("closed") for row in interactions),
+    require(clicks["pipeline.overview.dock.revise"] == 1
+            and [row["evidence"]["target"] for row in interactions if row.get("kind") == "verified-state"
+                 and row.get("label") == "native-pointer"] == ["button.Rewind to Shot List"],
             "Native Shot List rewind was bypassed")
     require(any(row.get("kind") == "visible-group" and visible_group(row) for row in interactions), "No actual bounded controls were observed")
     require(len(progress["screenshots"]) >= 2 and all(read(directory, name).startswith(b"\x89PNG\r\n\x1a\n")

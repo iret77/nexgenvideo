@@ -303,17 +303,19 @@ enum GenericNLEAcceptance {
         try await driver.waitForPresentation(of: window)
         let original = window.frame
         guard let viewport = window.contentView?.bounds.size else { throw GateBlocked("The plain editing window has no content.") }
-        let delta = CGSize(width: 60, height: 40)
+        let delta = CGSize(width: 60, height: 120)
         guard let visible = window.screen?.visibleFrame else { throw GateBlocked("The plain editing window has no screen.") }
         var start = original
         if try titleBarDragPoint(in: window) == nil {
             start.size.width = min(visible.width - delta.width, original.width + titleBarDragWidening)
         }
-        // Keep both ends of the drag on screen so the window server cannot clamp the measured travel.
+        // Started flush with the menu bar, the window moved only sideways on macOS 27.3; start clear of it and travel far.
         start.origin.x = floor(visible.midX - (start.width + delta.width) / 2)
-        start.origin.y = ceil(visible.midY - (start.height - delta.height) / 2)
-        guard start.width >= original.width, visible.contains(start),
-              visible.contains(start.offsetBy(dx: delta.width, dy: -delta.height)) else {
+        start.origin.y = min(ceil(visible.midY - (start.height - delta.height) / 2), visible.maxY - titleBarDragClearance - start.height)
+        let end = start.offsetBy(dx: delta.width, dy: -delta.height)
+        let endBar = NSRect(x: end.minX, y: end.maxY - AppTheme.Layout.titleBarChromeHeight, width: end.width,
+                            height: AppTheme.Layout.titleBarChromeHeight)
+        guard start.width >= original.width, visible.contains(start), visible.contains(endBar) else {
             throw GateBlocked("The screen cannot fit the full title bar drag.")
         }
         window.setFrame(start, display: true)
@@ -367,6 +369,7 @@ enum GenericNLEAcceptance {
     static let titleBarDragWidening: CGFloat = 480
     static let titleBarDragMinGap: CGFloat = 40
     static let titleBarDragSlop: CGFloat = 12
+    static let titleBarDragClearance: CGFloat = 8
 
     /// Quartz point in the widest empty title-bar gap beside the workspace switch, nil when no gap is wide enough.
     static func titleBarDragPoint(in window: NSWindow) throws -> CGPoint? {

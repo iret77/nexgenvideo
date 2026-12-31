@@ -83,6 +83,7 @@ enum AnimationAudioAcceptance {
         do {
             try await driver.click("editor.workspace.edit", in: window, enabled: false)
             try await driver.wait("editing workspace") { editor.workspaceFocus == .edit }
+            try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
             try await inspect(visual, tab: "Video")
             for (frame, value) in [(30, "25"), (90, "75")] {
                 try await seek(frame)

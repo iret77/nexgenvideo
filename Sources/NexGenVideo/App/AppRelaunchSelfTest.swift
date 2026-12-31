@@ -29,6 +29,7 @@ struct AppRelaunchClickProbe: NSViewRepresentable {
         nsView.acceptanceState = acceptanceState
         nsView.acceptanceValue = acceptanceValue
         nsView.acceptanceText = acceptanceText
+        NativeLayoutTrace.note("update", id: identifier)
     }
 }
 
@@ -38,6 +39,11 @@ final class AppRelaunchClickProbeView: NSView {
     var acceptanceText: String?
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        NativeLayoutTrace.note("size", id: identifier?.rawValue ?? "", size: newSize)
+    }
 }
 
 @MainActor

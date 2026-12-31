@@ -159,6 +159,8 @@ struct ProductionImageThumbnail: View {
                 helpText: tile?.help)
         }
         .buttonStyle(.plain)
+        // One Tab stop: with keyboard navigation the button would be a second one.
+        .focusable(false)
         .focusable().focused($focused)
         .onKeyPress(.space) { open(); return .handled }
         .onKeyPress(.return) {

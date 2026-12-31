@@ -43,11 +43,18 @@ enum ProductionSanityOwnerAcceptance {
         let finding = "sanity.finding.BLOCKING_ANCHOR_MISSING." + target.id
         try await driver.wait("actual blocking Sanity finding") { driver.text(finding, in: window)?.hasPrefix("error:") == true }
         try await driver.reveal(finding, in: window)
-        try driver.visible([finding, "pipeline.overview.approve.sanity"], in: window)
+        try await driver.wait("Sanity approval unavailable") {
+            driver.state("pipeline.overview.dock.diagnostics", in: window) == true
+                && driver.text("pipeline.overview.dock.status", in: window) == "Incomplete"
+                && WorkspaceUIAcceptance.probeFrame(identifier: "pipeline.overview.approve.sanity", in: window) == nil
+        }
+        try driver.visible([finding, "pipeline.overview.dock.continue"], in: window)
         try driver.capture("blocking-finding", target: window)
         try await driver.click(finding, in: window, enabled: false)
         guard editor.inspectedObject == .shot(target.id) else { throw GateBlocked("The native finding did not inspect its actual shot.") }
-        try await driver.wait("Sanity approval unavailable") { driver.state("pipeline.overview.approve.sanity", in: window) == false }
+        guard WorkspaceUIAcceptance.probeFrame(identifier: "pipeline.overview.approve.sanity", in: window) == nil else {
+            throw GateBlocked("Inspecting the finding offered to approve the unresolved Sanity error.")
+        }
         let before = try await gateBytes(root)
         guard let home = editor.workingRoot else { throw GateBlocked("The Sanity working copy disappeared.") }
         var refused = false
@@ -146,14 +153,8 @@ enum ProductionSanityOwnerAcceptance {
     private static func rewind(context: ProductionPlanningAcceptanceFixture.Context,
                                driver: ProductionVisualSourcesDriver) async throws {
         try await driver.wait("idle before Shot List rewind") { !context.editor.agentService.isStreaming }
-        try await driver.menu("pipeline.overview.actions.shotlist", title: "Rewind to here…", in: driver.window)
-        try await driver.wait("actual Shot List rewind confirmation") {
-            NSApp.windows.contains { $0.isVisible && $0.isKeyWindow && AppNativeMenuAcceptance.buttons(in: $0).contains { $0.title == "Rewind to Shot List" } }
-        }
-        guard let sheet = NSApp.windows.first(where: { $0.isVisible && $0.isKeyWindow && AppNativeMenuAcceptance.buttons(in: $0).contains { $0.title == "Rewind to Shot List" } }) else {
-            throw GateBlocked("The native Shot List rewind confirmation disappeared.")
-        }
-        try AppNativeMenuAcceptance.accessibilityClick("Rewind to Shot List", in: sheet, driver: driver)
+        try await ProductionV2PlanningAcceptance.selectPhase("shotlist", context: context, driver: driver)
+        try await ProductionChronologyOwnerAcceptance.confirmRevision("Rewind to Shot List", phase: "shotlist", context: context, driver: driver)
         try await driver.wait("Shot List actually pending") { context.editor.projectState?.nextPhaseName == "shotlist" }
         try await ProductionV2PlanningAcceptance.selectPhase("shotlist", context: context, driver: driver)
     }

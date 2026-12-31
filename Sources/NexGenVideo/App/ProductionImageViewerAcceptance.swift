@@ -55,37 +55,74 @@ enum ProductionImageViewerAcceptance {
             "sourceSHA256": FileDigest.sha256(of: source), "fit": fit, "scrollRestored": true])
     }
 
-    /// A glyph button names itself only to an assistive client, so its spoken label is read through public accessibility.
+    /// A glyph button names itself only to assistive clients. A sheet is absent from AXWindows, so its names are read in process.
     static func requireSpokenControls(driver: ProductionVisualSourcesDriver, in window: NSWindow) async throws {
         let controls: [(ImageViewerControl, String)] = [(.previous, "production.image.previous"), (.next, "production.image.next"),
             (.fit, "production.image.fit"), (.actualSize, "production.image.actual")]
         let deadline = ProcessInfo.processInfo.systemUptime + 10 * NativeAcceptancePatience.factor
-        var spoken: [String: [String]] = [:]
+        let inSheet = window.sheetParent != nil
+        var spoken: [String: [String]] = [:], failure = ""
         repeat {
             try Task.checkCancellation()
-            if let snapshot = await driver.publicAccessibility(of: window).snapshot, NativeButtonAccessibility.qualified(snapshot) {
-                spoken = Dictionary(uniqueKeysWithValues: controls.map { ($0.1, labels(of: $0.1, in: snapshot, driver: driver, window: window)) })
+            var named: [(name: String, frame: NSRect)]?
+            if inSheet {
+                named = buttonNames(in: window)
+            } else {
+                let read = await driver.publicAccessibility(of: window)
+                failure = read.snapshot?.failure ?? read.evidence["failure"] as? String ?? ""
+                if let snapshot = read.snapshot, NativeButtonAccessibility.qualified(snapshot) { named = buttonNames(in: snapshot) }
+            }
+            if let named {
+                spoken = Dictionary(uniqueKeysWithValues: controls.map { control in
+                    (control.1, names(of: control.1, among: named, driver: driver, window: window))
+                })
                 if controls.allSatisfy({ spoken[$0.1] == [$0.0.title] }) {
-                    try driver.record("image viewer spoken controls", fields: spoken)
+                    try driver.record("image viewer spoken controls", fields: ["names": spoken, "sheet": inSheet])
                     return
                 }
             }
             try await Task.sleep(for: .milliseconds(50))
         } while ProcessInfo.processInfo.systemUptime < deadline
-        try? driver.observe("image viewer spoken controls at timeout", fields: spoken)
+        try? driver.observe("image viewer spoken controls at timeout", fields: ["names": spoken, "sheet": inSheet, "failure": failure])
         throw GateBlocked("The image viewer's buttons do not name themselves to assistive clients.")
     }
 
     /// The names of the buttons public accessibility reports inside a control's probe.
     static func labels(of control: String, in snapshot: NativeButtonAccessibility.Snapshot,
                        driver: ProductionVisualSourcesDriver, window: NSWindow) -> [String] {
+        names(of: control, among: buttonNames(in: snapshot), driver: driver, window: window)
+    }
+
+    private static func names(of control: String, among buttons: [(name: String, frame: NSRect)],
+                              driver: ProductionVisualSourcesDriver, window: NSWindow) -> [String] {
+        buttons.compactMap { driver.probeFraction(ofScreenRect: $0.frame, control, in: window) == nil ? nil : $0.name }
+    }
+
+    /// The buttons public accessibility reports, with their AppKit screen frames.
+    private static func buttonNames(in snapshot: NativeButtonAccessibility.Snapshot) -> [(name: String, frame: NSRect)] {
         guard let screen = NSScreen.screens.first else { return [] }
         return snapshot.nodes.compactMap { node in
             guard node.role == kAXButtonRole, let frame = node.frame, frame.valid else { return nil }
             let rect = NSRect(x: frame.x, y: screen.frame.maxY - frame.y - frame.height, width: frame.width, height: frame.height)
-            guard driver.probeFraction(ofScreenRect: rect, control, in: window) != nil else { return nil }
-            return [node.label, node.title].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+            return ([node.label, node.title].compactMap { $0 }.first { !$0.isEmpty } ?? "", rect)
         }
+    }
+
+    /// The buttons a sheet's own accessibility elements report.
+    private static func buttonNames(in sheet: NSWindow) -> [(name: String, frame: NSRect)] {
+        guard let root = sheet.contentView else { return [] }
+        var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>()
+        var buttons: [(name: String, frame: NSRect)] = []
+        while let element = pending.popLast(), visited.count < 2048 {
+            guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
+            let frame = element.accessibilityFrame()
+            if element.accessibilityRole() == .button, frame.width > 0, frame.height > 0 {
+                let name = [element.accessibilityLabel(), element.accessibilityTitle()].compactMap { $0 }.first { !$0.isEmpty }
+                buttons.append((name ?? "", frame))
+            }
+            pending += (element.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
+        }
+        return buttons
     }
 
     static func measure(window: NSWindow, bitmap: NSBitmapImageRep, oneToOne: Bool) throws -> [String: Any] {
