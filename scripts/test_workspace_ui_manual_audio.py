@@ -64,7 +64,7 @@ def extended_fixture(output):
     composed = "Ambient, Sparse, Warm, " + direction
     for index, name in enumerate(("sfx", "lyrics", "timeline")):
         model = "native-acceptance-video-sfx" if index == 0 else "native-acceptance-video-music"
-        p = payload(model, "music" if index == 2 else "audio")
+        p = payload(model, "music" if index == 2 else "generate_audio")
         submit = {"model": model, "prompt": p["prompt"], "duration_seconds": 2, "video_url": "https://media.invalid/native-audio-input.mov", "instrumental": False}
         if index in (0, 1):
             p["generationInput"]["sourceRange"] = {"trim": {"fps": 30, "trimStartFrame": 30, "sourceFramesConsumed": 60}}
