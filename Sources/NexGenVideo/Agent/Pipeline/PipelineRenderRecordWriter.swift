@@ -124,9 +124,10 @@ enum PipelineRenderRecordWriter {
 
     /// One read of the recorded renders: every file is hashed once and every publication verified once,
     /// however many shots and predecessors ask for it. Never wrap a write.
-    static func reading<T>(_ body: () throws -> T) throws -> T {
+    static func reading<T>(digests: FileDigestReadinessCache = FileDigestReadinessCache(capacity: 16_384),
+                           _ body: () throws -> T) throws -> T {
         try $verifiedPublications.withValue(VerifiedPublications()) {
-            try FileDigest.$readinessCache.withValue(FileDigestReadinessCache(capacity: 16_384), operation: body)
+            try FileDigest.$readinessCache.withValue(digests, operation: body)
         }
     }
 

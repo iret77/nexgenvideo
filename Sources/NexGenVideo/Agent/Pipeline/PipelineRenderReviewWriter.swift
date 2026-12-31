@@ -479,6 +479,15 @@ enum PipelineRenderReviewWriter {
     }
 
     nonisolated static func requireCurrent(_ review: RenderReviewV1, _ root: URL, approval: Bool = true) throws {
+        guard let pass = PipelineEvidenceReadPass.current else { return try verifyCurrent(review, root, approval: approval) }
+        let known = try pass.once(.renderReview(approval: approval), dataRoot: root) {
+            try verifyCurrent(review, root, approval: approval)
+            return review
+        }
+        if known != review { try verifyCurrent(review, root, approval: approval) }
+    }
+
+    nonisolated private static func verifyCurrent(_ review: RenderReviewV1, _ root: URL, approval: Bool) throws {
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
         try RenderReviewValidatorV1.validate(review, projection: projection, approval: approval)
         guard try loadIfPresent(dataRoot: root) == review else { throw GateBlocked("The Render Review changed.") }

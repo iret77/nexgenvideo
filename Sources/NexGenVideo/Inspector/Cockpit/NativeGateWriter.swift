@@ -60,7 +60,7 @@ private enum NativeGateApprovalPreparation: Sendable {
 // module functions wrap.
 @MainActor
 enum NativeGateWriter {
-    nonisolated private static let readinessDigests = FileDigestReadinessCache()
+    nonisolated private static let readinessDigests = FileDigestReadinessCache(capacity: 16_384)
 
     enum WriteError: LocalizedError, Sendable, Equatable {
         case notInitialized
@@ -141,8 +141,15 @@ enum NativeGateWriter {
         declaredBinding: ProjectPackBinding? = nil,
         declaredProductionContract: HostProductionContractBinding?,
         editor: EditorViewModel? = nil,
-        executionCoordinator: PipelinePhaseRunCoordinator
+        executionCoordinator: PipelinePhaseRunCoordinator,
+        pass: PipelineEvidenceReadPass = PipelineEvidenceReadPass()
     ) async -> NativeGateControlReadiness {
+        let started = ContinuousClock.now
+        defer {
+            if phase == "render" {
+                Log.project.notice("render readiness took \(started.duration(to: .now)), evidence checks=\(pass.verifications.values.reduce(0, +))")
+            }
+        }
         let root: URL
         do {
             guard let resolvedRoot = DataRootResolver.dataRoot(of: projectDir) else {
@@ -217,7 +224,8 @@ enum NativeGateWriter {
             case .context(.some(let context)):
                 approval = structuralApprovalReadiness(
                     context: context,
-                    gates: gates
+                    gates: gates,
+                    pass: pass
                 )
             case .context(nil):
                 approval = .blocked("Every pipeline phase is already approved.")
@@ -235,7 +243,7 @@ enum NativeGateWriter {
         if readiness.approval.isReady, let phase {
             do {
                 try requireBriefResolution(dataRoot: root, phase: phase, editor: editor)
-                try await requireLiveAssembly(projectDir: projectDir, phase: phase, editor: editor, readiness: true)
+                try await requireLiveAssembly(projectDir: projectDir, phase: phase, editor: editor, pass: pass)
             } catch {
                 return NativeGateControlReadiness(mutations: readiness.mutations,
                     approval: .blocked(error.localizedDescription, userMessage: error.localizedDescription), artifact: readiness.artifact)
@@ -627,7 +635,7 @@ enum NativeGateWriter {
     }
 
     private static func requireLiveAssembly(projectDir: URL, phase: String,
-                                            editor: EditorViewModel?, readiness: Bool = false) async throws {
+                                            editor: EditorViewModel?, pass: PipelineEvidenceReadPass? = nil) async throws {
         guard phase == "render" else { return }
         let home = projectDir.resolvingSymlinksInPath().standardizedFileURL
         guard let editor, editor.workingRoot?.resolvingSymlinksInPath().standardizedFileURL == home,
@@ -637,9 +645,10 @@ enum NativeGateWriter {
         let timeline = editor.timeline
         let media = try liveMediaURLs(editor)
         try await Task.detached(priority: .utility) {
-            try FileDigest.$readinessCache.withValue(readiness ? readinessDigests : nil) {
+            func check() throws {
                 try PipelineProductionAssemblyWriter.requireCurrentTimeline(dataRoot: root, timeline: timeline, mediaURLs: media)
             }
+            if let pass { try pass.reading(digests: readinessDigests, check) } else { try check() }
         }.value
         guard editor.workingRoot?.resolvingSymlinksInPath().standardizedFileURL == home, editor.timeline == timeline,
               try liveMediaURLs(editor) == media else {
@@ -689,11 +698,12 @@ enum NativeGateWriter {
 
     nonisolated private static func structuralApprovalReadiness(
         context: NativeGateApprovalCheckContext,
-        gates: Gates
+        gates: Gates,
+        pass: PipelineEvidenceReadPass
     ) -> NativeGateApprovalReadiness {
         var stage = NativeGateApprovalStage.phaseAccess
         do {
-            try FileDigest.$readinessCache.withValue(readinessDigests) {
+            try pass.reading(digests: readinessDigests) {
                 try checkApproval(context: context, gates: gates, onStage: { stage = $0 })
             }
             return try NativeGateApprovalReadiness(blocker: nil,
@@ -701,7 +711,7 @@ enum NativeGateWriter {
         } catch {
             var message = (error as? PhaseArtifactFailure).map {
                 PipelineReadinessPresentation.message(for: $0.requirement, phase: context.phase)
-            } ?? artifactMessage(context: context, stage: stage, error: error)
+            } ?? artifactMessage(context: context, stage: stage, error: error, pass: pass)
             if error is PipelineStoryboardSketchAssignments.Incomplete || error is PipelineMusicvideoProductionWriterV2.UnsungMouth {
                 message = error.localizedDescription
             }
@@ -723,14 +733,14 @@ enum NativeGateWriter {
     }
 
     nonisolated private static func artifactMessage(context: NativeGateApprovalCheckContext, stage: NativeGateApprovalStage,
-                                                    error: any Error) -> String {
+                                                    error: any Error, pass: PipelineEvidenceReadPass) -> String {
         guard case .artifact = stage else { return PipelineReadinessPresentation.message(for: stage, phase: context.phase) }
         if context.phase == "analysis", AudioProjectLayout.expectedAnalysisArtifactURL(dataRoot: context.dataRoot) == nil {
             return PipelineReadinessPresentation.analysisTrackMessage
         }
-        let outdated = FileDigest.$readinessCache.withValue(readinessDigests) {
+        let outdated = (try? pass.reading(digests: readinessDigests) {
             PipelineGateEvidenceValidator.inputsChanged(after: error, phase: context.phase, dataRoot: context.dataRoot, workflow: context.workflow)
-        }
+        }) == true
         return outdated ? PipelineReadinessPresentation.outdatedMessage(phase: context.phase)
             : PipelineReadinessPresentation.message(for: stage, phase: context.phase)
     }

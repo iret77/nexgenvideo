@@ -43,6 +43,10 @@ enum PipelineProductionAssemblyController {
     }
 
     nonisolated private static func read(_ context: PipelineProductionAssemblyWriter.Context) throws -> Snapshot {
+        try PipelineEvidenceReadPass().reading(digests: FileDigestReadinessCache(capacity: 16_384)) { try snapshot(context) }
+    }
+
+    nonisolated private static func snapshot(_ context: PipelineProductionAssemblyWriter.Context) throws -> Snapshot {
         guard let root = DataRootResolver.dataRoot(of: context.home) else { throw changed() }
         _ = try ProjectPackGate.requireMutation(projectURL: context.home, declaredPack: context.declaration.packName,
             declaredBinding: context.declaration.binding, declaredProductionContract: context.declaration.productionContract)

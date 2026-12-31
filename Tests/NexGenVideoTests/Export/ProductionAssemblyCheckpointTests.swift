@@ -82,6 +82,52 @@ struct ProductionAssemblyCheckpointTests {
         }
     }
 
+    @Test func oneRenderReadinessCheckVerifiesTheReviewAndTheCutOnce() async throws {
+        let fixture = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession)
+        defer { fixture.document.close() }
+        let editor = fixture.editor
+        let home = try #require(editor.workingRoot)
+        try NativeGateWriter.rewind(projectDir: home, targetPhase: "render", declaredPack: nil,
+            declaredProductionContract: .current, executionCoordinator: editor.pipelinePhaseRunCoordinator)
+        func readiness(_ pass: PipelineEvidenceReadPass) async -> NativeGateControlReadiness {
+            await NativeGateWriter.controlReadiness(projectDir: home, phase: "render", declaredPack: nil,
+                declaredProductionContract: .current, editor: editor,
+                executionCoordinator: editor.pipelinePhaseRunCoordinator, pass: pass)
+        }
+        // The phase requirement, its lineage and the live cut each ask for the whole evidence.
+        let expected: [PipelineEvidenceReadPass.Check: Int] = [.assembly: 1, .renderReview(approval: true): 1]
+        let assembled = PipelineEvidenceReadPass()
+        let ready = await readiness(assembled)
+        #expect(ready.approval.isReady, "\(ready.approval.blocker ?? "")")
+        #expect(assembled.verifications == expected)
+
+        let trackIndex = try #require(editor.timeline.tracks.firstIndex { $0.type == .video && !$0.clips.isEmpty })
+        editor.timeline.tracks[trackIndex].clips[0].opacity = 0.5
+        let edited = PipelineEvidenceReadPass()
+        let drifted = await readiness(edited)
+        #expect(!drifted.approval.isReady)
+        #expect(edited.verifications == expected)
+    }
+
+    @Test func aReadPassStillSeesASourceChangedAfterItsVerification() async throws {
+        let fixture = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession)
+        defer { fixture.document.close() }
+        let root = fixture.dataRoot
+        let pass = PipelineEvidenceReadPass()
+        let digests = FileDigestReadinessCache()
+        let verified = try pass.reading(digests: digests) { try PipelineProductionAssemblyWriter.verifyCurrent(dataRoot: root) }
+        #expect(PipelineEvidenceReadPass.current == nil)
+        let media = try #require(verified.receipt.media.first)
+        let url = try ProjectLocalFile.resolve(media.source.path, dataRoot: root)
+        let original = try Data(contentsOf: url)
+        defer { try? original.write(to: url) }
+        try (original + Data("changed source".utf8)).write(to: url)
+        #expect(throws: (any Error).self) {
+            try pass.reading(digests: digests) { _ = try PipelineProductionAssemblyWriter.verifyCurrent(dataRoot: root) }
+        }
+        #expect(pass.verifications[.assembly] == 1)
+    }
+
     @Test func aSavedCopyOfAFinishedProductionStaysAssembledAndExportable() async throws {
         let fixture = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession)
         defer { fixture.document.close() }

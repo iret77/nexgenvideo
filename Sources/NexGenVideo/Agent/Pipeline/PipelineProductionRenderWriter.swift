@@ -421,6 +421,13 @@ enum PipelineProductionRenderWriter {
     }
 
     nonisolated static func requireSelected(shotID: String, dataRoot: URL) throws -> (record: Record, selection: Selection, reference: CanonicalArtifactReferenceV1) {
+        guard let pass = PipelineEvidenceReadPass.current else { return try verifiedSelection(shotID: shotID, dataRoot: dataRoot) }
+        return try pass.once(.selectedTake(shotID: shotID), dataRoot: dataRoot) {
+            try verifiedSelection(shotID: shotID, dataRoot: dataRoot)
+        }
+    }
+
+    nonisolated private static func verifiedSelection(shotID: String, dataRoot: URL) throws -> (record: Record, selection: Selection, reference: CanonicalArtifactReferenceV1) {
         let selection = try PlanningWriterIO.read(Selection.self, at: selectionPath(shotID), dataRoot: dataRoot)
         let bytes = try PlanningWriterIO.json(selection)
         let hash = FileDigest.sha256(of: bytes)
