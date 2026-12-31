@@ -163,6 +163,7 @@ enum TimelineEditingOwnerAcceptance {
             try await driver.wait("native timeline save", seconds: 30) { !document.isDocumentEdited }
             document.close(); closed = true
             let reopened = try await VideoProject.load(from: package, agentService: AgentService(refreshBackendStatusOnInit: false))
+            NSDocumentController.shared.addDocument(reopened); reopened.makeWindowControllers()
             defer { reopened.close() }
             guard reopened.editorViewModel.timeline == final, let actual = reopened.editorViewModel.mediaResolver.resolveURL(for: asset.id),
                   try Data(contentsOf: actual) == Data(contentsOf: movie) else { throw GateBlocked("Reopening lost actual timeline edits or their media source.") }
@@ -198,7 +199,11 @@ enum TimelineEditingOwnerAcceptance {
         try exposed(from, view: view, window: window); try exposed(to, view: view, window: window)
         let first = view.convert(from, to: nil), last = view.convert(to, to: nil)
         if hover {
-            try post(.mouseMoved, point: first, window: window)
+            // Only the system pointer reaches the tracking area.
+            guard let screen = NSScreen.screens.first else { throw GateBlocked("The native screen is unavailable.") }
+            let global = window.convertPoint(toScreen: first)
+            try await ProductionNativeReadingAcceptance.movePointer(to: CGPoint(x: global.x, y: screen.frame.maxY - global.y),
+                window: window, driver: driver)
             try await driver.wait("actual Razor hover at frame 60") { view.inputController.razorPreviewFrame == 60 }
         }
         var released = false

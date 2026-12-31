@@ -40,18 +40,40 @@ enum ExportOwnerAcceptanceSupport {
         return try await open(package: package, directory: directory, scale: scale, name: name)
     }
 
-    static func open(package: URL, directory: URL, scale: Double, name: String) async throws -> Context {
+    static func open(package: URL, directory: URL, scale: Double, name: String,
+                     keepingRecoveredWork: Bool = false) async throws -> Context {
         let document = try await VideoProject.load(from: package, agentService: AgentService(refreshBackendStatusOnInit: false))
         NSDocumentController.shared.addDocument(document); document.makeWindowControllers(); document.showWindows()
         NSApp.mainMenu = MainMenuBuilder.buildMenu()
         guard let window = document.windowControllers.first?.window else { document.close(); throw failed("The export document has no native window.") }
         window.setContentSize(AppTheme.Window.projectMin); window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true)
         let driver = ProductionVisualSourcesDriver(window: window, output: directory, name: name)
+        if keepingRecoveredWork {
+            do { try await keepRecoveredWork(document.editorViewModel, window: window, driver: driver) }
+            catch { driver.failure(error); document.close(); throw error }
+        }
         try await driver.wait("actual export document") { window.isKeyWindow && window.contentView?.bounds.size == AppTheme.Window.projectMin }
         guard AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)) == scale else {
             document.close(); throw failed("The actual export interface scale differs from the requested scale.")
         }
         return Context(document: document, window: window, directory: directory, package: package, driver: driver)
+    }
+
+    /// A process that ended during an export leaves its running attempt only in the working copy.
+    private static func keepRecoveredWork(_ editor: EditorViewModel, window: NSWindow,
+                                          driver: ProductionVisualSourcesDriver) async throws {
+        guard editor.recoveredUnsavedWork, !editor.needsSavedProjectReload else {
+            throw failed("The interrupted export was not offered as unsaved work.")
+        }
+        try await driver.wait("actual unsaved-work Recovery alert") {
+            guard let alert = window.attachedSheet, alert.isKeyWindow, alert.defaultButtonCell?.title == "Keep" else { return false }
+            return AppNativeMenuAcceptance.buttons(in: alert).contains { $0.title == "Discard" && $0.enabled }
+        }
+        guard let alert = window.attachedSheet else { throw failed("The Recovery alert disappeared.") }
+        try driver.capture("recovered-work", target: alert)
+        try driver.pressKey(36, characters: "\r", in: alert)
+        try await driver.wait("native Keep closes the Recovery alert") { !editor.recoveredUnsavedWork && window.attachedSheet == nil }
+        try driver.record("native Keep recovery choice", fields: ["actualDefaultButton": "Keep", "keyboardReturn": true])
     }
 
     static func workspace(_ context: Context) async throws {

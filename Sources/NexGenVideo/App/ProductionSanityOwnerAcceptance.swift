@@ -36,7 +36,8 @@ enum ProductionSanityOwnerAcceptance {
         let report = try await audit(root)
         guard report.errors.count == 1, report.errors.first?.code == "BLOCKING_ANCHOR_MISSING",
               report.errors.first?.shotId == target.id else {
-            throw GateBlocked("The deliberate missing blocking anchor did not produce its actual deterministic finding.")
+            throw GateBlocked("The deliberate missing blocking anchor did not produce exactly its actual deterministic finding: "
+                + report.errors.map { $0.code + "@" + ($0.shotId ?? "plan") }.joined(separator: ", "))
         }
         try await preserve(context: context, output: output, name: "blocked", projection: invalid)
         try await ProductionV2PlanningAcceptance.selectPhase("sanity", context: context, driver: driver)
@@ -102,7 +103,7 @@ enum ProductionSanityOwnerAcceptance {
             next: "sanity", context: context, driver: driver)
         try await ProductionPlanningAcceptanceFixture.prepareImportedSanity(in: context)
         let clean = try await audit(root)
-        guard clean.errors.isEmpty else { throw GateBlocked("The actual repaired Sanity report still has errors.") }
+        guard clean.errors.isEmpty else { throw GateBlocked("The actual repaired Sanity report still has errors: " + clean.errors.map(\.code).joined(separator: ", ")) }
         try await ProductionV2PlanningAcceptance.selectPhase("sanity", context: context, driver: driver)
         try await ProductionV2PlanningAcceptance.approve("sanity", artifact: PipelineLayout.sanityReportFile,
             next: "frames", context: context, driver: driver)

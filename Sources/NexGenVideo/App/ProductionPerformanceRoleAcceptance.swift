@@ -118,7 +118,8 @@ enum ProductionPerformanceRoleAcceptance {
         let movie = try await ProductionPlanningAcceptanceFixture.makeSourceVideo(
             destination: output.appendingPathComponent("Moving shapes with tone.mov"))
         defer { try? FileManager.default.removeItem(at: movie) }
-        _ = try await ProductionV2PlanningAcceptance.run(context: context, sourceVideo: movie, driver: driver, generatedFirstShot: false)
+        _ = try await ProductionV2PlanningAcceptance.run(context: context, sourceVideo: movie, driver: driver, generatedFirstShot: false,
+            placesOnFirstShot: true)
         try await ProductionV2PreRenderAcceptance.references(context: context, driver: driver, requiresNativeLook: false, typedBibleGeneration: generation)
         let base = try await ProductionPlanningAcceptanceFixture.musicvideoPlan(in: context)
         let declaration = try await declared(base: base, voice: voice, context: context)

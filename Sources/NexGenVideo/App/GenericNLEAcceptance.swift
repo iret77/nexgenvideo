@@ -329,14 +329,14 @@ enum GenericNLEAcceptance {
         var observed = [String]()
         defer { try? driver.record("title bar movement", fields: ["before": NSStringFromRect(before),
             "visibleFrame": NSStringFromRect(visible), "observed": observed]) }
-        // Quartz y grows downward, Cocoa y upward; the gesture may start after a few points of travel.
+        // Quartz y grows downward, Cocoa y upward. The window may trail the pointer near the Dock.
         try await driver.wait("title bar drag moves the window") {
             let frame = NSStringFromRect(window.frame)
             if frame != observed.last { observed.append(frame) }
             let moved = CGSize(width: window.frame.minX - before.minX, height: before.minY - window.frame.minY)
             return window.frame.size == before.size
-                && (delta.width - titleBarDragSlop...delta.width + 2).contains(moved.width)
-                && (delta.height - titleBarDragSlop...delta.height + 2).contains(moved.height)
+                && (delta.width / 2...delta.width + 2).contains(moved.width)
+                && (delta.height / 2...delta.height + 2).contains(moved.height)
         }
         let dragged = window.frame
         window.setFrame(before, display: true)
@@ -368,7 +368,6 @@ enum GenericNLEAcceptance {
 
     static let titleBarDragWidening: CGFloat = 480
     static let titleBarDragMinGap: CGFloat = 40
-    static let titleBarDragSlop: CGFloat = 12
     static let titleBarDragClearance: CGFloat = 8
 
     /// Quartz point in the widest empty title-bar gap beside the workspace switch, nil when no gap is wide enough.

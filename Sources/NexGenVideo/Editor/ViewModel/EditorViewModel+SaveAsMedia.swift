@@ -204,6 +204,23 @@ extension EditorViewModel {
             }
         }
 
+        var retimed: AVMutableVideoComposition?
+        if mediaType == .video, speed != 1.0 {
+            // An export without a video composition keeps every source frame, so a retimed clip leaves the project's frame rate.
+            let transform = primaryComp.preferredTransform
+            let bounds = CGRect(origin: .zero, size: try await primarySource.load(.naturalSize)).applying(transform)
+            let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: primaryComp)
+            layer.setTransform(transform.concatenating(.init(translationX: -bounds.minX, y: -bounds.minY)), at: .zero)
+            let instruction = AVMutableVideoCompositionInstruction()
+            instruction.timeRange = CMTimeRange(start: .zero, duration: composition.duration)
+            instruction.layerInstructions = [layer]
+            let frames = AVMutableVideoComposition()
+            frames.renderSize = bounds.size
+            frames.frameDuration = CMTime(value: 1, timescale: timescale)
+            frames.instructions = [instruction]
+            retimed = frames
+        }
+
         try? FileManager.default.removeItem(at: destURL)
 
         let presetName = mediaType == .audio
@@ -212,6 +229,7 @@ extension EditorViewModel {
         guard let session = AVAssetExportSession(asset: composition, presetName: presetName) else {
             throw ExportError(reason: "export preset unsupported")
         }
+        session.videoComposition = retimed
         let outType: AVFileType = mediaType == .audio ? .m4a : .mp4
         try await session.export(to: destURL, as: outType)
     }

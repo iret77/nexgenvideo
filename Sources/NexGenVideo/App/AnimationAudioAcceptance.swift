@@ -60,7 +60,9 @@ enum AnimationAudioAcceptance {
         var closed = false
         defer { if !closed { document.close() } }
         func seek(_ frame: Int) async throws {
-            try await driver.click("editing.keyframe-ruler", in: window, fraction: .init(x: Double(frame) / 120, y: 0.5))
+            // The ruler is a drag surface, not a control: press and release at one point.
+            let point = NSPoint(x: Double(frame) / 120, y: 0.5)
+            try await driver.drag("editing.keyframe-ruler", from: point, to: point, in: window)
             try await driver.wait("native keyframe seek \(frame)") { editor.activeFrame == frame }
         }
         var undoRestored: [String: Bool] = [:]

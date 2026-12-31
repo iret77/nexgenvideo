@@ -5,6 +5,16 @@ import Testing
 
 @Suite("Pipeline production provider envelopes")
 struct PipelineProductionRoutingTests {
+    @Test("a refused setting names what the model offers, or that it states none")
+    func deficitDetailNamesTheOffer() {
+        func detail(_ available: String?) -> String {
+            PipelineProductionRouting.deficitDetail(.init(code: .aspectRatioUnsupported, requiredValue: "16:9", availableValue: available))
+        }
+        #expect(detail("") == "aspect ratio unsupported (needs 16:9, has none stated)")
+        #expect(detail(nil) == detail(""))
+        #expect(detail("9:16,1:1") == "aspect ratio unsupported (needs 16:9, has 9:16,1:1)")
+    }
+
     @MainActor
     @Test("generic provider envelope preserves every routed output field")
     func genericEnvelopeOutputFieldsAreExact() throws {

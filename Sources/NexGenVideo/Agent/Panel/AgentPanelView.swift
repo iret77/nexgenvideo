@@ -706,7 +706,7 @@ struct AgentPanelView: View {
                                 accent: accent, toolResults: service.transcript.toolResults)
                                 .id(current.message.id)
                         }
-                        GenerationBatchList(editor: editor, state: $batchListState) { scroll.scrollTo($0, anchor: .top) }
+                        GenerationBatchList(editor: editor, state: $batchListState) { scroll.scrollTo($0, anchor: $1) }
                         if !results.earlier.isEmpty {
                             InspectorSectionLabel(title: String(localized: "Earlier"))
                             ForEach(results.earlier, id: \.message.id) { entry in

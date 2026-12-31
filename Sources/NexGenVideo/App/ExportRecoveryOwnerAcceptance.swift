@@ -21,7 +21,7 @@ enum ExportRecoveryOwnerAcceptance {
             context = try await Support.make(directory: directory, scale: scale, seconds: 8, portrait: false, name: "export-recovery-prepare")
         } else {
             context = try await Support.open(package: directory.appendingPathComponent("Export source.ngv"), directory: directory,
-                scale: scale, name: "export-recovery-resume")
+                scale: scale, name: "export-recovery-resume", keepingRecoveredWork: true)
         }
         defer { context.document.close() }
         do {

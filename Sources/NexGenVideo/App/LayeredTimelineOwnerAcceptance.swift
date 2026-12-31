@@ -91,7 +91,7 @@ enum LayeredTimelineOwnerAcceptance {
                 try await driver.wait("native title selection") { editor.selectedClipIds == [clip.id] && editor.activePreviewTab == .timeline }
                 // A single title has one inspector page, so there is no tab to choose.
                 try await driver.wait("title inspector " + text) { driver.text("text.content", in: window) == "Text" }
-                try await driver.fill("text.content", value: text, in: window, requireFocusExit: true)
+                try await TextCaptionAcceptance.fillTitle(text, in: window, driver: driver)
                 try await driver.fill("inspector.value.Text size", value: "144", in: window, requireFocusExit: true)
                 if editor.clipFor(id: clip.id)?.textStyle?.shadow.enabled == true { try await driver.click("text.toggle.Shadow", in: window) }
                 try await driver.fill("inspector.value.Position X", value: "8", in: window, requireFocusExit: true)

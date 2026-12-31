@@ -130,7 +130,7 @@ final class FileDialogTests: XCTestCase {
                 steps.append(save("preparation-\(variant)-retry.mp4"))
             }
             return steps + ["handoff.xml", "handoff-1.10.fcpxml", "handoff-1.14.fcpxml", "Portable copy.ngv",
-                            "Copy with missing media.ngv", "Stale destination.ngv"].map(save)
+                            "Copy with missing media.ngv"].map(save)
         case "exportrecovery.prepare", "exportrecovery.resume":
             let directory = base.appendingPathComponent("export-recovery-\(scale)")
             let interrupted = Step.save(directory.appendingPathComponent("Interrupted film.mp4"))

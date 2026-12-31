@@ -128,6 +128,43 @@ struct ProductionImageViewerHost: ViewModifier {
     }
 }
 
+/// Tab order of a picture grid. The window moves on from the tiles in view past those below, so the grid names the next one itself.
+struct PictureTabOrder {
+    let id: String
+    let request: Binding<String?>
+    /// Moves on by the given number of tiles; false leaves the key to the window.
+    let step: (Int) -> Bool
+
+    static func neighbor(of id: String, by delta: Int, in order: [String]) -> String? {
+        guard let index = order.firstIndex(of: id), order.indices.contains(index + delta) else { return nil }
+        return order[index + delta]
+    }
+
+    /// Shift-Tab arrives as back-tab. Tab with another modifier belongs to the window.
+    static func delta(key: KeyEquivalent, modifiers: EventModifiers) -> Int? {
+        guard key == .tab || key == KeyEquivalent("\u{19}"), modifiers.isDisjoint(with: [.command, .control, .option]) else { return nil }
+        return key != .tab || modifiers.contains(.shift) ? -1 : 1
+    }
+}
+
+struct PictureTabStop: ViewModifier {
+    let order: PictureTabOrder?
+    let focused: FocusState<Bool>.Binding
+
+    func body(content: Content) -> some View {
+        content
+            .onKeyPress(phases: [.down, .repeat]) { press in
+                guard let order, let delta = PictureTabOrder.delta(key: press.key, modifiers: press.modifiers) else { return .ignored }
+                return order.step(delta) ? .handled : .ignored
+            }
+            .onChange(of: order?.request.wrappedValue, initial: true) { _, requested in
+                guard let order, requested == order.id else { return }
+                focused.wrappedValue = true
+                order.request.wrappedValue = nil
+            }
+    }
+}
+
 struct ProductionImageThumbnail: View {
     /// What a tile says instead of the image's own title; such a tile also opens with Return.
     struct Tile: Equatable {
@@ -145,6 +182,7 @@ struct ProductionImageThumbnail: View {
     /// Adds the viewer's Enlarge control inside the picture, with this probe.
     var enlargeProbe: String? = nil
     var tile: Tile? = nil
+    var tabOrder: PictureTabOrder? = nil
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.productionImagePresenter) private var present
     @FocusState private var focused: Bool
@@ -168,6 +206,7 @@ struct ProductionImageThumbnail: View {
             open()
             return .handled
         }
+        .modifier(PictureTabStop(order: tabOrder, focused: $focused))
         .onChange(of: focused) { _, value in
             if value { editor.focusedImageThumbnail = focusIdentity }
             else if editor.focusedImageThumbnail == focusIdentity { editor.focusedImageThumbnail = nil }

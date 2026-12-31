@@ -213,13 +213,21 @@ enum FilmFlowOwnerAcceptance {
             try await close(sheet, parent: window, driver: driver)
             guard context.editor.productionSelectedPhase == "storyboard", context.editor.workspaceFocus == .production,
                   context.editor.focusedPanel == .project else { throw failed("Native FilmFlow adoption did not retain Storyboard Undo focus.") }
+            func sketch() -> (read: Bool, sha256: String?) {
+                guard let board = try? PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false) else { return (false, nil) }
+                return (true, board.timing.shots.first?.moments.first?.asset?.image.sha256)
+            }
             try await undo(window, redo: false, driver: driver)
+            try await driver.wait("native sketch Undo", seconds: 30) { let value = sketch(); return value.read && value.sha256 == nil }
             _ = try await PipelineStoryboardEditor.waitForPendingRestore(editor: context.editor)
+            try await released(context, driver: driver)
             let undone = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false)
             guard undone.timing.shots.first?.moments.first?.asset == nil else { throw failed("Sketch Undo did not remove the selected image.") }
             try copyCurrent(StoryboardTimingV1.currentPath, root: context.dataRoot, label: "timing-undo")
             try await undo(window, redo: true, driver: driver)
+            try await driver.wait("native sketch Redo", seconds: 30) { sketch().sha256 == image.sha256 }
             _ = try await PipelineStoryboardEditor.waitForPendingRestore(editor: context.editor)
+            try await released(context, driver: driver)
             var current = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false)
             guard current.timing.shots.first?.moments.first?.asset?.image.sha256 == image.sha256 else { throw failed("Sketch Redo changed its image.") }
             try copyCurrent(StoryboardTimingV1.currentPath, root: context.dataRoot, label: "timing-redo")

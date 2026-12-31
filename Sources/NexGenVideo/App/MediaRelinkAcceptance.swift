@@ -50,6 +50,28 @@ enum MediaRelinkAcceptance {
                 editor.selectedMediaAssetIds == [id] && driver.state("preview.relink.file." + id, in: window) == true
             }
         }
+        @MainActor final class Refusal { var captured = false; var failure: (any Error)? }
+        // The message leaves after four seconds, before the external dialog test reports back, so it is watched from the start.
+        func refused(_ source: URL, trigger: String, message: String, label: String, stage: String) async throws -> Bool {
+            let refusal = Refusal()
+            let shown: @MainActor () -> Bool = { driver.text("media.toast", in: window)?.contains(message) == true }
+            guard !shown() else { throw GateBlocked("The refusal was already visible: " + message) }
+            let watch = Task { @MainActor in
+                do {
+                    while !shown() { try await Task.sleep(for: .milliseconds(50)) }
+                    // Let the banner finish appearing.
+                    try await Task.sleep(for: .milliseconds(500))
+                    guard shown() else { throw GateBlocked("The refusal vanished at once: " + message) }
+                    try driver.capture(label, target: window)
+                    refusal.captured = true
+                } catch { refusal.failure = error }
+            }
+            defer { watch.cancel() }
+            try await driver.chooseFile(source, in: window, trigger: trigger)
+            try await driver.wait(stage) { refusal.captured || refusal.failure != nil }
+            if let failure = refusal.failure { throw failure }
+            return refusal.captured
+        }
         do {
             try await driver.click("editor.workspace.edit", in: window, enabled: false)
             try await driver.wait("offline edit workspace") { editor.workspaceFocus == .edit }
@@ -61,24 +83,16 @@ enum MediaRelinkAcceptance {
             try await driver.chooseFile(nil, in: window, trigger: "preview.relink.file." + videoID)
             let cancelPreserved = editor.mediaManifest == manifest && editor.timeline == timeline && editor.isMediaOffline(videoID)
             guard cancelPreserved else { throw GateBlocked("Cancelled Relink changed the project.") }
-            try await driver.chooseFile(sources.appendingPathComponent("Brief.txt"), in: window, trigger: "preview.relink.file." + videoID)
-            try await driver.wait("visible incompatible source refusal") {
-                driver.text("media.toast", in: window)?.contains("Choose a supported video file") == true
-            }
-            let incompatibleRejected = driver.text("media.toast", in: window)?.contains("Choose a supported video file") == true
-                && editor.mediaManifest == manifest
+            let incompatibleShown = try await refused(sources.appendingPathComponent("Brief.txt"), trigger: "preview.relink.file." + videoID,
+                message: "Choose a supported video file", label: "incompatible-source", stage: "visible incompatible source refusal")
+            let incompatibleRejected = incompatibleShown && editor.mediaManifest == manifest
             guard incompatibleRejected else { throw GateBlocked("Relink accepted a document for a video.") }
-            try driver.capture("incompatible-source", target: window)
-            try await driver.chooseFile(ambiguous, in: window, trigger: "preview.relink.folder")
-            try await driver.wait("visible ambiguous filename refusal") {
-                driver.text("media.toast", in: window)?.contains("Multiple files match Original.mov") == true
-            }
-            let ambiguousRejected = driver.text("media.toast", in: window)?.contains("Multiple files match Original.mov") == true
-                && editor.mediaManifest == manifest && editor.timeline == timeline
+            let ambiguousShown = try await refused(ambiguous, trigger: "preview.relink.folder",
+                message: "Multiple files match Original.mov", label: "ambiguous-folder", stage: "visible ambiguous filename refusal")
+            let ambiguousRejected = ambiguousShown && editor.mediaManifest == manifest && editor.timeline == timeline
             guard ambiguousRejected else {
                 throw GateBlocked("Folder Relink silently chose one of several same-named sources.")
             }
-            try driver.capture("ambiguous-folder", target: window)
             try await driver.chooseFile(sources.appendingPathComponent("Original.mov"), in: window, trigger: "preview.relink.file." + videoID)
             try await driver.wait("native single-file relink") {
                 !editor.isMediaOffline(videoID) && editor.mediaAssets.first(where: { $0.id == videoID })?.userFacingFilename == "Original.mov"

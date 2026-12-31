@@ -2303,12 +2303,19 @@ extension ExportQueue {
 
         static func makeTemporaryURL(url: URL, jobID: String) -> URL {
             let parent = url.deletingLastPathComponent()
-            let ext = url.pathExtension
-            let base = url.deletingPathExtension().lastPathComponent
-            let name = ext.isEmpty
-                ? ".\(base).\(jobID).partial"
-                : ".\(base).\(jobID).partial.\(ext)"
-            return parent.appendingPathComponent(name)
+            // Foundation can read "cut 1.10 Media" with or without an extension for the same
+            // path, depending on how the URL was built. Recovery needs one stable name.
+            let filename = url.lastPathComponent
+            var base = filename
+            var suffix = ""
+            if let dot = filename.lastIndex(of: "."), dot != filename.startIndex {
+                let ext = filename[filename.index(after: dot)...]
+                if !ext.isEmpty, !ext.contains(" ") {
+                    base = String(filename[..<dot])
+                    suffix = ".\(ext)"
+                }
+            }
+            return parent.appendingPathComponent(".\(base).\(jobID).partial\(suffix)")
         }
 
         static func makePackageStagingURL(url: URL, jobID: String) -> URL {

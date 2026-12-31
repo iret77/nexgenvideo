@@ -59,10 +59,17 @@ enum MediaBrowserOwnerAcceptance {
                 return value
             }
             let a = try asset("A.mov"), b = try asset("B.mov"), c = try asset("C.wav"), d = try asset("D.png")
+            // The files are listed before their real length, size and picture have been read.
+            try await driver.wait("imported media properties are read", seconds: 45) {
+                [a, b, c, d].allSatisfy { $0.duration > 0 } && [a, b, d].allSatisfy { $0.sourceWidth != nil && $0.thumbnail != nil }
+            }
             guard abs(a.duration - 4) < 1 / 30.0, abs(b.duration - 3) < 1 / 30.0,
                   abs(c.duration - 2) < 1 / 48_000.0, d.duration == 5,
                   a.type == .video, b.type == .video, c.type == .audio, d.type == .image,
-                  !a.hasAudio, !b.hasAudio else { throw GateBlocked("The imported browser fixtures have unexpected real media properties.") }
+                  !a.hasAudio, !b.hasAudio else {
+                throw GateBlocked("The imported browser fixtures have unexpected real media properties: "
+                    + [a, b, c, d].map { "\($0.userFacingFilename) \($0.type.rawValue) \($0.duration) s, sound \($0.hasAudio)" }.joined(separator: "; "))
+            }
             try driver.visible(["media.menu.View", "media.menu.Sort", "media.menu.Filter"], in: window)
             try await view(.list)
             try await driver.menu("media.menu.Sort", title: "Name", in: window)

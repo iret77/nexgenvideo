@@ -3,6 +3,16 @@ import NexGenEngine
 
 @MainActor
 enum TextCaptionAcceptance {
+    /// Leaves the title text through the size field; Escape closes that field without an edit of its own.
+    static func fillTitle(_ value: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        func editsNumber() -> Bool { (window.firstResponder as? NSTextView)?.isFieldEditor == true }
+        try await driver.fill("text.content", value: value, in: window, requireFocusExit: true,
+                              commitByClicking: "inspector.value.Text size")
+        try await driver.wait("size field after title text") { editsNumber() }
+        try driver.pressKey(53, characters: "\u{1b}", in: window)
+        try await driver.wait("size field closed unchanged") { !editsNumber() }
+    }
+
     static func run(output: URL, scale: Double) async throws -> [String: Any] {
         let name = "text-captions-\(Int(scale * 100))"
         let package = output.appendingPathComponent(name + ".ngv", isDirectory: true)
@@ -71,7 +81,7 @@ enum TextCaptionAcceptance {
             try await GenericNLEAcceptance.pointerOnClip(title, editor: editor, window: window, driver: driver)
             // A single title has one inspector page, so there is no tab to choose.
             try await driver.wait("title inspector") { editor.selectedClipIds == [title.id] && driver.text("text.content", in: window) == "Text" }
-            try await driver.fill("text.content", value: "Release title", in: window, requireFocusExit: true)
+            try await fillTitle("Release title", in: window, driver: driver)
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
             try await driver.wait("clean document before pending text edit", seconds: 30) { !document.isDocumentEdited }
             try await driver.click("text.content", in: window)
@@ -146,7 +156,7 @@ enum TextCaptionAcceptance {
             try driver.capture("styled-title", target: window)
             let second = try await addTitle()
             try await driver.wait("second title inspector") { editor.selectedClipIds == [second.id] && driver.text("text.content", in: window) == "Text" }
-            try await driver.fill("text.content", value: "Second layer", in: window, requireFocusExit: true)
+            try await fillTitle("Second layer", in: window, driver: driver)
             let independentLayers = second.id != title.id && editor.clipFor(id: title.id)?.textContent == "Release title"
                 && editor.clipFor(id: second.id)?.textContent == "Second layer"
             guard independentLayers else {

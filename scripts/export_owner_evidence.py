@@ -434,9 +434,9 @@ def export_formats_evidence(rows, output, scale):
         reopen = interactions(directory, 'export-copy-reopen'); negative = interactions(directory, 'export-missing-media')
         missing = load(directory, 'missing-copy-job.json')
         if missing['package']['missing'] != [{'id': 'missing-card', 'name': 'Absent card'}] or missing['warnings'] != ['1 media file could not be included.']: return False, []
-        if not exact_save(negative['interactions'], 'Copy with missing media.ngv') or not exact_save(negative['interactions'], 'Stale destination.ngv') or local(directory, 'Stale destination.ngv').exists(): return False, []
+        if not exact_save(negative['interactions'], 'Copy with missing media.ngv') or exact_save(negative['interactions'], 'Stale destination.ngv') or local(directory, 'Stale destination.ngv').exists(): return False, []
         stale = [a['evidence'] for a in negative['interactions'] if a.get('label') == 'deliberate source-owner invalidation refuses publication']
-        if len(stale) != 1 or not stale[0]['previousOwner'] or not stale[0]['currentOwner'] or stale[0]['previousOwner'] == stale[0]['currentOwner'] or stale[0]['outputExists'] is not False: return False, []
+        if len(stale) != 1 or not stale[0]['previousOwner'] or not stale[0]['currentOwner'] or stale[0]['previousOwner'] == stale[0]['currentOwner'] or stale[0]['outputExists'] is not False or stale[0]['panelClosed'] is not True or stale[0]['jobsUnchanged'] is not True: return False, []
         images = [str(Path(row['directory']) / name) for evidence in (native, reopen, negative) for name in evidence['screenshots']]
         return True, images
     except (KeyError, TypeError, ValueError, OSError, IndexError, ZeroDivisionError, struct.error, ET.ParseError):
@@ -487,6 +487,8 @@ def export_recovery_evidence(rows, output, scale):
         if not exact_save(resumed['interactions'], 'Interrupted film.mp4'): return False, []
         before = [a['evidence'] for a in actions if a.get('label') == 'real encoder interrupted before publication']
         after = [a['evidence'] for a in resumed['interactions'] if a.get('label') == 'real process restart recovered interrupted export']
+        kept = [a['evidence'] for a in resumed['interactions'] if a.get('label') == 'native Keep recovery choice']
+        if kept != [{'actualDefaultButton': 'Keep', 'keyboardReturn': True}]: return False, []
         if (len(before) != 1 or len(after) != 1 or before[0]['jobID'] != running['id'] or before[0]['progress'] != state['progress']
             or before[0]['partialExists'] is not True or before[0]['snapshotExists'] is not True or before[0]['published'] is not False
             or after[0]['jobID'] != running['id'] or after[0]['partialExists'] is not False or after[0]['snapshotExists'] is not False

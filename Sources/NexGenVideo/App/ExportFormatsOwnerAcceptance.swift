@@ -157,22 +157,21 @@ enum ExportFormatsOwnerAcceptance {
         try FileManager.default.copyItem(at: context.package, to: replacement)
         try ProjectIdentity.regenerate(at: replacement)
         let owner = missing.editor.openWorkingCopyKey
+        let jobsBefore = ExportQueue.shared.jobs.map(\.id)
         try await missing.driver.click("export.start", in: missing.window)
         try await missing.driver.wait("real stale-target save panel") { NSApp.windows.contains { $0 is NSSavePanel && $0.isKeyWindow && $0.isVisible } }
-        // Deliberately invalidate the captured project while its real target panel is open.
+        // Deliberately replace the project while its real target panel is open. The product closes that panel.
         missing.editor.projectURL = replacement
         try await missing.driver.wait("actual source owner changed") { missing.editor.openWorkingCopyKey != owner }
         let newOwner = missing.editor.openWorkingCopyKey
-        try await missing.driver.saveFile(rejected, in: missing.window)
-        try await missing.driver.wait("stale native project export refused") {
-            missing.driver.text("export.error", in: missing.window) == "The project changed while choosing the export destination."
-        }
+        try await missing.driver.wait("stale project chooser closed") { !NSApp.windows.contains { $0 is NSSavePanel && $0.isVisible } }
+        try await missing.driver.reveal("export.start", in: missing.window)
+        let panelClosed = !NSApp.windows.contains { $0 is NSSavePanel && $0.isVisible }
         let staleExists = FileManager.default.fileExists(atPath: rejected.path)
-        guard !staleExists,
-              !ExportQueue.shared.jobs.contains(where: { $0.destinationURL == rejected }) else { throw Support.failed("The stale project chooser exported the replacement document.") }
-        try await missing.driver.reveal("export.error", in: missing.window)
+        let jobsUnchanged = ExportQueue.shared.jobs.map(\.id) == jobsBefore
+        guard panelClosed, !staleExists, jobsUnchanged else { throw Support.failed("The stale project chooser exported the replacement document.") }
         try missing.driver.capture("stale-project-refused", target: missing.window)
         try missing.driver.record("deliberate source-owner invalidation refuses publication", fields: ["previousOwner": owner ?? "", "currentOwner": newOwner ?? "",
-            "outputExists": staleExists, "error": missing.driver.text("export.error", in: missing.window) ?? ""])
+            "outputExists": staleExists, "panelClosed": panelClosed, "jobsUnchanged": jobsUnchanged])
     }
 }

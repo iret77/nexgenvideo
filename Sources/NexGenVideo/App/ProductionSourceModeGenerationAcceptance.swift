@@ -139,7 +139,9 @@ final class ProductionSourceModeGenerationAcceptance {
             generationRequirement: .init(modalityID: "video", modeIDs: [mode], visibleEntityCount: 0,
                 requiresFirstFrame: kind == .frameContinuation, sourceVideoAssetID: sourceAssetID,
                 duration: .init(preferredSeconds: duration, minimumSeconds: duration, maximumSeconds: duration),
-                resolution: kind == .frameContinuation ? "720p" : nil, aspectRatio: "16:9"))
+                resolution: kind == .frameContinuation ? "720p" : nil,
+                // A shot made from a source video keeps that video's format.
+                aspectRatio: kind == .frameContinuation ? "16:9" : nil))
         return .init(execution: shot, nativeDurationTicks: nativeTicks, sourceInTicks: sourceIn, sourceInputRange: nil,
             coreInputs: inputs, referenceDemands: [], selectedModelID: modelID, selectedOffering: candidate.candidate.capabilities.offering)
     }
@@ -165,6 +167,7 @@ final class ProductionSourceModeGenerationAcceptance {
         }
         let seconds = Int(nativeTicks / projection.timebase.ticksPerSecond)
         let resolution = shot.generationRequirement?.resolution
+        let aspectRatio = shot.generationRequirement?.aspectRatio ?? ""
         let bytes = try await Task.detached { try Data(contentsOf: outputVideo) }.value
         let spendBefore = editor.generationLog.spendEvents
         if kind == .frameContinuation { ManualVideoModesHTTP.install(endpoint: modelID, output: bytes) }
@@ -184,10 +187,10 @@ final class ProductionSourceModeGenerationAcceptance {
             throw GateBlocked("The actual source-video direction differs from the native pre-render inspection.")
         }
         let request = GenerationRequest(modality: .video, modelId: modelID, intent: compiled.text,
-            aspectRatio: "16:9", durationSeconds: Double(seconds), outputResolution: resolution,
+            aspectRatio: aspectRatio, durationSeconds: Double(seconds), outputResolution: resolution,
             placement: .mediaLibrary(folderId: nil), origin: .agentTool, target: selection.target,
-            precompiled: (compiled.text, compiled.token, compiled.binding), submission: .video(make: { [modelID] text in
-                var input = GenerationInput(prompt: text, model: modelID, duration: seconds, aspectRatio: "16:9", resolution: resolution)
+            precompiled: (compiled.text, compiled.token, compiled.binding), submission: .video(make: { [modelID, aspectRatio] text in
+                var input = GenerationInput(prompt: text, model: modelID, duration: seconds, aspectRatio: aspectRatio, resolution: resolution)
                 input.videoDuration = .seconds(seconds)
                 input.promptShotId = compiled.binding.shotId; input.promptProjectKey = compiled.binding.projectKey
                 input.promptShotFingerprint = compiled.binding.shotFingerprint; input.productionRouting = inputs.routingProof

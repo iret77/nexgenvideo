@@ -70,8 +70,10 @@ enum ProductionV2PreRenderAcceptance {
             }
             try driver.record("native shot reference", fields: ["shotID": shot.shotID, "assetID": candidate.id, "sha256": candidate.sha256])
         } else {
-            guard snapshot.draft.shots.allSatisfy({ $0.sourceMode == .imported && $0.obligations.isEmpty }) else {
-                throw GateBlocked("The private source path may omit reference selection only for actual imported shots without obligations.")
+            let optional = snapshot.draft.shots.flatMap { shot in shot.obligations.map { shot.shotID + ":" + $0.id } }
+            guard snapshot.draft.shots.allSatisfy({ $0.sourceMode == .imported && $0.obligations.allSatisfy { !$0.required } }),
+                  Set(optional) == Set(snapshot.resolutions.map { $0.shotID + ":" + $0.obligationID }) else {
+                throw GateBlocked("The private source path may omit reference selection only for actual imported shots without open obligations.")
             }
             try driver.capture("imported-reference-plan", target: window)
             try driver.record("imported reference contract", fields: ["shotIDs": snapshot.draft.shots.map(\.shotID),

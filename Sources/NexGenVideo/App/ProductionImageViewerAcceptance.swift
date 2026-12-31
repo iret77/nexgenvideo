@@ -61,18 +61,19 @@ enum ProductionImageViewerAcceptance {
             (.fit, "production.image.fit"), (.actualSize, "production.image.actual")]
         let deadline = ProcessInfo.processInfo.systemUptime + 10 * NativeAcceptancePatience.factor
         let inSheet = window.sheetParent != nil
-        var spoken: [String: [String]] = [:], failure = ""
+        var spoken: [String: [String]] = [:], failure = "", read = 0
         repeat {
             try Task.checkCancellation()
             var named: [(name: String, frame: NSRect)]?
             if inSheet {
-                named = buttonNames(in: window)
+                named = window.contentView.map { buttonNames(in: [$0]) }
             } else {
-                let read = await driver.publicAccessibility(of: window)
-                failure = read.snapshot?.failure ?? read.evidence["failure"] as? String ?? ""
-                if let snapshot = read.snapshot, NativeButtonAccessibility.qualified(snapshot) { named = buttonNames(in: snapshot) }
+                let reading = await driver.publicAccessibility(of: window)
+                failure = reading.snapshot?.failure ?? reading.evidence["failure"] as? String ?? ""
+                if let snapshot = reading.snapshot, NativeButtonAccessibility.qualified(snapshot) { named = buttonNames(in: snapshot) }
             }
             if let named {
+                read = named.count
                 spoken = Dictionary(uniqueKeysWithValues: controls.map { control in
                     (control.1, names(of: control.1, among: named, driver: driver, window: window))
                 })
@@ -83,8 +84,14 @@ enum ProductionImageViewerAcceptance {
             }
             try await Task.sleep(for: .milliseconds(50))
         } while ProcessInfo.processInfo.systemUptime < deadline
-        try? driver.observe("image viewer spoken controls at timeout", fields: ["names": spoken, "sheet": inSheet, "failure": failure])
-        throw GateBlocked("The image viewer's buttons do not name themselves to assistive clients.")
+        try? driver.observe("image viewer spoken controls at timeout", fields: ["names": spoken, "sheet": inSheet, "failure": failure,
+            "buttonsRead": read])
+        let wrong = controls.filter { spoken[$0.1] != [$0.0.title] }.map { control in
+            let names = spoken[control.1] ?? []
+            return control.1 + (names.isEmpty ? " has no button" : names == [""] ? " has no name" : " says " + names.joined(separator: ", "))
+        }
+        throw GateBlocked("The image viewer's buttons do not name themselves to assistive clients: "
+            + wrong.joined(separator: "; ") + ". \(read) buttons read\(failure.isEmpty ? "" : ", " + failure).")
     }
 
     /// The names of the buttons public accessibility reports inside a control's probe.
@@ -108,19 +115,24 @@ enum ProductionImageViewerAcceptance {
         }
     }
 
-    /// The buttons a sheet's own accessibility elements report.
-    private static func buttonNames(in sheet: NSWindow) -> [(name: String, frame: NSRect)] {
-        guard let root = sheet.contentView else { return [] }
-        var pending: [any NSAccessibilityProtocol] = [root], visited = Set<ObjectIdentifier>()
+    /// The buttons a sheet's own accessibility elements report. SwiftUI's elements answer the accessibility methods
+    /// without declaring NSAccessibilityProtocol, so they are called by method, as AppKit calls them for a client.
+    static func buttonNames(in roots: [Any]) -> [(name: String, frame: NSRect)] {
+        var pending = roots, visited = Set<ObjectIdentifier>()
         var buttons: [(name: String, frame: NSRect)] = []
-        while let element = pending.popLast(), visited.count < 2048 {
+        while let next = pending.popLast(), visited.count < 2048 {
+            let element = next as AnyObject
             guard visited.insert(ObjectIdentifier(element)).inserted else { continue }
-            let frame = element.accessibilityFrame()
-            if element.accessibilityRole() == .button, frame.width > 0, frame.height > 0 {
-                let name = [element.accessibilityLabel(), element.accessibilityTitle()].compactMap { $0 }.first { !$0.isEmpty }
-                buttons.append((name ?? "", frame))
+            if let role = element.accessibilityRole?(), role == .button {
+                let readFrame: (@MainActor () -> NSRect)? = element.accessibilityFrame
+                let readLabel: (@MainActor () -> String?)? = element.accessibilityLabel
+                let readTitle: (@MainActor () -> String?)? = element.accessibilityTitle
+                if let frame = readFrame?(), frame.width > 0, frame.height > 0 {
+                    buttons.append(([readLabel?(), readTitle?()].compactMap { $0 }.first { !$0.isEmpty } ?? "", frame))
+                }
             }
-            pending += (element.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
+            let readChildren: (@MainActor () -> [Any]?)? = element.accessibilityChildren
+            pending += readChildren?() ?? []
         }
         return buttons
     }

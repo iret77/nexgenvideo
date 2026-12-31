@@ -122,6 +122,7 @@ enum CaptionTranslationAcceptance {
             try await driver.wait("translation native Save", seconds: 30) { !document.isDocumentEdited }
             document.close(); closed = true
             let reopened = try await VideoProject.load(from: package, agentService: AgentService(refreshBackendStatusOnInit: false))
+            NSDocumentController.shared.addDocument(reopened); reopened.makeWindowControllers()
             defer { reopened.close() }
             guard reopened.editorViewModel.timeline == expected else { throw GateBlocked("Save/reopen lost the accepted translation.") }
             try save("reopened", reopened.editorViewModel.timeline)
