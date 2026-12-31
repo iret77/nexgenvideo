@@ -11,7 +11,8 @@
         "Sources/NexGenVideo/MediaPanel/MediaTab/FolderTileView.swift",
         "Sources/NexGenVideo/MediaPanel/MediaTab/MediaTab+Grids.swift",
         "Sources/NexGenVideo/MediaPanel/MusicTab.swift",
-        "Sources/NexGenVideo/Resources/Changelog/changelog.json"
+        "Sources/NexGenVideo/Resources/Changelog/changelog.json",
+        "Sources/NexGenVideo/ThreeD/BpyRuntimeSelfTest.swift"
       ],
       "sections": []
     },

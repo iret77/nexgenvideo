@@ -15,6 +15,7 @@ enum BpyRuntimeSelfTest {
               !outputPath.isEmpty else {
             return
         }
+        NativeAcceptanceStallGuard.ownProcess()
         Task { @MainActor in
             do {
                 let output = URL(fileURLWithPath: outputPath, isDirectory: true)
