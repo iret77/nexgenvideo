@@ -24,6 +24,32 @@ extension EditorViewModel {
         return true
     }
 
+    /// A tile's menu acts on the tile it was opened from, and on the selection only while the tile is part of it.
+    func deletesMediaSelection(fromFolder id: String) -> Bool {
+        selectedFolderIds.contains(id) && selectedFolderIds.count + selectedMediaAssetIds.count > 1
+    }
+
+    func deletesMediaSelection(fromAsset id: String) -> Bool {
+        selectedMediaAssetIds.contains(id) && selectedFolderIds.count + selectedMediaAssetIds.count > 1
+    }
+
+    @discardableResult
+    func deleteMedia(fromFolder id: String) -> Bool {
+        guard folder(id: id) != nil else { return false }
+        activateFolderContext(id)
+        return deleteMediaSelection()
+    }
+
+    @discardableResult
+    func deleteMedia(fromAsset id: String) -> Bool {
+        guard mediaAssets.contains(where: { $0.id == id }) else { return false }
+        if !selectedMediaAssetIds.contains(id) {
+            selectedMediaAssetIds = [id]
+            selectedFolderIds.removeAll()
+        }
+        return deleteMediaSelection()
+    }
+
     private typealias ParentChange = (id: String, newValue: String?)
 
     // MARK: - Reads

@@ -139,7 +139,7 @@ struct FolderTileView: View {
         Button("Open") { onOpen() }
         Button("Rename") { beginRename() }
         Divider() // app-theme: native-menu-divider
-        Button(editor.selectedFolderIds.count + editor.selectedMediaAssetIds.count > 1 ? "Delete Selected Items" : "Delete", role: .destructive) { onDelete() }
+        Button(editor.deletesMediaSelection(fromFolder: folder.id) ? "Delete Selected Items" : "Delete", role: .destructive) { onDelete() }
     }
 
     private func beginRename() {

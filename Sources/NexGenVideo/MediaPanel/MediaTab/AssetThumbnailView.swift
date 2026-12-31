@@ -204,7 +204,7 @@ struct AssetThumbnailView: View {
         Button("Reveal in Finder") { revealInFinder(ids: ids) }
         Button("Copy Path") { copyPaths(ids: ids) }
         Divider() // app-theme: native-menu-divider
-        Button(editor.selectedFolderIds.count + ids.count > 1 ? "Delete Selected Items" : "Delete", role: .destructive) { deleteAssets(ids: ids) }
+        Button(editor.deletesMediaSelection(fromAsset: asset.id) ? "Delete Selected Items" : "Delete", role: .destructive) { editor.deleteMedia(fromAsset: asset.id) }
     }
 
     private var contextTargetIds: [String] {
@@ -232,11 +232,6 @@ struct AssetThumbnailView: View {
         let pb = NSPasteboard.general
         pb.clearContents()
         pb.setString(paths.joined(separator: "\n"), forType: .string)
-    }
-
-    private func deleteAssets(ids: [String]) {
-        editor.selectedMediaAssetIds = Set(ids)
-        editor.deleteMediaSelection()
     }
 
     private var thumbnailContent: some View {

@@ -46,6 +46,15 @@ struct AgentDialogSubmissionTests {
         #expect(service.dialogChoiceSelections.isEmpty)
     }
 
+    /// A checkbox may report the value it shows more than once.
+    @Test func aRepeatedCheckboxReportKeepsTheAnswer() {
+        var chosen = AgentDialogCard.choices(["warm"], setting: "sparse", to: true)
+        chosen = AgentDialogCard.choices(chosen, setting: "sparse", to: true)
+        #expect(chosen == ["sparse", "warm"])
+        chosen = AgentDialogCard.choices(chosen, setting: "warm", to: false)
+        #expect(AgentDialogCard.choices(chosen, setting: "warm", to: false) == ["sparse"])
+    }
+
     @Test func storyIntakeTakesAFileOrPastedTextButNotBoth() throws {
         let service = AgentService(refreshBackendStatusOnInit: false)
         let dialog = intake("script")

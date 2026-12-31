@@ -1,13 +1,26 @@
 {
   "schema": "nexgenvideo/ui-section-scope/1",
   "from": "869a97b64dd66773f824b0e856922495317134425d2084dee7a6484aa3720a06",
-  "to": "d883d36839cb4fc596afec77d1924ad78d55ad561e5b036e948d3f47f00bc8b4",
+  "to": "1b9ce52d5a662bc155d69306d467353a850789f06e74b753e8e6aeaff51bc5f6",
   "scopes": [
     {
       "paths": [
-        "Sources/NexGenVideo/MediaPanel/MusicTab.swift"
+        "Sources/NexGenVideo/Editor/ViewModel/EditorViewModel+Folders.swift",
+        "Sources/NexGenVideo/MediaPanel/MediaTab/AssetThumbnailView.swift",
+        "Sources/NexGenVideo/MediaPanel/MediaTab/FolderTileView.swift",
+        "Sources/NexGenVideo/MediaPanel/MediaTab/MediaTab+Grids.swift",
+        "Sources/NexGenVideo/MediaPanel/MusicTab.swift",
+        "Sources/NexGenVideo/Resources/Changelog/changelog.json"
       ],
       "sections": []
+    },
+    {
+      "paths": [
+        "Sources/NexGenVideo/Agent/Panel/AgentDialogCard.swift"
+      ],
+      "sections": [
+        "filmreview.cover-100"
+      ]
     }
   ]
 }

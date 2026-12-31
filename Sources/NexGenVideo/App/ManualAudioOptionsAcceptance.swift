@@ -50,15 +50,18 @@ enum ManualAudioOptionsAcceptance {
               initialInstrumental == "on" || initialInstrumental == "off" else {
             throw GateBlocked("The native instrumental control has no readable state.")
         }
-        if initialInstrumental == "off" { try await driver.click(prefix + "instrumental", in: settings) }
-        try await driver.click(prefix + "instrumental", in: settings)
-        guard driver.text(prefix + "instrumental", in: settings) == "off" else {
-            throw GateBlocked("The native instrumental control did not turn off.")
+        for expected in (initialInstrumental == "off" ? ["on"] : []) + ["off", "on"] {
+            try await driver.click(prefix + "instrumental", in: settings)
+            do {
+                try await driver.wait("native instrumental turned " + expected) {
+                    driver.text(prefix + "instrumental", in: settings) == expected
+                }
+            } catch {
+                throw GateBlocked("The native instrumental control reads \(driver.text(prefix + "instrumental", in: settings) ?? "missing") instead of \(expected).")
+            }
         }
-        try await driver.click(prefix + "instrumental", in: settings)
-        guard driver.text(prefix + "instrumental", in: settings) == "on",
-              driver.text(prefix + "duration", in: settings) == String(duration) else {
-            throw GateBlocked("Native instrumental/duration settings did not take effect.")
+        guard driver.text(prefix + "duration", in: settings) == String(duration) else {
+            throw GateBlocked("The native duration reads \(driver.text(prefix + "duration", in: settings) ?? "missing") instead of \(duration).")
         }
         try driver.pressKey(53, characters: "\u{1b}", in: settings)
         try await driver.wait("audio settings closed") { window.isKeyWindow }

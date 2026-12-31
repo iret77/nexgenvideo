@@ -3948,6 +3948,28 @@ struct GenerationReviewCatalogTests {
             #expect(driver.shown("agent.dialog." + control, in: window), "\(control)")
         }
         #expect(driver.shown("music.prepare", in: window))
+
+        // Two answers that combine stay checked through typing and through a catalog that now routes elsewhere.
+        driver.interfaceScale = { scale }
+        let character = "agent.dialog.choice.character."
+        func bothChosen() -> Bool { ["sparse", "warm"].allSatisfy { driver.text(character + $0, in: window) == "selected" } }
+        for choice in ["sparse", "warm"] {
+            try await driver.click(character + choice, in: window)
+            try await driver.wait("\(choice) is checked") { driver.text(character + choice, in: window) == "selected" }
+        }
+        #expect(bothChosen())
+        try await driver.fill("agent.dialog.direction", value: "Solo piano", in: window, requireFocusExit: true)
+        #expect(bothChosen())
+        let asked = try #require(driver.text("music.model", in: window))
+        func offered() -> [String] { catalog.audio.filter { $0.category == .music && services.canRun($0.id) }.map(\.id) }
+        let other = try #require(offered().first { $0 != asked })
+        let entries = ModelCatalog.launchEntries
+        catalog.load(entries: entries.filter { $0.id == other } + entries.filter { $0.id != other })
+        try #require(offered().first == other)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(driver.text("music.model", in: window) == asked)
+        #expect(driver.text("agent.dialog.direction", in: window) == "Solo piano")
+        #expect(bothChosen())
     }
 
     /// Presses Review Request and changes the catalog while the price is looked up.

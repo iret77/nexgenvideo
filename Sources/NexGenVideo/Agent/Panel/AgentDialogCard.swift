@@ -411,7 +411,8 @@ struct AgentDialogCard: View {
                                    selected: choiceSelections[section.id] ?? [],
                                    multiSelect: multiSelect,
                                    focus: $focusedControl,
-                                   focusNamespace: section.id) { optionId in
+                                   focusNamespace: section.id,
+                                   onSet: { setChoice(sectionId: section.id, optionId: $0, isOn: $1) }) { optionId in
                         toggleChoice(sectionId: section.id, optionId: optionId, multiSelect: multiSelect)
                     }
                     .disabled(isSubmitting)
@@ -432,7 +433,8 @@ struct AgentDialogCard: View {
                                    selected: choiceSelections[section.id] ?? [],
                                    multiSelect: false,
                                    focus: $focusedControl,
-                                   focusNamespace: section.id) { optionId in
+                                   focusNamespace: section.id,
+                                   onSet: { setChoice(sectionId: section.id, optionId: $0, isOn: $1) }) { optionId in
                         toggleChoice(sectionId: section.id, optionId: optionId, multiSelect: false)
                     }
                 }
@@ -862,14 +864,26 @@ struct AgentDialogCard: View {
     }
 
     private func toggleChoice(sectionId: String, optionId: String, multiSelect: Bool) {
-        var current = choiceSelections[sectionId] ?? []
+        let current = choiceSelections[sectionId] ?? []
         if multiSelect {
-            if current.contains(optionId) { current.remove(optionId) } else { current.insert(optionId) }
+            setChoice(sectionId: sectionId, optionId: optionId, isOn: !current.contains(optionId))
         } else {
-            current = current.contains(optionId) ? [] : [optionId]
+            applyChoices(current.contains(optionId) ? [] : [optionId], sectionId: sectionId)
         }
-        choiceSelections[sectionId] = current
-        if !current.isEmpty, typingExcludesChoosing(sectionId) { customText[sectionId] = nil }
+    }
+
+    private func setChoice(sectionId: String, optionId: String, isOn: Bool) {
+        applyChoices(Self.choices(choiceSelections[sectionId] ?? [], setting: optionId, to: isOn), sectionId: sectionId)
+    }
+
+    /// A checkbox reports the value it now shows; reporting it again changes nothing.
+    static func choices(_ current: Set<String>, setting optionId: String, to isOn: Bool) -> Set<String> {
+        isOn ? current.union([optionId]) : current.subtracting([optionId])
+    }
+
+    private func applyChoices(_ choices: Set<String>, sectionId: String) {
+        choiceSelections[sectionId] = choices
+        if !choices.isEmpty, typingExcludesChoosing(sectionId) { customText[sectionId] = nil }
     }
 
     private func submit() {
@@ -1020,6 +1034,7 @@ private struct ChoiceControls: View {
     let multiSelect: Bool
     let focus: FocusState<AgentDialogFocusTarget?>.Binding
     let focusNamespace: String
+    let onSet: (String, Bool) -> Void
     let onTap: (String) -> Void
 
     var body: some View {
@@ -1040,7 +1055,7 @@ private struct ChoiceControls: View {
 
     @ViewBuilder private func control(_ option: AgentDialog.Choice, isOn: Bool) -> some View {
         if multiSelect {
-            Toggle(isOn: Binding(get: { isOn }, set: { _ in onTap(option.id) })) {
+            Toggle(isOn: Binding(get: { isOn }, set: { onSet(option.id, $0) })) {
                 label(option)
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.primaryColor)
