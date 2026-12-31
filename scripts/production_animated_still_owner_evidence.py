@@ -134,7 +134,7 @@ def validate(directory):
     require(placement["clipID"] == result["timelineClipID"] and placement["sourceKind"] == "still_image"
             and placement.get("takeID") is None and placement.get("nativeRange") is None
             and placement["output"]["sha256"] == image_hash and placement["motion"]["kind"] == "ken_burns_zoom"
-            and placement["motion"]["startScale"] == 1 and placement["motion"]["endScale"] == 1.08,
+            and placement["motion"]["start_scale"] == 1 and placement["motion"]["end_scale"] == 1.08,
             "Assembly invented a provider take or omitted native timeline animation")
     audit = json.loads(read(directory, "actual-frame-audit.json"))
     acceptance = json.loads(read(directory, "actual-frame-acceptance.json"))

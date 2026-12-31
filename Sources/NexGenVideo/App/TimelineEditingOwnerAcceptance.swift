@@ -145,11 +145,14 @@ enum TimelineEditingOwnerAcceptance {
             try await clickClip("a", editor: editor, view: view, window: window, driver: driver)
             let scroll = try await heldEdgeMove(editor: editor, view: view, window: window, driver: driver, cancel: false)
             let final = editor.timeline
+            try snapshot("scroll-move", editor: editor, directory: directory)
             guard let delta = scroll["deltaFrames"] as? Int, delta > 0 else { throw GateBlocked("No actual edge move was committed.") }
             var expected = beforeScroll
             for ti in expected.tracks.indices { for ci in expected.tracks[ti].clips.indices where ["a", "a-audio"].contains(expected.tracks[ti].clips[ci].id) { expected.tracks[ti].clips[ci].startFrame += delta } }
+            // A track lists its clips in time order, and the moved pair now comes after pair b.
+            for ti in expected.tracks.indices { expected.tracks[ti].clips.sort { $0.startFrame < $1.startFrame } }
             guard final == expected else { throw GateBlocked("Autoscroll changed unrelated clips or source trims.") }
-            try snapshot("scroll-move", editor: editor, directory: directory); try driver.capture("scroll-move", target: window)
+            try driver.capture("scroll-move", target: window)
             try await undo(beforeScroll, editor: editor, window: window, driver: driver)
             try await revealFrame(45, view: view, window: window, driver: driver)
             try await clickClip("a", editor: editor, view: view, window: window, driver: driver)

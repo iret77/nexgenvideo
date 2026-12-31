@@ -1,14 +1,11 @@
 {
   "schema": "nexgenvideo/ui-section-scope/1",
-  "from": "fd012637691d85f00da63e3eec56add523fa3459303b96103ea783b0e81282c1",
-  "to": "f7a34d9a2334e54db26feab9ffbd70f683c6099a813d557bec4975b56bc45d65",
+  "from": "869a97b64dd66773f824b0e856922495317134425d2084dee7a6484aa3720a06",
+  "to": "d883d36839cb4fc596afec77d1924ad78d55ad561e5b036e948d3f47f00bc8b4",
   "scopes": [
     {
       "paths": [
-        "Sources/NexGenVideo/Agent/Panel/GateApprovalCard.swift",
-        "Sources/NexGenVideo/Generation/GenerationBudgetGuard.swift",
-        "Sources/NexGenVideo/Generation/UI/GenerationView.swift",
-        "Sources/NexGenVideo/Resources/Changelog/changelog.json"
+        "Sources/NexGenVideo/MediaPanel/MusicTab.swift"
       ],
       "sections": []
     }

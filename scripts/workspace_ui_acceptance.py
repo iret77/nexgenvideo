@@ -597,10 +597,10 @@ def native_media_organization_evidence(row, screenshots, sources, scale):
         return False
     ordered = [organize[0], run[0], cancel[0], organize[1], run[1], select[0], confirm[0], undo[0], redo[0],
                organize[2], run[2], rename[0], fields[0], select[1], confirm[1], cancel[1], save[0]]
-    expected_images = {f"media-organization-{round(scale * 100)}-{label}.png" for label in
-                       ("proposal", "selected-change", "applied-undo-redo", "stale-proposal")}
+    expected_images = [f"media-organization-{round(scale * 100)}-{index}-{label}.png" for index, label in
+                       enumerate(("proposal", "selected-change", "applied-undo-redo", "stale-proposal"))]
     return (ordered == sorted(ordered) and len(set(ordered)) == len(ordered)
-        and "media.organization.choice." + unselected not in pointers and set(images) == expected_images)
+        and "media.organization.choice." + unselected not in pointers and images == expected_images)
 
 
 def media_library_evidence(rows, output, scale):

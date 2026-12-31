@@ -90,7 +90,8 @@ enum ProductionSanityOwnerAcceptance {
             editor.productionActivityVisible && driver.state("agent.task.choose", in: window) == true
         }
         let fixedProposal = try await proposal(in: context, missingAnchor: false)
-        let direction = "Bind this shot's character blocking to the approved set image; retain its action, source, framing and timing."
+        // No apostrophe: macOS may turn a typed one into a typographic one before the order is sent.
+        let direction = "Bind the character blocking of this shot to the approved set image; retain its action, source, framing and timing."
         let arguments: [String: Any] = ["origin": "agentRevision", "proposal": try ProductionPlanningAcceptanceFixture.object(fixedProposal)]
         let json = try JSONSerialization.data(withJSONObject: arguments, options: [.sortedKeys])
         guard let serialized = String(data: json, encoding: .utf8) else { throw GateBlocked("The scoped revision arguments are not UTF-8.") }
@@ -101,9 +102,11 @@ enum ProductionSanityOwnerAcceptance {
         try driver.capture("scoped-sanity-correction", target: window)
         let service = editor.agentService, prior = Set(service.messages.map(\.id))
         try await driver.click("agent.task.run", in: window)
-        func sent() -> Bool { service.messages.contains { !prior.contains($0.id) && $0.userPresentation?.typedText == direction } }
+        func sentText() -> String? {
+            service.messages.first { !prior.contains($0.id) && $0.role == .user && $0.userPresentation?.typedText != nil }?.userPresentation?.typedText
+        }
         func correctionState() -> [String: Any] {
-            var state: [String: Any] = ["sent": sent(), "streaming": service.isStreaming, "completedCalls": runtime.completedCalls]
+            var state: [String: Any] = ["sent": sentText() ?? "nothing", "streaming": service.isStreaming, "completedCalls": runtime.completedCalls]
             state["toolFailure"] = runtime.failure
             state["streamError"] = service.streamError?.localizedDescription
             state["orderRefusal"] = service.workOrderRefusal
@@ -117,9 +120,9 @@ enum ProductionSanityOwnerAcceptance {
             return state
         }
         do {
-            try await driver.wait("scoped revision order sent") { sent() }
+            try await driver.wait("scoped revision order sent") { sentText() != nil }
             try await driver.wait("actual scoped plan correction", seconds: 45) { !service.isStreaming }
-            guard runtime.completedCalls == 1, service.streamError == nil else { throw GateBlocked("The native correction failed.") }
+            guard sentText() == direction, runtime.completedCalls == 1, service.streamError == nil else { throw GateBlocked("The native correction failed.") }
         } catch {
             let state = correctionState()
             try? driver.observe("scoped plan correction failed", fields: state)

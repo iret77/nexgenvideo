@@ -548,16 +548,27 @@ enum ProductionV2FilmAcceptance {
                 try FileDigest.sha256(of: root.appendingPathComponent(ProductionSequenceReviewV2.relativePath)),
                 try JSONDecoder().decode(ProductionFinishedEvidence.self, from: finished), FileDigest.sha256(of: finished))
         }.value
-        guard evidence.0.status == .succeeded, evidence.0.probeQC?.passed == true,
-              (evidence.0.probeQC?.audioChannels ?? 0) > 0, evidence.5.timelineSHA256 == evidence.0.finishedTimelineSHA256,
-              evidence.5.review.path == ProductionSequenceReviewV2.relativePath,
-              evidence.5.review.sha256 == evidence.4, evidence.0.outputSHA256 == evidence.2,
-              evidence.0.finishedTimelineSHA256 == review.timeline.sha256,
-              let artwork = evidence.1, artwork.selection.source == .filmFrame, artwork.selection.frame == frame,
-              artwork.selection.timelineSHA256 == review.timeline.sha256, artwork.pngSHA256 == evidence.3,
-              driver.text("export.artwork.verified", in: window) == artwork.pngSHA256,
-              driver.text("export.film-binding", in: window) == review.timeline.sha256 else {
-            throw failed("Export history, QC, movie, poster and actual reviewed film do not share the same immutable inputs.")
+        let expectsSound = try await sourcesHaveSound(proof: proof, dataRoot: root)
+        guard let artwork = evidence.1 else { throw failed("The export has no saved poster selection.") }
+        let movieHasSound = evidence.0.probeQC.map { $0.audioChannels > 0 }
+        let checks: [(name: String, holds: Bool)] = [
+            ("export succeeded", evidence.0.status == .succeeded),
+            ("output check passed", evidence.0.probeQC?.passed == true),
+            ("sound of the movie matches its sources", movieHasSound == expectsSound),
+            ("finished film timeline", evidence.5.timelineSHA256 == evidence.0.finishedTimelineSHA256),
+            ("finished film review path", evidence.5.review.path == ProductionSequenceReviewV2.relativePath),
+            ("finished film review bytes", evidence.5.review.sha256 == evidence.4),
+            ("movie bytes", evidence.0.outputSHA256 == evidence.2),
+            ("reviewed timeline", evidence.0.finishedTimelineSHA256 == review.timeline.sha256),
+            ("poster frame", artwork.selection.source == .filmFrame && artwork.selection.frame == frame),
+            ("poster timeline", artwork.selection.timelineSHA256 == review.timeline.sha256),
+            ("poster bytes", artwork.pngSHA256 == evidence.3),
+            ("shown poster", driver.text("export.artwork.verified", in: window) == artwork.pngSHA256),
+            ("shown film", driver.text("export.film-binding", in: window) == review.timeline.sha256)]
+        let differing = checks.filter { !$0.holds }.map(\.name)
+        guard differing.isEmpty else {
+            throw failed("Export history, QC, movie, poster and actual reviewed film do not share the same immutable inputs: "
+                + differing.joined(separator: ", ") + ".")
         }
         var rejection: [String: Any] = ["initial": try await recheck(expected: "passed", filmSeconds: filmSeconds, driver: driver)]
         for (url, label) in [(destination, "movie"), (ExportArtwork.outputURL(for: destination), "poster")] {
@@ -590,7 +601,8 @@ enum ProductionV2FilmAcceptance {
         try await ExportOwnerAcceptanceSupport.showPoster(id, sha256: artwork.pngSHA256, in: window, driver: driver)
         try driver.capture("export-verified-movie-and-poster", target: window)
         let decoded = try await ProductionV2MovieAcceptance.verify(output: destination, proof: proof,
-            review: review, dataRoot: root, timeline: editor.timeline, resolver: editor.mediaResolver.snapshot(), mirroredClipID: finishing?.clipID)
+            review: review, dataRoot: root, timeline: editor.timeline, resolver: editor.mediaResolver.snapshot(),
+            expectsSound: expectsSound, mirroredClipID: finishing?.clipID)
         try PlanningWriterIO.json(evidence.0).write(to: output.appendingPathComponent("owner-v2-delivery.json"), options: .atomic)
         try await Task.detached {
             let bytes = try Data(contentsOf: ProjectLocalFile.requireHash(evidence.4,
@@ -603,11 +615,24 @@ enum ProductionV2FilmAcceptance {
         try driver.record("actual exported movie and poster", fields: ["jobID": id, "outputSHA256": evidence.2,
             "posterSHA256": evidence.3, "timelineSHA256": review.timeline.sha256, "filmReviewSHA256": evidence.4])
         var result: [String: Any] = ["movie": destination.lastPathComponent,
-            "outputSHA256": evidence.2, "posterSHA256": evidence.3, "decodedMedia": decoded,
+            "outputSHA256": evidence.2, "posterSHA256": evidence.3, "decodedMedia": decoded, "expectsSound": expectsSound,
             "posterSelection": ["frame": frame, "selected": selectedPoster, "removed": removedPoster, "restored": restoredPoster] as [String: Any],
             "outputChangeRejection": rejection]
         if let finishing { result["pictureFinishing"] = finishing.evidence }
         return result
+    }
+
+    /// Read from the placed files, not from the timeline: a cut that lost its sound must not count as a silent film.
+    private static func sourcesHaveSound(proof: ProductionPlanAssemblyProofV1, dataRoot: URL) async throws -> Bool {
+        if proof.audio != nil { return true }
+        return try await Task.detached {
+            for placement in proof.placements where placement.sourceKind == .video {
+                let source = try ProjectLocalFile.requireHash(placement.output.sha256, at: placement.output.path, dataRoot: dataRoot)
+                let tracks = try await AVURLAsset(url: source).loadTracks(withMediaType: .audio)
+                if !tracks.isEmpty { return true }
+            }
+            return false
+        }.value
     }
 
     private static func recheck(expected: String, filmSeconds: Double, driver: ProductionVisualSourcesDriver) async throws -> [String: Any] {

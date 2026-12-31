@@ -1,9 +1,10 @@
 import AVFoundation
+import ImageIO
 import NexGenEngine
 
 enum ProductionV2MovieAcceptance {
     static func verify(output: URL, proof: ProductionPlanAssemblyProofV1, review: ProductionSequenceReviewV2,
-                       dataRoot: URL, timeline: Timeline, resolver: MediaResolver, mirroredClipID: String? = nil) async throws -> [String: Any] {
+                       dataRoot: URL, timeline: Timeline, resolver: MediaResolver, expectsSound: Bool, mirroredClipID: String? = nil) async throws -> [String: Any] {
         let result = try await Task.detached(priority: .utility) {
             let asset = AVURLAsset(url: output)
             let duration = try await asset.load(.duration)
@@ -24,10 +25,34 @@ enum ProductionV2MovieAcceptance {
                 }
             }
             for placement in proof.placements {
-                guard placement.sourceKind == .video, placement.motion == nil else {
-                    throw failed("This source-comparison fixture requires moving video shots without a still-image motion transform.")
-                }
                 let source = try ProjectLocalFile.requireHash(placement.output.sha256, at: placement.output.path, dataRoot: dataRoot)
+                if placement.sourceKind == .stillImage {
+                    guard placement.motion != nil, placement.clipID != mirroredClipID,
+                          let clip = timeline.tracks.flatMap(\.clips).first(where: { $0.id == placement.clipID }) else {
+                        throw failed("The animated still \(placement.shotID) has no planned movement or no clip.")
+                    }
+                    let still = try image(at: source)
+                    let start = proof.timebase.seconds(for: placement.startTicks) - outputStart
+                    let length = proof.timebase.seconds(for: placement.durationTicks)
+                    for part in [0.2, 0.5, 0.8] {
+                        let frame = Int(floor(length * fps * part))
+                        let time = start + Double(frame) / fps
+                        let decoded = try await images.image(at: CMTime(seconds: time, preferredTimescale: 60_000)).image
+                        let expected = try rgb(placed(still, transform: clip.transformAt(frame: clip.startFrame + frame),
+                                                      width: decoded.width, height: decoded.height))
+                        let actual = try rgb(decoded)
+                        guard difference(actual, expected) < 0.01, zip(actual, expected).allSatisfy({ abs($0.0 - $0.1) < 0.25 }),
+                              (expected.max() ?? 0) > 0.05 else {
+                            throw failed("The exported picture differs from the moving still \(placement.shotID) at \(time) s.")
+                        }
+                        verifiedFrames += 1
+                    }
+                    // The size change of the zoom itself is measured by the animated-still acceptance.
+                    continue
+                }
+                guard placement.sourceKind == .video, placement.motion == nil else {
+                    throw failed("The source comparison requires moving video shots without a still-image motion transform.")
+                }
                 let sourceImages = generator(AVURLAsset(url: source))
                 let start = proof.timebase.seconds(for: placement.startTicks) - outputStart
                 let length = proof.timebase.seconds(for: placement.durationTicks)
@@ -70,7 +95,12 @@ enum ProductionV2MovieAcceptance {
             guard mirroredClipID == nil || (mirroredFrames == 3 && asymmetricFrames > 0) else {
                 throw failed("The selected source does not visibly distinguish its mirrored and original orientations.")
             }
-            let actual = try await pcm(asset)
+            let soundTracks = try await asset.loadTracks(withMediaType: .audio)
+            let hasSound = !soundTracks.isEmpty
+            guard hasSound == expectsSound else {
+                throw failed(hasSound ? "A film without any source sound was exported with an audio track." : "The exported film lost its sound.")
+            }
+            let actual: [Float] = try await expectsSound ? pcm(asset) : []
             let count = Int((seconds * 48_000).rounded())
             var expected = [Float](repeating: 0, count: count)
             var audioClips = 0
@@ -95,9 +125,13 @@ enum ProductionV2MovieAcceptance {
                 }
             }
             let actualRMS = rms(actual), expectedRMS = rms(expected), correlation = correlation(actual, expected)
-            guard audioClips > 0, abs(actual.count - count) <= 4_800, actualRMS > 0.001, expectedRMS > 0.001,
-                  abs(actualRMS / expectedRMS - 1) < 0.05, correlation >= 0.98 else {
-                throw failed("The exported sound is silent, truncated, shifted or differs from the edited source audio.")
+            if expectsSound {
+                guard audioClips > 0, abs(actual.count - count) <= 4_800, actualRMS > 0.001, expectedRMS > 0.001,
+                      abs(actualRMS / expectedRMS - 1) < 0.05, correlation >= 0.98 else {
+                    throw failed("The exported sound is silent, truncated, shifted or differs from the edited source audio.")
+                }
+            } else {
+                guard audioClips == 0 else { throw failed("The cut plays sound that none of its placed sources has.") }
             }
             return (verifiedFrames, audioClips, actual.count, actualRMS, correlation, duration.seconds,
                 mirroredFrames, asymmetricFrames, minimumOriginalDifference)
@@ -118,6 +152,28 @@ enum ProductionV2MovieAcceptance {
         let result = AVAssetImageGenerator(asset: asset)
         result.appliesPreferredTrackTransform = true
         result.requestedTimeToleranceBefore = .zero; result.requestedTimeToleranceAfter = .zero
+        return result
+    }
+
+    private static func image(at url: URL) throws -> CGImage {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw failed("The selected still cannot be decoded.") }
+        return image
+    }
+
+    /// The still as the canvas shows it: the transform is normalised with its origin at the top left.
+    private static func placed(_ image: CGImage, transform: Transform, width: Int, height: Int) throws -> CGImage {
+        guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            throw failed("The selected still could not be compared.")
+        }
+        context.interpolationQuality = .high
+        let origin = transform.topLeft, canvasWidth = Double(width), canvasHeight = Double(height)
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: canvasWidth, height: canvasHeight))
+        context.draw(image, in: CGRect(x: origin.x * canvasWidth, y: (1 - origin.y - transform.height) * canvasHeight,
+                                       width: transform.width * canvasWidth, height: transform.height * canvasHeight))
+        guard let result = context.makeImage() else { throw failed("The selected still could not be compared.") }
         return result
     }
 

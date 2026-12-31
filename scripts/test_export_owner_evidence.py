@@ -97,6 +97,15 @@ class FilmDeliveryEvidenceTests(unittest.TestCase):
         (self.root / 'film.mp4').write_bytes(b'substituted movie')
         self.assertFalse(film_delivery_evidence(self.root, self.delivery))
 
+    def test_a_film_may_be_silent_only_when_its_sources_are(self):
+        silent = {**self.delivery, 'expectsSound': False}
+        self.assertFalse(film_delivery_evidence(self.root, silent))
+        path = self.root / 'owner-v2-delivery.json'
+        path.write_text(json.dumps({**json.loads(path.read_text()), 'probe_qc': {'passed': True, 'audio_channels': 0}}))
+        self.assertTrue(film_delivery_evidence(self.root, silent))
+        for delivery in (self.delivery, {**silent, 'expectsSound': True}, {**silent, 'expectsSound': None}):
+            self.assertFalse(film_delivery_evidence(self.root, delivery))
+
     def test_production_review_is_bound_only_through_the_finish_evidence(self):
         finished_path, attempt_path = self.root / 'owner-v2-finished-evidence.json', self.root / 'owner-v2-delivery.json'
         review_path = self.root / 'owner-v2-film-review.json'
