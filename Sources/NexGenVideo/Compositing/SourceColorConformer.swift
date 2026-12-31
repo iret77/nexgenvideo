@@ -4,13 +4,11 @@ import CoreVideo
 /// Converts decoded frames to Rec. 709. AVFoundation hands frames of other SDR color spaces, such as standard
 /// definition video, to a custom compositor unconverted.
 enum SourceColorConformer {
-    private static let rec709Attachments: [CFString: CFString] = [
+    private static let rec709Space = CVImageBufferCreateColorSpaceFromAttachments([
         kCVImageBufferColorPrimariesKey: kCVImageBufferColorPrimaries_ITU_R_709_2,
         kCVImageBufferTransferFunctionKey: kCVImageBufferTransferFunction_ITU_R_709_2,
         kCVImageBufferYCbCrMatrixKey: kCVImageBufferYCbCrMatrix_ITU_R_709_2,
-    ]
-    private static let rec709Space = CVImageBufferCreateColorSpaceFromAttachments(rec709Attachments as CFDictionary)?
-        .takeRetainedValue()
+    ] as CFDictionary)?.takeRetainedValue()
     private static let context: CIContext = {
         let options: [CIContextOption: Any] = [.cacheIntermediates: false]
         if let device = VideoRenderContext.device { return CIContext(mtlDevice: device, options: options) }
