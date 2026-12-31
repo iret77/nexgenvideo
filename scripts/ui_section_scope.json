@@ -1,11 +1,12 @@
 {
   "schema": "nexgenvideo/ui-section-scope/1",
   "from": "869a97b64dd66773f824b0e856922495317134425d2084dee7a6484aa3720a06",
-  "to": "f3cdce2aa435d7ca7c60e22940ee06eb0dc4cd0cb3b0ac36be632ffd4d0adff2",
+  "to": "4d98fc1ad5b09adbfba48d46b756633867b48505295f2957493d5cb41f80a44a",
   "scopes": [
     {
       "paths": [
         "Sources/NexGenVideo/Editor/ViewModel/EditorViewModel+Folders.swift",
+        "Sources/NexGenVideo/Generation/UI/GenerationView.swift",
         "Sources/NexGenVideo/MediaPanel/MediaTab/AssetThumbnailView.swift",
         "Sources/NexGenVideo/MediaPanel/MediaTab/FolderTileView.swift",
         "Sources/NexGenVideo/MediaPanel/MediaTab/MediaTab+Grids.swift",
