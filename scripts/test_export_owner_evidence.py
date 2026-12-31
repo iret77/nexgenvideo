@@ -199,10 +199,11 @@ class ExportEvidenceTests(unittest.TestCase):
         for index, variant in enumerate(['cancel', 'timeline', 'manifest', 'metadata']):
             before = source(variant, 'before', None); current = source(variant, 'current', None if variant == 'cancel' else variant)
             retry_source = source(variant, 'retry-source', variant if variant in ('timeline', 'manifest') else None)
+            if variant == 'timeline': actions.append({'kind': 'pointer', 'id': 'inspector.transform.arrow.left.and.right'})
             record('preparation held ' + variant, {'preparing': 'Preparing export…', 'startEnabled': False, 'jobIDs': ['old']})
             if variant == 'cancel':
                 actions.append({'kind': 'pointer', 'id': 'export.cancel-preparation'}); image('cancelling-preparation')
-            elif variant == 'timeline': actions.append({'kind': 'pointer', 'id': 'inspector.transform.arrow.left.and.right'})
+            elif variant == 'timeline': actions.append({'kind': 'keyboard', 'code': 6, 'characters': 'Z', 'modifiers': (1 << 20) + (1 << 17), 'window': 1})
             elif variant == 'manifest': record('application-menu', {'path': ['File', 'Import Media…']})
             else:
                 old_identity = put('preparation-metadata-identity-before.json', {'id': 'original'})
@@ -229,6 +230,18 @@ class ExportEvidenceTests(unittest.TestCase):
     def test_preparation_required_independent_source_and_retry_shape(self):
         result, actions, images = self.preparation_fixture()
         preparation_evidence(self.root, result, actions, images)
+
+    def test_timeline_change_needs_the_inspector_flip_and_its_redo_while_held(self):
+        for missing in ('pointer', 'redo', 'late'):
+            result, actions, images = self.preparation_fixture()
+            redo = next(row for row in actions if row.get('kind') == 'keyboard' and row.get('code') == 6)
+            if missing == 'pointer':
+                actions[:] = [row for row in actions if row.get('id') != 'inspector.transform.arrow.left.and.right']
+            else:
+                actions.remove(redo)
+                if missing == 'late': actions.append(redo)
+            with self.assertRaisesRegex(ValueError, 'Actual native timeline correction missing'):
+                preparation_evidence(self.root, result, actions, images)
 
     def test_missing_preparation_subpath_or_image_is_rejected(self):
         for missing in ('subpath', 'image', 'delivery'):

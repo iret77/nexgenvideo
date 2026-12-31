@@ -20,7 +20,8 @@ extension MediaTab {
         let visibleSpokenIDs = collapsedSearchSections.contains("Spoken") ? [] : spokenHits.map(\.assetID)
         let visibleIDs = (visibleVisualIDs + visibleSpokenIDs + documentHits.map(\.id) + nameMatches.map(\.id))
             .filter { seen.insert($0).inserted }
-        return ScrollView {
+        // The grid's height follows its width, so a scroller that takes width can keep the layout from settling.
+        return ScrollView(showsIndicators: false) {
             LazyVStack(alignment: .leading, spacing: AppTheme.Spacing.none) {
                 if isSearchingContents {
                     Text("Searching contents…")

@@ -339,6 +339,10 @@ enum MediaBrowserOwnerAcceptance {
         guard geometry.frameAt(x: point.x) == frame, geometry.dropTargetAt(y: point.y) == .newTrackAt(editor.timeline.tracks.count) else {
             throw GateBlocked("The actual native drop geometry does not address the requested frame and new track.")
         }
+        for _ in 0..<6 where point.y > timeline.visibleRect.maxY - 4 {
+            try await GenericNLEAcceptance.timelineWheel(-60, .vertical, view: timeline, window: window, driver: driver)
+        }
+        try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
         try driver.record("segment drop geometry", fields: ["id": source, "frame": frame, "pixelsPerFrame": geometry.pixelsPerFrame,
             "point": [point.x, point.y], "viewport": rect(timeline.visibleRect), "newTrackIndex": editor.timeline.tracks.count])
         try await driver.dragBetween(source, destination: timeline, point: point, label: "timeline frame \(frame)", in: window)

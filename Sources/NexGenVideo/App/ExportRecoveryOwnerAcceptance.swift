@@ -43,7 +43,7 @@ enum ExportRecoveryOwnerAcceptance {
         defer { if holdsSlot { ExportCoordinator.endExport() } }
         let firstOutput = context.directory.appendingPathComponent("Completed before restart.mp4")
         let cancelled = try await Support.start(firstOutput, context: context)
-        guard cancelled.status == .pending else { throw Support.failed("The real shared export slot did not hold the prepared request.") }
+        try await waitsForSlot(cancelled, driver: driver)
         try await driver.click("export.history." + cancelled.id, in: window)
         try await driver.click("export.job.\(cancelled.id).cancel", in: window)
         try await driver.wait("native export cancellation persisted") { cancelled.status == .cancelled }
@@ -54,7 +54,8 @@ enum ExportRecoveryOwnerAcceptance {
         try await driver.click("export.job.\(cancelled.id).retry", in: window)
         try await driver.wait("native retry creates a distinct bound request") { queue.jobs(ownerKey: context.editor.openWorkingCopyKey).contains { !before.contains($0.id) } }
         let added = queue.jobs(ownerKey: context.editor.openWorkingCopyKey).filter { !before.contains($0.id) }
-        guard added.count == 1, let completed = added.first, completed.status == .pending, completed.destinationURL == firstOutput else { throw Support.failed("Native Retry did not preserve its actual destination.") }
+        guard added.count == 1, let completed = added.first, completed.destinationURL == firstOutput else { throw Support.failed("Native Retry did not preserve its actual destination.") }
+        try await waitsForSlot(completed, driver: driver)
         ExportCoordinator.endExport(); holdsSlot = false
         try await Support.complete(completed, context: context)
         try Support.recordJob(completed, context: context, name: "completed-before-restart")
@@ -65,7 +66,7 @@ enum ExportRecoveryOwnerAcceptance {
         await ExportCoordinator.acquireExport(); holdsSlot = true
         let destination = context.directory.appendingPathComponent("Interrupted film.mp4")
         let interrupted = try await Support.start(destination, context: context)
-        guard interrupted.status == .pending else { throw Support.failed("The restart request is not actually queued.") }
+        try await waitsForSlot(interrupted, driver: driver)
         try await Support.save(context)
         for workspace in [EditorViewModel.WorkspaceFocus.media, .production, .postproduction, .edit, .export] {
             try await NativeEditingOwnerAcceptance.workspace(workspace, editor: context.editor, window: window, driver: driver)
@@ -128,6 +129,16 @@ enum ExportRecoveryOwnerAcceptance {
         try driver.writeProgress()
         try Data("ready\n".utf8).write(to: context.directory.appendingPathComponent("process-stop-ready"), options: .atomic)
         raise(SIGSTOP)
+    }
+
+    /// A new job is listed while its sources are still being frozen; the held slot shows once it is queued.
+    private static func waitsForSlot(_ job: ExportJob, driver: ProductionVisualSourcesDriver) async throws {
+        try await driver.wait("prepared request waits for the held export slot", seconds: 45) {
+            job.status == .pending || job.status.isTerminal
+        }
+        // The queue polls the slot every 50 ms; a request that ignores it has left the queue by now.
+        try await Task.sleep(for: .milliseconds(250))
+        guard job.status == .pending else { throw Support.failed("The real shared export slot did not hold the prepared request.") }
     }
 
     private static func resume(_ context: Support.Context) async throws {

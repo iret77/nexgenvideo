@@ -81,6 +81,14 @@ enum ExportPreparationOwnerAcceptance {
             guard let currentPicture = editor.clipFor(id: "picture") else { throw Support.failed("The actual picture disappeared.") }
             try await GenericNLEAcceptance.pointerOnClip(currentPicture, editor: editor, window: window, driver: driver)
             try await driver.wait("actual picture selected for preparation") { editor.selectedClipIds == [currentPicture.id] }
+            if variant == "timeline" {
+                // Export offers no clip editing: the flip is made and undone in Edit, then redone while the export prepares.
+                try await driver.reveal("inspector.transform.arrow.left.and.right", in: window)
+                try await driver.click("inspector.transform.arrow.left.and.right", in: window)
+                try await driver.wait("actual Inspector flips the picture") { editor.clipFor(id: "picture")?.transform.flipHorizontal == true }
+                try await key(6, "z", modifiers: .command, window: window, driver: driver)
+                try await driver.wait("flip undone before preparation") { editor.timeline == originalTimeline }
+            }
             try await Support.workspace(context)
             let barrier = Barrier()
             PipelineDeliveryStore.nativeAcceptanceAfterAdoptionSnapshot = { await barrier.wait() }
@@ -106,9 +114,8 @@ enum ExportPreparationOwnerAcceptance {
                 }
                 try driver.capture("cancelling-preparation", target: window)
             } else if variant == "timeline" {
-                try await driver.reveal("inspector.transform.arrow.left.and.right", in: window)
-                try await driver.click("inspector.transform.arrow.left.and.right", in: window)
-                try await driver.wait("actual Inspector changes held export timeline") { editor.clipFor(id: "picture")?.transform.flipHorizontal == true }
+                try await key(6, "Z", modifiers: [.command, .shift], window: window, driver: driver)
+                try await driver.wait("native Redo changes held export timeline") { editor.clipFor(id: "picture")?.transform.flipHorizontal == true }
             } else if variant == "manifest" {
                 let incoming = context.directory.appendingPathComponent("Extra preparation sound.wav")
                 try FullflowAcceptanceFixture.writeTone(to: incoming, duration: 3)

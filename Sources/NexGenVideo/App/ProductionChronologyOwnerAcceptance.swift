@@ -57,7 +57,7 @@ enum ProductionChronologyOwnerAcceptance {
                     && driver.text("pipeline.overview.dock.status", in: window) == "Incomplete"
                     && WorkspaceUIAcceptance.probeFrame(identifier: "pipeline.overview.approve.treatment", in: window) == nil
             }
-            try await driver.click("pipeline.overview.dock.diagnostics", in: window)
+            try await press("pipeline.overview.dock.diagnostics", in: window, driver: driver)
             func diagnosticWindow() -> NSWindow? {
                 NSApp.windows.first {
                     $0.isVisible && driver.text("pipeline.overview.dock.diagnostic-text", in: $0)?.contains(failure) == true
@@ -87,7 +87,7 @@ enum ProductionChronologyOwnerAcceptance {
             try await driver.wait("repaired Treatment can be approved") { driver.state("pipeline.overview.approve.treatment", in: window) == true }
             let beforeApproval = Set(editor.agentService.messages.map(\.id))
             let lineage = try FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.lineageFile))
-            try await driver.click("pipeline.overview.approve.treatment", in: window)
+            try await press("pipeline.overview.approve.treatment", in: window, driver: driver)
             try await driver.wait("repaired Treatment actually approved") {
                 editor.projectState?.phases.first(where: { $0.phase == "treatment" })?.approved == true
                     && editor.projectState?.nextPhaseName == "script"
@@ -176,7 +176,7 @@ enum ProductionChronologyOwnerAcceptance {
             !editor.agentService.isStreaming && editor.shownProductionPhase == phase
                 && driver.state("pipeline.overview.dock.revise", in: window) == true
         }
-        try await driver.click("pipeline.overview.dock.revise", in: window)
+        try await press("pipeline.overview.dock.revise", in: window, driver: driver)
         var observedDialog: NSWindow?
         var observedFrame: NSRect?
         var stableSince = 0.0
@@ -208,6 +208,18 @@ enum ProductionChronologyOwnerAcceptance {
         try await driver.wait("revision confirmation closed") { !dialog.isVisible && window.isKeyWindow }
     }
 
+    /// The dock checks its phase again after a write or a finished turn and locks its buttons meanwhile. A click refused
+    /// as disabled sent no input, so it is tried again until the limit.
+    private static func press(_ id: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        let deadline = ProcessInfo.processInfo.systemUptime + 30 * NativeAcceptancePatience.factor
+        while true {
+            try await driver.wait("unlocked " + id, seconds: 30) { driver.state(id, in: window) == true }
+            do { return try await driver.click(id, in: window) }
+            catch let error as GateBlocked where error == GateBlocked("Control is disabled: " + id)
+                && ProcessInfo.processInfo.systemUptime < deadline { continue }
+        }
+    }
+
     private static func revise(_ text: String, context: ProductionPlanningAcceptanceFixture.Context,
                                driver: ProductionVisualSourcesDriver, revision: Int) async throws {
         let window = driver.window, root = context.dataRoot
@@ -216,7 +228,7 @@ enum ProductionChronologyOwnerAcceptance {
         try await driver.wait("ready to request Treatment changes") {
             driver.state("production.changes", in: window) == true && context.editor.shownProductionPhase == "treatment"
         }
-        try await driver.click("production.changes", in: window)
+        try await press("production.changes", in: window, driver: driver)
         try await driver.fill("production.note.field", value: text, in: window)
         try await driver.click("production.note.send", in: window)
         try await driver.wait("actual agent Treatment write", seconds: 30) {

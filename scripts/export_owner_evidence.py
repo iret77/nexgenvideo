@@ -359,7 +359,11 @@ def preparation_evidence(directory, result, actions, screenshots):
                     'Snapshot mismatch did not explain the actual next step')
             require(retry_source == (before if variant == 'metadata' else current), 'Retry did not bind the actual current edit')
             if variant == 'timeline':
-                require('inspector.transform.arrow.left.and.right' in pointers, 'Actual native timeline correction missing')
+                prepared = [action for action in actions[previous_index + 1:held_index] if action.get('kind') == 'pointer']
+                redone = [action for action in region if action.get('kind') == 'keyboard' and action.get('code') == 6
+                          and action.get('characters') == 'Z' and action.get('modifiers') == (1 << 20) + (1 << 17)]
+                require(any(action.get('id') == 'inspector.transform.arrow.left.and.right' for action in prepared) and len(redone) == 1,
+                        'Actual native timeline correction missing')
                 before_timeline = load(directory, 'preparation-timeline-before-timeline.json')
                 current_timeline = load(directory, 'preparation-timeline-current-timeline.json')
                 # The actual fixture has one video clip; a different timeline hash alone is insufficient.

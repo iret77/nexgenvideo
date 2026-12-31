@@ -330,12 +330,16 @@ enum CaptionRevisionAcceptance {
     private nonisolated static func decode(sourceVideo: URL, sourceAudio: URL, movie: URL, output: URL) async throws -> Decoded {
         try await Task.detached {
             let original = try await centers(sourceVideo), final = try await centers(movie)
-            let originalPCM = try await pcm(sourceAudio), finalPCM = try await pcm(movie)
+            // Read at the 48 kHz of both files: a rate conversion inside the reader decides the sample count itself.
+            let originalSound = try await pcm(sourceAudio), finalSound = try await pcm(movie)
             let duration = try await AVURLAsset(url: movie).load(.duration)
             guard original.centers.count == 180, final.centers.count == 150, CMTimeCompare(duration, CMTime(value: 5, timescale: 1)) == 0,
-                  originalPCM.count / 4 == 96_000, (79_000...81_024).contains(finalPCM.count / 4) else {
-                throw GateBlocked("The actual exported speech cut does not have 150 picture frames and five seconds of sound.")
+                  originalSound.count / 4 == 288_000, (237_000...243_072).contains(finalSound.count / 4) else {
+                throw GateBlocked("The actual exported speech cut does not have 150 picture frames and five seconds of sound."
+                    + " Source: \(original.centers.count) frames, \(originalSound.count / 4) samples."
+                    + " Film: \(final.centers.count) frames, \(finalSound.count / 4) samples, \(duration.value)/\(duration.timescale) s.")
             }
+            let originalPCM = sixteenKilohertz(originalSound), finalPCM = sixteenKilohertz(finalSound)
             guard original.frameIDs == Array(0..<180), final.frameIDs == Array(0..<30) + Array(60..<180) else {
                 throw GateBlocked("The actual decoded frame identities do not remove precisely original frames 30…59.")
             }
@@ -407,12 +411,19 @@ enum CaptionRevisionAcceptance {
         return .init(centers: values, rows: pixels, width: rowWidth, identityRows: identityRows, frameIDs: frameIDs)
     }
 
+    /// Every third sample keeps its instant, so the evidence check compares the sound at the phase it expects.
+    private nonisolated static func sixteenKilohertz(_ sound: Data) -> Data {
+        var reduced = Data(capacity: sound.count / 3)
+        for start in stride(from: sound.startIndex, through: sound.endIndex - 12, by: 12) { reduced.append(sound[start..<start + 4]) }
+        return reduced
+    }
+
     private nonisolated static func pcm(_ url: URL) async throws -> Data {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .audio).first else { throw GateBlocked("The actual speech-cut film has no audio.") }
         let reader = try AVAssetReader(asset: asset)
         let samples = AVAssetReaderTrackOutput(track: track, outputSettings: [AVFormatIDKey: kAudioFormatLinearPCM,
-            AVSampleRateKey: 16_000, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 32,
+            AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 32,
             AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false, AVLinearPCMIsNonInterleaved: false])
         reader.add(samples)
         guard reader.startReading() else { throw GateBlocked("The actual speech-cut sound cannot be decoded.") }
@@ -426,7 +437,7 @@ enum CaptionRevisionAcceptance {
             if firstTime == nil { firstTime = timestamp }
             guard let firstTime, timestamp.isNumeric, firstTime.isNumeric, part.count.isMultiple(of: 4),
                   CMSampleBufferGetNumSamples(sample) == part.count / 4 else { throw GateBlocked("Decoded PCM lost its actual sample clock.") }
-            let expected = CMTimeAdd(firstTime, CMTime(value: Int64(bytes.count / 4), timescale: 16_000))
+            let expected = CMTimeAdd(firstTime, CMTime(value: Int64(bytes.count / 4), timescale: 48_000))
             let timingError = CMTimeAbsoluteValue(CMTimeSubtract(timestamp, expected))
             guard CMTimeCompare(timingError, CMTime(value: 1, timescale: 16_000)) <= 0 else {
                 throw GateBlocked("Decoded PCM has a gap or changing offset instead of one contiguous sample stream.")

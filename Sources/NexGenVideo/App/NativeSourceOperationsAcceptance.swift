@@ -290,7 +290,11 @@ enum NativeSourceOperationsAcceptance {
             CVPixelBufferUnlockBaseAddress(buffer, .readOnly); frames += 1
         }
         let duration = try await asset.load(.duration).seconds
-        guard reader.status == .completed, frames == expectedFrames, abs(duration - Double(expectedFrames) / 30) < 0.05 else { throw GateBlocked("Decoded saved video has the wrong source duration.") }
+        guard reader.status == .completed, frames == expectedFrames, abs(duration - Double(expectedFrames) / 30) < 0.05 else {
+            try FileManager.default.copyItem(at: url, to: output.deletingPathExtension().appendingPathExtension("rejected.mp4"))
+            throw GateBlocked("Decoded saved video has the wrong source duration: \(frames) frames in \(duration) s"
+                + " instead of \(expectedFrames) frames in \(Double(expectedFrames) / 30) s, reader status \(reader.status.rawValue).")
+        }
         try pixels.write(to: output)
         let motion = output.deletingPathExtension().appendingPathExtension("motion.json")
         try JSONEncoder().encode(centers).write(to: motion)

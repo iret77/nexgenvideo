@@ -245,8 +245,10 @@ enum TimelineEditingOwnerAcceptance {
 
     private static func marquee(view: TimelineView, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
         let y = view.geometry.trackY(at: 0)
+        // An always-visible horizontal scroller can cover the lower edge of the lane.
+        let bottom = min(y + view.geometry.trackHeight(at: 0), view.visibleRect.maxY) - 4
         try await gesture(from: NSPoint(x: view.geometry.xForFrame(10), y: y + 4),
-            to: NSPoint(x: view.geometry.xForFrame(220), y: y + view.geometry.trackHeight(at: 0) - 4),
+            to: NSPoint(x: view.geometry.xForFrame(220), y: bottom),
             view: view, window: window, driver: driver, label: "marquee-pairs")
     }
 

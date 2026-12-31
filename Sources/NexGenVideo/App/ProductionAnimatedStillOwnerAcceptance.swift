@@ -10,7 +10,8 @@ enum ProductionAnimatedStillOwnerAcceptance {
     static func run(output: URL) async throws -> [String: Any] {
         guard WorkspaceUIAcceptance.isRequested else { throw GateBlocked("Animated-still acceptance requires its isolated native process.") }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
-        let generation = try ProductionV2GenerationAcceptance()
+        // Frame requests read their reference plan from the shared catalog.
+        let generation = try ProductionV2GenerationAcceptance(catalog: .shared)
         defer { generation.close() }
         let runtime = ProductionV2RecordingRuntime()
         let original = try await ProductionPlanningAcceptanceFixture.makeScript(agentService: runtime.service(),
