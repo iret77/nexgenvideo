@@ -1,7 +1,7 @@
 {
   "schema": "nexgenvideo/ui-section-scope/1",
   "from": "869a97b64dd66773f824b0e856922495317134425d2084dee7a6484aa3720a06",
-  "to": "e08df1767cdeb06f5ccd2bfb337a30242f44f46907c51499761dda66070ced19",
+  "to": "2c0d141ecd3df8190797ffbc87da33c4d07c835c1831bf33abede4ba9deb7187",
   "scopes": [
     {
       "paths": [
@@ -11,7 +11,8 @@
         "Sources/NexGenVideo/MediaPanel/MediaTab/FolderTileView.swift",
         "Sources/NexGenVideo/MediaPanel/MediaTab/MediaTab+Grids.swift",
         "Sources/NexGenVideo/MediaPanel/MusicTab.swift",
-        "Sources/NexGenVideo/Resources/Changelog/changelog.json"
+        "Sources/NexGenVideo/Resources/Changelog/changelog.json",
+        "Sources/NexGenVideo/ThreeD/BpyRuntimeSelfTest.swift"
       ],
       "sections": []
     },
@@ -25,6 +26,7 @@
     },
     {
       "paths": [
+        "Sources/NexGenVideo/Compositing/CustomVideoCompositor.swift",
         "Sources/NexGenVideo/Compositing/FrameRenderer.swift",
         "Sources/NexGenVideo/Compositing/SourceColorConformer.swift"
       ],

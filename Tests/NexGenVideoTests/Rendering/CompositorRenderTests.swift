@@ -296,9 +296,21 @@ extension CompositorRenderTests {
         #expect(shown.g > 25, "the source must need a conversion to Rec. 709: \(shown)")
 
         let clip = Fixtures.clip(id: "sd", mediaRef: "sd", start: 0, duration: 60)
-        let film = try await Self.render(Self.timelineWith(Fixtures.videoTrack(clips: [clip])), frame: 15,
-                                         imageURLs: ["sd": url]).center
-        #expect(max(abs(film.r - shown.r), abs(film.g - shown.g), abs(film.b - shown.b)) <= 12, "source \(shown), film \(film)")
+        let timeline = Self.timelineWith(Fixtures.videoTrack(clips: [clip]))
+        let preview = try await Self.render(timeline, frame: 15, imageURLs: ["sd": url]).center
+
+        let film = try await CompositionBuilder.build(timeline: timeline, resolveURL: { _ in url }, renderSize: Self.size)
+        let exportURL = url.deletingPathExtension().appendingPathExtension("export.mp4")
+        defer { try? FileManager.default.removeItem(at: exportURL) }
+        let session = try #require(AVAssetExportSession(asset: film.composition, presetName: AVAssetExportPresetHighestQuality))
+        session.videoComposition = film.videoComposition
+        try await session.export(to: exportURL, as: .mp4)
+        let exportedImage = try await AVAssetImageGenerator(asset: AVURLAsset(url: exportURL)).image(at: .zero).image
+        let exported = Frame(bytes: ColorProbeHelpers.srgbBytes(exportedImage, size: Self.size), w: Int(Self.size.width)).center
+
+        for (name, color) in [("preview", preview), ("export", exported)] {
+            #expect(max(abs(color.r - shown.r), abs(color.g - shown.g), abs(color.b - shown.b)) <= 12, "source \(shown), \(name) \(color)")
+        }
     }
 
     @Test func adjacentClipsBothRender() async throws {

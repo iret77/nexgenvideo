@@ -23,6 +23,9 @@ final class CustomVideoCompositor: NSObject, AVVideoCompositing, @unchecked Send
          kCVPixelBufferMetalCompatibilityKey as String: true]
     }
 
+    // SourceColorConformer converts the frames. Without this, an export relabels them as Rec. 709 without converting.
+    var canConformColorOfSourceFrames: Bool { true }
+
     func renderContextChanged(_ newRenderContext: AVVideoCompositionRenderContext) {}
 
     func startRequest(_ request: AVAsynchronousVideoCompositionRequest) {
