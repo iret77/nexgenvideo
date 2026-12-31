@@ -405,17 +405,11 @@ enum LayeredTimelineOwnerAcceptance {
         guard soundReader.status == .completed, let audioStart else { throw soundReader.error ?? failed("Actual audio did not finish decoding.") }
         try samples.write(to: directory.appendingPathComponent("decoded.f32"))
         let source = try AVAudioFile(forReading: sourceAudio)
-        guard source.processingFormat.channelCount == 1, source.processingFormat.sampleRate == 48000,
-              let part = AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: 65_536) else { throw failed("The source PCM clock changed.") }
-        // One read may return fewer frames than requested, so the source is read to its end.
-        var original = Data()
-        while source.framePosition < source.length {
-            try source.read(into: part)
-            guard part.frameLength > 0, let partSamples = part.floatChannelData?[0] else { throw failed("The original sound PCM is unreadable.") }
-            original.append(Data(bytes: partSamples, count: Int(part.frameLength) * 4))
-        }
-        try original.write(to: directory.appendingPathComponent("source.f32"))
-        return .init(duration: duration.seconds, frames: frames, audioStart: audioStart, audioSamples: samples.count / 4, sourceSamples: original.count / 4)
+        guard source.processingFormat.channelCount == 1, source.processingFormat.sampleRate == 48000 else { throw failed("The source PCM clock changed.") }
+        let original = try source.readToEnd()
+        guard let originalSamples = original.floatChannelData?[0] else { throw failed("The original sound PCM is unreadable.") }
+        try Data(bytes: originalSamples, count: Int(original.frameLength) * 4).write(to: directory.appendingPathComponent("source.f32"))
+        return .init(duration: duration.seconds, frames: frames, audioStart: audioStart, audioSamples: samples.count / 4, sourceSamples: Int(original.frameLength))
     }
 
     private nonisolated static func failed(_ message: String) -> GateBlocked { GateBlocked("Native layered timeline: " + message) }

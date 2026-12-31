@@ -286,11 +286,10 @@ struct BeatThisDetector: AudioBeatDetecting {
         let frames = file.length
         guard frames > 0 else { return [] }
         guard let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sr, channels: 1, interleaved: false),
-            let converter = AVAudioConverter(from: source, to: target),
-            let readBuffer = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(frames))
+            let converter = AVAudioConverter(from: source, to: target)
         else { return [] }
         converter.downmix = true
-        try file.read(into: readBuffer)
+        let readBuffer = try file.readToEnd()
         let ratio = sr / source.sampleRate
         let outCap = AVAudioFrameCount((Double(frames) * ratio).rounded(.up)) + 4096
         guard let outBuffer = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: outCap) else { return [] }
