@@ -191,7 +191,7 @@ def manual_generation_extended_evidence(row, output):
                 return False
         for index, item in enumerate((sfx, lyrical, timeline)):
             p, submit, result = _artifact(item, output, source=True)
-            if (p["modality"] != "audio" or p["operation"] != ("music" if index == 2 else "audio")
+            if (p["modality"] != "audio" or p["operation"] != ("music" if index == 2 else "generate_audio")
                 or submit.get("model") != ("native-acceptance-video-sfx" if index == 0 else "native-acceptance-video-music")
                 or submit.get("prompt") != p["prompt"] or submit.get("duration_seconds") != 2
                 or submit.get("video_url") != "https://media.invalid/native-audio-input.mov"
@@ -253,7 +253,7 @@ def manual_generation_extended_evidence(row, output):
             p, submit, result = _artifact(item, output, source=False)
             if item.get("submitFormat") != "raw-http-body":
                 return False
-            if p["operation"] != "audio" or p["modality"] != "audio" or p["destination"]["kind"] != "media_library":
+            if p["operation"] != "generate_audio" or p["modality"] != "audio" or p["destination"]["kind"] != "media_library":
                 return False
             if is_music:
                 duration, decoded = item.get("requestedDurationSeconds"), item.get("decodedFixtureDurationSeconds")

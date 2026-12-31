@@ -35,7 +35,7 @@ def extended_fixture(output):
             (output / prefix / filename).write_bytes(data)
             paths[key] = prefix + "/" + filename
         return {"packageID": identity, "artifacts": paths}, result
-    def payload(model, operation="audio", destination="timeline"):
+    def payload(model, operation="generate_audio", destination="timeline"):
         return {"modality": "audio", "operation": operation, "prompt": "Actual compiled " + model,
             "target": {"modelId": model}, "generationInput": {},
             "destination": {"kind": destination, "startFrame": 0, "durationSeconds": 2}}

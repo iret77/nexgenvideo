@@ -217,6 +217,7 @@ enum ManualGenerationAcceptance {
             asset.generationInput = originalInput
             try await ManualUpscaleAcceptance.run(editor: editor, source: asset, services: services, driver: driver)
             try await ManualAudioGenerationAcceptance.run(editor: editor, sourceVideo: source, baseServices: services, driver: driver)
+            try driver.writeProgress()
         } catch { driver.failure(error); throw error }
     }
 
