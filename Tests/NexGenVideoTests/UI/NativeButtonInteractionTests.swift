@@ -1771,6 +1771,8 @@ struct NativePointerInteractionTests {
             root.addSubview(native)
             created.contentView = root
             created.isReleasedWhenClosed = false
+            // The opening zoom would otherwise start after the window was already reported as presented.
+            created.animationBehavior = .none
             window = created
             control = native
             leaf = canonical
