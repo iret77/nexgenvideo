@@ -98,8 +98,8 @@
             "Dragging a keyframe after using its menu moves the keyframe you grabbed.",
             "Relinking a source that is used in the timeline brings it back online right away.",
             "Delete in the menu of a media file or folder always acts on the item you opened it from.",
-    "Small videos without color information keep their colors in the timeline and in the exported film.",
-    "VoiceOver reads the length field for generated music as Duration instead of Value.",
+            "Small videos without color information keep their colors in the timeline and in the exported film.",
+            "VoiceOver reads the length field for generated music as Duration instead of Value.",
             "Pictures and animations with transparency no longer add bright dots or edges to the film.",
             "Slow clips saved as media keep their last frame."
           ]

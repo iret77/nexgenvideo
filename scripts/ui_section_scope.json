@@ -25,7 +25,8 @@
     },
     {
       "paths": [
-        "Sources/NexGenVideo/Preview/CompositionBuilder.swift"
+        "Sources/NexGenVideo/Compositing/FrameRenderer.swift",
+        "Sources/NexGenVideo/Compositing/SourceColorConformer.swift"
       ],
       "sections": [
         "*.film-100",
