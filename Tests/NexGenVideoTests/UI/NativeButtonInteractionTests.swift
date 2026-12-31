@@ -3771,7 +3771,7 @@ struct GenerationReviewCatalogTests {
     }
 
     // The composed prompt adds about 300 characters, and the model accepts 1000 in all.
-    private static let sentencesWithinTheLimit = 14
+    private nonisolated static let sentencesWithinTheLimit = 14
     private static func sourceIntent(sentences: Int) -> String {
         Array(repeating: "Preserve the source composition and motion.", count: sentences).joined(separator: " ")
     }
