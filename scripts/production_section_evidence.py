@@ -24,7 +24,7 @@ CORE_SECTIONS = {
               "native whole-take selection", "native reviewed range selected and inserted", "complete native take playback",
               "native Take Review image remains in its sheet"}, ()),
     "film": ({"production.assembly.keep", "production.assembly.rebuild", "production.assembly.build", "sequence.build",
-              "sequence.play", "sequence.pause", "sequence.whole", "sequence.inspect-boundary", "sequence.adjacent",
+              "sequence.play", "sequence.pause", "sequence.whole", "sequence.inspect-boundary",
               "sequence.record", "style.begin", "style.record", "export.start", "export.artwork.frame",
               "export.artwork.remove", "export.qc.recheck"},
              {"native assembly drift keep cancel rebuild", "native production assembly", "complete native film playback",
@@ -414,6 +414,14 @@ def _musicvideo_film(states, native, directory, delivery):
     return delivery.get("decodedMedia", {}).get("verifiedAudioClips", 0) >= 2
 
 
+def _cuts_reviewed(pointers, delivery):
+    """Every picture boundary got its own verdict and observation, or the whole film its one confirmation."""
+    cuts = delivery.get("reviewedBoundaries")
+    return (isinstance(cuts, list) and bool(cuts) and _ints(*cuts)
+            and ("sequence.adjacent" in pointers
+                 or all({f"sequence.cut.verdict.{cut}", f"sequence.cut.observation.{cut}"} <= pointers for cut in cuts)))
+
+
 def _cover(native, directory, cover, states):
     from production_cover_owner_evidence import validate as validate_cover
     return (validate_cover(native, directory, cover)
@@ -522,7 +530,8 @@ def validate_section(case, section, rows, output, scale):
                 valid = validate_alignment(row, directory, checks.evidence_file, checks.sha256_string,
                                            prepared_upload=row.get("preparedTimingAudio"))
             elif section == "film":
-                valid = (_film(states, interactions, directory, row.get("delivery", {}))
+                valid = (_cuts_reviewed(pointers, row.get("delivery", {}))
+                         and _film(states, interactions, directory, row.get("delivery", {}))
                          and (workflow == "core" or (_musicvideo_film(states, native, directory, row["delivery"])
                                                      and _musicvideo_audio(states, row) and _musicvideo_timeline(states, directory))))
             elif section == "cover":

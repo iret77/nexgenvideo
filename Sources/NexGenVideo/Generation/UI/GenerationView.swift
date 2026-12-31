@@ -103,8 +103,9 @@ struct GenerationView: View {
     @State private var dragStartExtra: Double?
     @State private var measuredPanelHeight: CGFloat = 0
     @State private var measuredPromptHeight: CGFloat = 0
-    @State private var measuredReviewHeight: CGFloat = 0
-    @State private var reviewContentHeight: CGFloat = 0
+    @State private var measuredViewportHeight: CGFloat = 0
+    @State private var measuredContentHeight: CGFloat = 0
+    @State private var measuredActionHeight: CGFloat = 0
 
     private var reviewDraft: [String] {
         var values = [prompt, selectedType.rawValue, selectedModelID, String(describing: selectedDuration), selectedAspectRatio, selectedResolution,
@@ -131,14 +132,13 @@ struct GenerationView: View {
 
     private var isActiveWorkspace: Bool { workspace == editor.workspaceFocus }
 
-    /// Everything in the panel except the prompt's variable height, recovered
-    /// from two frame-consistent measurements so it never depends on the value
-    /// we're trying to clamp.
+    /// Everything in the panel except the prompt's variable height, with the scrolled content at its full height,
+    /// recovered from frame-consistent measurements so it never depends on the value we're trying to clamp.
     private var chromeHeight: CGFloat {
-        max(0, measuredPanelHeight - measuredPromptHeight)
+        max(0, measuredPanelHeight - measuredViewportHeight + measuredContentHeight - measuredPromptHeight)
     }
 
-    /// Largest prompt growth that keeps the panel inside its allotted slot.
+    /// Largest prompt growth that keeps the panel inside its allotted slot without scrolling.
     private var maxPromptExtra: Double {
         guard measuredPanelHeight > 0, maxPanelHeight > 0 else { return 0 }
         let available = maxPanelHeight
@@ -148,12 +148,18 @@ struct GenerationView: View {
         return max(0, available)
     }
 
-    /// The asset list takes all flexible height, so the review asks for its own; an enlarged prompt gives way to it.
-    private var reviewHeight: CGFloat {
-        guard measuredPanelHeight > 0, maxPanelHeight > 0 else { return 0 }
-        let available = CGFloat(maxPanelHeight) - AppTheme.Spacing.sm * 2 - (chromeHeight - measuredReviewHeight)
-            - AppTheme.GenerationPanel.promptMinHeight
-        return max(0, min(reviewContentHeight, AppTheme.ComponentSize.agentAssetPickerHeight, available))
+    /// The slot without the panel's outer padding.
+    private var panelSlot: CGFloat {
+        max(0, CGFloat(maxPanelHeight) - AppTheme.Spacing.xxs - AppTheme.Spacing.sm)
+    }
+
+    /// The actions stay below the scrolled content unless a very low column would leave it no usable height.
+    private var pinsActions: Bool {
+        panelSlot - measuredActionHeight - AppTheme.Spacing.md - AppTheme.Spacing.sm * 2 >= AppTheme.GenerationPanel.contentMinHeight
+    }
+
+    private var shownPackage: GenerationPackageV1? {
+        reviewedDraft == reviewDraft ? reviewedGeneration?.reviewedPackage : nil
     }
 
     private var promptHeight: CGFloat {
@@ -717,7 +723,7 @@ struct GenerationView: View {
                 .foregroundStyle(AppTheme.Text.secondaryColor)
         }
         .frame(maxWidth: .infinity)
-        .frame(minHeight: AppTheme.GenerationPanel.loadingHeight)
+        .frame(minHeight: min(AppTheme.GenerationPanel.loadingHeight, panelSlot))
         .background {
             RoundedRectangle(cornerRadius: AppTheme.Radius.lg)
                 .fill(AppTheme.Background.raisedColor)
@@ -741,125 +747,34 @@ struct GenerationView: View {
             }
             .buttonStyle(.capsule(.prominent, size: .regular))
         }
-        .frame(minHeight: AppTheme.GenerationPanel.loadingHeight)
+        .frame(minHeight: min(AppTheme.GenerationPanel.loadingHeight, panelSlot))
         .background(AppTheme.Background.raisedColor, in: RoundedRectangle(cornerRadius: AppTheme.Radius.lg))
         .padding(.horizontal, AppTheme.Spacing.sm)
         .padding(.bottom, AppTheme.Spacing.sm)
     }
 
     private var bodyContent: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
-            resizeHandle
-            // Type tabs (left) · credits · activity · close (right)
-            HStack(spacing: AppTheme.Spacing.sm) {
-                typeTabs
-                Spacer()
-                ProjectActivityButton()
-                Button {
-                    if editor.pendingPanelSeed == nil {
-                        editor.pendingEditReplacementClipId = nil
-                        editor.pendingEditTrimmedSource = nil
-                        editor.pendingEditAudioPlacement = nil
-                        editFolderId = nil
-                    }
-                    editor.showGenerationPanel = false
-                } label: {
-                    Image(systemName: "xmark")
-                        .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
-                        .foregroundStyle(AppTheme.Text.tertiaryColor)
-                        .frame(width: AppTheme.IconSize.md, height: AppTheme.IconSize.md)
-                        .hoverHighlight()
+        ScrollViewReader { proxy in
+            GenerationPanelLayout(maxHeight: panelSlot, spacing: AppTheme.Spacing.sm) {
+                resizeHandle
+                // The content's height follows its width, so no scroller may take width from it.
+                ScrollView {
+                    panelContent(proxy)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredContentHeight = $0 }
                 }
-                .buttonStyle(.plain)
+                .scrollIndicators(.never)
+                .scrollBounceBehavior(.basedOnSize)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredViewportHeight = $0 }
+                if pinsActions {
+                    actionRow
+                        .padding(.horizontal, AppTheme.Spacing.sm)
+                        .padding(.bottom, AppTheme.Spacing.sm)
+                }
             }
-            .padding(.horizontal, AppTheme.Spacing.sm)
-
-            if showsFramesRefsPicker {
-                framesRefsModePicker
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, AppTheme.Spacing.sm)
-            }
-
-            VStack(spacing: AppTheme.Spacing.xs) {
-                referencesContent
-                    .layoutPriority(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                if isLoadingSeed { Text("Restoring generation inputs…").foregroundStyle(AppTheme.Text.secondaryColor) }
-                if let seedError = seedFailureReason {
-                    Text(seedError).foregroundStyle(AppTheme.Status.warningColor)
-                        .reviewAcceptanceProbe(probeID("seed-error"), text: seedError)
-                    if let seed = editor.pendingPanelSeed, seed.context.matches(editor: editor) {
-                        Button("Retry restoring edit inputs") { consumePendingPanelSeed() }
-                            .buttonStyle(InlineActionButtonStyle())
-                            .disabled(!isActiveWorkspace || isLoadingSeed)
-                            .reviewAcceptanceProbe(probeID("retry-seed"), state: isActiveWorkspace && !isLoadingSeed)
-                    }
-                    Button("Start a new request") {
-                        startNewRequest()
-                        prompt = ""; clearReferences()
-                        normalizeModelSelection()
-                    }.buttonStyle(InlineActionButtonStyle())
-                        .reviewAcceptanceProbe(probeID("new-request"))
-                }
-                if !isUsable(currentModelId) {
-                    Text("Choose an enabled model with an available provider.")
-                        .foregroundStyle(AppTheme.Status.warningColor)
-                        .reviewAcceptanceProbe(probeID("unavailable-model"))
-                }
-                if let dropError {
-                    Text(dropError)
-                        .reviewAcceptanceProbe(probeID("error"), text: dropError)
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .foregroundStyle(AppTheme.Status.warningColor)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .transition(.opacity)
-                }
-
-                VStack(spacing: AppTheme.Spacing.none) {
-                    promptArea
-                    if selectedType == .audio && audioModel.supportsLyrics {
-                        inputDivider
-                        secondaryField(
-                            placeholder: "Lyrics (optional). [Verse] and [Chorus] tags supported.",
-                            text: $lyrics,
-                            minHeight: AppTheme.ComponentSize.generationPromptMinHeight,
-                            maxHeight: AppTheme.ComponentSize.generationPromptMaxHeight
-                        )
-                        .reviewAcceptanceProbe(probeID("lyrics"), text: lyrics)
-                    }
-                    if selectedType == .audio && audioModel.supportsStyleInstructions {
-                        inputDivider
-                        secondaryField(
-                            placeholder: "Style instructions (optional). e.g., warm and slow, British accent.",
-                            text: $styleInstructions,
-                            minHeight: AppTheme.ComponentSize.generationNegativePromptMinHeight,
-                            maxHeight: AppTheme.ComponentSize.generationNegativePromptMaxHeight
-                        )
-                        .reviewAcceptanceProbe(probeID("style"), text: styleInstructions)
-                    }
-                    inputToolbar
-                }
-                .background {
-                    let r = AppTheme.Radius.concentric(outer: AppTheme.Radius.lg, padding: AppTheme.Spacing.sm)
-                    RoundedRectangle(cornerRadius: r)
-                        .fill(AppTheme.Background.overlayColor.opacity(AppTheme.Opacity.subtle))
-                }
-                .overlay {
-                    let r = AppTheme.Radius.concentric(outer: AppTheme.Radius.lg, padding: AppTheme.Spacing.sm)
-                    RoundedRectangle(cornerRadius: r)
-                        .strokeBorder(
-                            isPromptFocused ? AppTheme.Accent.primary.opacity(AppTheme.Opacity.strong) : AppTheme.Text.primaryColor.opacity(AppTheme.Opacity.faint),
-                            lineWidth: AppTheme.BorderWidth.thin
-                        )
-                }
-                .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.concentric(outer: AppTheme.Radius.lg, padding: AppTheme.Spacing.sm)))
-            }
-            .padding(.horizontal, AppTheme.Spacing.sm)
-            .padding(.bottom, AppTheme.Spacing.sm)
         }
         .padding(.top, AppTheme.Spacing.xxs)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredPanelHeight = $0 }
+        .reviewAcceptanceProbe(probeID("panel"))
         .background {
             RoundedRectangle(cornerRadius: AppTheme.Radius.lg)
                 .fill(AppTheme.Background.raisedColor)
@@ -874,7 +789,6 @@ struct GenerationView: View {
         .shadow(AppTheme.Shadow.sm)
         .padding(.horizontal, AppTheme.Spacing.sm)
         .padding(.bottom, AppTheme.Spacing.sm)
-        .frame(maxHeight: max(0, CGFloat(maxPanelHeight)), alignment: .top)
         .onAppear {
             guard isActiveWorkspace else { return }
             let hadSeed = editor.pendingPanelSeed != nil
@@ -1001,6 +915,134 @@ struct GenerationView: View {
             onDrop: { audioVideoSource = $0 },
             onClear: { audioVideoSource = nil }
         )
+    }
+
+    private enum PanelAnchor: Hashable { case seedError, error, review }
+
+    private func panelContent(_ proxy: ScrollViewProxy) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+            // Type tabs (left) · credits · activity · close (right)
+            HStack(spacing: AppTheme.Spacing.sm) {
+                typeTabs
+                Spacer()
+                ProjectActivityButton()
+                Button {
+                    if editor.pendingPanelSeed == nil {
+                        editor.pendingEditReplacementClipId = nil
+                        editor.pendingEditTrimmedSource = nil
+                        editor.pendingEditAudioPlacement = nil
+                        editFolderId = nil
+                    }
+                    editor.showGenerationPanel = false
+                } label: {
+                    Image(systemName: "xmark")
+                        .interfaceFont(size: AppTheme.Typography.metadata, weight: AppTheme.FontWeight.semibold)
+                        .foregroundStyle(AppTheme.Text.tertiaryColor)
+                        .frame(width: AppTheme.IconSize.md, height: AppTheme.IconSize.md)
+                        .hoverHighlight()
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, AppTheme.Spacing.sm)
+
+            if showsFramesRefsPicker {
+                framesRefsModePicker
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, AppTheme.Spacing.sm)
+            }
+
+            VStack(spacing: AppTheme.Spacing.xs) {
+                referencesContent
+                    .layoutPriority(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if isLoadingSeed { Text("Restoring generation inputs…").foregroundStyle(AppTheme.Text.secondaryColor) }
+                if let seedError = seedFailureReason {
+                    Text(seedError).foregroundStyle(AppTheme.Status.warningColor)
+                        .reviewAcceptanceProbe(probeID("seed-error"), text: seedError)
+                        .id(PanelAnchor.seedError)
+                        .onAppear { proxy.scrollTo(PanelAnchor.seedError) }
+                    if let seed = editor.pendingPanelSeed, seed.context.matches(editor: editor) {
+                        Button("Retry restoring edit inputs") { consumePendingPanelSeed() }
+                            .buttonStyle(InlineActionButtonStyle())
+                            .disabled(!isActiveWorkspace || isLoadingSeed)
+                            .reviewAcceptanceProbe(probeID("retry-seed"), state: isActiveWorkspace && !isLoadingSeed)
+                    }
+                    Button("Start a new request") {
+                        startNewRequest()
+                        prompt = ""; clearReferences()
+                        normalizeModelSelection()
+                    }.buttonStyle(InlineActionButtonStyle())
+                        .reviewAcceptanceProbe(probeID("new-request"))
+                }
+                if !isUsable(currentModelId) {
+                    Text("Choose an enabled model with an available provider.")
+                        .foregroundStyle(AppTheme.Status.warningColor)
+                        .reviewAcceptanceProbe(probeID("unavailable-model"))
+                }
+                if let dropError {
+                    Text(dropError)
+                        .reviewAcceptanceProbe(probeID("error"), text: dropError)
+                        .interfaceFont(size: AppTheme.Typography.ui)
+                        .foregroundStyle(AppTheme.Status.warningColor)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .transition(.opacity)
+                        .id(PanelAnchor.error)
+                        .onAppear { proxy.scrollTo(PanelAnchor.error) }
+                }
+
+                VStack(spacing: AppTheme.Spacing.none) {
+                    promptArea
+                    if selectedType == .audio && audioModel.supportsLyrics {
+                        inputDivider
+                        secondaryField(
+                            placeholder: "Lyrics (optional). [Verse] and [Chorus] tags supported.",
+                            text: $lyrics,
+                            minHeight: AppTheme.ComponentSize.generationPromptMinHeight,
+                            maxHeight: AppTheme.ComponentSize.generationPromptMaxHeight
+                        )
+                        .reviewAcceptanceProbe(probeID("lyrics"), text: lyrics)
+                    }
+                    if selectedType == .audio && audioModel.supportsStyleInstructions {
+                        inputDivider
+                        secondaryField(
+                            placeholder: "Style instructions (optional). e.g., warm and slow, British accent.",
+                            text: $styleInstructions,
+                            minHeight: AppTheme.ComponentSize.generationNegativePromptMinHeight,
+                            maxHeight: AppTheme.ComponentSize.generationNegativePromptMaxHeight
+                        )
+                        .reviewAcceptanceProbe(probeID("style"), text: styleInstructions)
+                    }
+                    if let package = shownPackage {
+                        inputDivider
+                        modelRow(submits: false)
+                        inputDivider
+                        GenerationPackageReviewView(package: package, probePrefix: probeID("package"))
+                            .interfaceFont(size: AppTheme.Typography.ui)
+                            .padding(AppTheme.Spacing.md)
+                            .id(PanelAnchor.review)
+                            .onAppear { proxy.scrollTo(PanelAnchor.review, anchor: .top) }
+                    }
+                }
+                .background {
+                    let r = AppTheme.Radius.concentric(outer: AppTheme.Radius.lg, padding: AppTheme.Spacing.sm)
+                    RoundedRectangle(cornerRadius: r)
+                        .fill(AppTheme.Background.overlayColor.opacity(AppTheme.Opacity.subtle))
+                }
+                .overlay {
+                    let r = AppTheme.Radius.concentric(outer: AppTheme.Radius.lg, padding: AppTheme.Spacing.sm)
+                    RoundedRectangle(cornerRadius: r)
+                        .strokeBorder(
+                            isPromptFocused ? AppTheme.Accent.primary.opacity(AppTheme.Opacity.strong) : AppTheme.Text.primaryColor.opacity(AppTheme.Opacity.faint),
+                            lineWidth: AppTheme.BorderWidth.thin
+                        )
+                }
+                .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.concentric(outer: AppTheme.Radius.lg, padding: AppTheme.Spacing.sm)))
+                if !pinsActions { actionRow }
+            }
+            .padding(.horizontal, AppTheme.Spacing.sm)
+            .padding(.bottom, AppTheme.Spacing.sm)
+        }
     }
 
     // MARK: - Resize handle
@@ -1185,56 +1227,50 @@ struct GenerationView: View {
                     .allowsHitTesting(false)
             }
         }
-        .frame(minHeight: minHeight, maxHeight: maxHeight)
+        .frame(minHeight: minHeight, idealHeight: minHeight, maxHeight: maxHeight)
     }
 
-    // MARK: - Input toolbar (bottom of input box)
+    // MARK: - Actions
 
-    private var inputToolbar: some View {
-        VStack(spacing: AppTheme.Spacing.none) {
-            inputDivider
-            if let generation = reviewedGeneration, reviewedDraft == reviewDraft, let package = generation.reviewedPackage {
-                ScrollView {
-                    GenerationPackageReviewView(package: package, probePrefix: probeID("package"))
-                        .interfaceFont(size: AppTheme.Typography.ui)
-                        .padding(AppTheme.Spacing.md)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { reviewContentHeight = $0 }
-                }
-                .frame(height: reviewHeight)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredReviewHeight = $0 }
-                .onDisappear { measuredReviewHeight = 0 }
+    private var actionRow: some View {
+        Group {
+            if shownPackage != nil {
                 WrapLayout(spacing: AppTheme.Spacing.sm, trailingLastItem: true) {
-                    Button("Discard Review") { reviewAttemptID = nil; reviewedGeneration = nil; reviewedDraft = nil }
-                        .reviewAcceptanceProbe(probeID("discard"))
-                        .buttonStyle(.capsule(.secondary, size: .regular))
+                    // Discard takes the place of Review Request, so a second click there never spends.
                     Button(isSubmittingReview ? "Submitting…" : "Approve and Generate") { submitReviewedGeneration() }
                         .reviewAcceptanceProbe(probeID("approve"), state: !isSubmittingReview && !isPreparingReview && canSubmit)
                         .buttonStyle(.capsule(.prominent, size: .regular))
                         .disabled(isSubmittingReview || isPreparingReview || !canSubmit)
+                    Button("Discard Review") { reviewAttemptID = nil; reviewedGeneration = nil; reviewedDraft = nil }
+                        .reviewAcceptanceProbe(probeID("discard"))
+                        .buttonStyle(.capsule(.secondary, size: .regular))
                 }
-                .padding(AppTheme.Spacing.md)
+                .padding(.horizontal, AppTheme.Spacing.md)
+            } else {
+                modelRow(submits: true)
             }
-            WrapLayout(
-                spacing: AppTheme.Spacing.sm,
-                trailingLastItem: reviewedGeneration == nil || reviewedDraft != reviewDraft
-            ) {
-                modelPicker
-                if selectedType == .audio, audioModel.voices != nil {
-                    voicePicker
-                }
-                if hasAnySettings { settingsButton }
-
-                if workspace == .media {
-                    Text("New project medium")
-                        .interfaceFont(size: AppTheme.Typography.metadata)
-                        .foregroundStyle(AppTheme.Text.secondaryColor)
-                }
-                if reviewedGeneration == nil || reviewedDraft != reviewDraft { submitButton }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, AppTheme.Spacing.md)
-            .padding(.vertical, AppTheme.Spacing.sm)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredActionHeight = $0 }
+    }
+
+    private func modelRow(submits: Bool) -> some View {
+        WrapLayout(spacing: AppTheme.Spacing.sm, trailingLastItem: submits) {
+            modelPicker
+            if selectedType == .audio, audioModel.voices != nil {
+                voicePicker
+            }
+            if hasAnySettings { settingsButton }
+
+            if workspace == .media {
+                Text("New project medium")
+                    .interfaceFont(size: AppTheme.Typography.metadata)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+            }
+            if submits { submitButton }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, AppTheme.Spacing.md)
+        .padding(.vertical, submits ? AppTheme.Spacing.none : AppTheme.Spacing.sm)
     }
 
     private var voicePicker: some View {

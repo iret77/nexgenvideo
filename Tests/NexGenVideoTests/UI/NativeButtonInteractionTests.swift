@@ -3763,6 +3763,82 @@ struct GenerationReviewCatalogTests {
         #expect(shown.error?.contains("no longer available") == true, "\(shown.error ?? "no message")")
     }
 
+    @Test func contentGivesUpHeightBeforeTheActions() {
+        #expect(GenerationPanelLayout.heights(ideal: [12, 200, 30], maxHeight: 400, spacing: 8) == [12, 200, 30])
+        #expect(GenerationPanelLayout.heights(ideal: [12, 900, 30], maxHeight: 400, spacing: 8) == [12, 342, 30])
+        #expect(GenerationPanelLayout.heights(ideal: [12, 900], maxHeight: 400, spacing: 8) == [12, 380])
+        #expect(GenerationPanelLayout.heights(ideal: [12, 900, 30], maxHeight: 20, spacing: 8) == [12, 0, 30])
+    }
+
+    /// The media column of a 960 × 640 project window, the smallest one.
+    @Test(arguments: [1, 20])
+    func aSourceVideoReviewStaysInsideTheSmallestMediaColumn(sentences: Int) async throws {
+        let events = try #require(ProcessInfo.processInfo.environment["NGV_APPKIT_TEST_EVENTS"])
+        let folder = URL(fileURLWithPath: events).deletingLastPathComponent()
+            .appendingPathComponent("generation-column-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let defaultsName = "GenerationReviewCatalogTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let sourceOnly = "runway/aleph2"
+        let models = RunwayModelRegistry.discoveredEntries(availableModelIds: ["aleph2"])
+        let catalog = ModelCatalog()
+        catalog.load(entries: ModelCatalog.launchEntries)
+        catalog.applyDiscovered(models, for: .runway)
+        catalog.setProviderDiscoveryState(.ready(modelCount: models.count), for: .runway)
+        let services = GenerationPanelServices(catalog: catalog, preferences: ModelPreferences(defaults: defaults),
+            activation: { .init(active: [.init(provider: .fal, transport: .api), .init(provider: .runway, transport: .api)]) },
+            quoteLoader: { _, _ in GenerationPackageFixture.money() })
+
+        let video = try await ProductionPlanningAcceptanceFixture.makeSourceVideo()
+        defer { try? FileManager.default.removeItem(at: video) }
+        let source = MediaAsset(url: video, type: .video, name: "Source", duration: 8)
+        await source.loadMetadata()
+        let editor = EditorViewModel(agentService: AgentService(refreshBackendStatusOnInit: false))
+        editor.mediaAssets = [source]
+        editor.setWorkspaceFocus(.media)
+        var stored = GenerationInput(prompt: Array(repeating: "Preserve the source composition and motion.", count: sentences)
+            .joined(separator: " "), model: sourceOnly, duration: 0, aspectRatio: "16:9")
+        stored.sourceVideoAssetId = source.id
+        editor.seedGenerationPanel(asset: source, stored: stored)
+
+        let application = try await NativePointerApplicationLease.acquire()
+        defer { application.close() }
+        let column = NSSize(width: 396, height: 536)
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 100, y: 100), size: column),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        window.contentView = NSHostingView(rootView: MediaTab(workspace: .media, generationServices: services)
+            .frame(width: column.width, height: column.height)
+            .environment(editor).environment(\.pipelineAcceptanceProbes, true))
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        let driver = ProductionVisualSourcesDriver(window: window, output: folder, name: "generation-column")
+        try await driver.wait("source video request ready for review") {
+            NSApp.isActive && window.isKeyWindow && editor.pendingPanelSeed == nil
+                && driver.text("generation.media.slot.Source Video", in: window) == source.id
+                && driver.state("generation.media.review", in: window) == true
+        }
+        #expect(driver.shown("generation.media.panel", in: window))
+        #expect(driver.shown("generation.media.review", in: window))
+        try await driver.click("generation.media.review", in: window)
+        try await driver.wait("source video review") { driver.state("generation.media.approve", in: window) == true }
+        func actionsShown() -> Bool {
+            ["panel", "approve", "discard"].allSatisfy { driver.shown("generation.media." + $0, in: window) }
+        }
+        try await driver.wait("the panel and its actions are inside the column", actionsShown)
+        for control in ["package.details", "slot.Source Video", "intent", "model", "package.details"] {
+            try await driver.reveal("generation.media." + control, in: window)
+            #expect(driver.shown("generation.media." + control, in: window), "\(control)")
+            #expect(actionsShown(), "\(control)")
+        }
+        try await driver.click("generation.media.package.details", in: window)
+        try await driver.reveal("generation.media.package.copy-package", in: window)
+        #expect(actionsShown())
+    }
+
     /// Presses Review Request and changes the catalog while the price is looked up.
     private func review(changing change: @escaping @MainActor (ModelCatalog) -> Void) async throws
         -> (approve: Bool, model: String?, error: String?) {

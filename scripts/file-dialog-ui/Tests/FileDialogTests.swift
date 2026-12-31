@@ -34,13 +34,13 @@ final class FileDialogTests: XCTestCase {
     }
 
     // Accessibility queries keep the 0.1 s pause; file handoffs from the app are cheap to poll.
-    private func wait(_ reason: String, seconds: Double = 20, poll: TimeInterval = 0.1, _ ready: () throws -> Bool) throws {
+    private func wait(_ reason: @autoclosure () -> String, seconds: Double = 20, poll: TimeInterval = 0.1, _ ready: () throws -> Bool) throws {
         let end = ProcessInfo.processInfo.systemUptime + seconds
         repeat {
             if try ready() { return }
             RunLoop.current.run(until: Date(timeIntervalSinceNow: poll))
         } while ProcessInfo.processInfo.systemUptime < end
-        throw Failure(reason)
+        throw Failure(reason())
     }
 
     private func canonical(_ url: URL) -> URL { url.standardizedFileURL.resolvingSymlinksInPath() }
@@ -263,13 +263,17 @@ final class FileDialogTests: XCTestCase {
             return true
         }
         let target = try XCTUnwrap(registered)
-        if !target.isActive {
-            NSApplication.shared.yieldActivation(to: target)
-            _ = target.activate(options: [])
-        }
-        try wait("The supervised app did not reach the foreground") {
+        // macOS may drop a request made while the app is still launching, so it is repeated until the app is in front.
+        var nextRequest = 0.0
+        try wait("The supervised app did not reach the foreground; in front: \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none")", seconds: 60) {
             try require(isTarget(), "The supervised app exited during activation")
-            return target.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+            if target.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return true }
+            if ProcessInfo.processInfo.systemUptime >= nextRequest {
+                NSApplication.shared.yieldActivation(to: target)
+                _ = target.activate(options: [])
+                nextRequest = ProcessInfo.processInfo.systemUptime + 2
+            }
+            return false
         }
         let foreground = try XCTUnwrap(NSWorkspace.shared.frontmostApplication)
         try require(foreground.processIdentifier == pid && isTarget(), "The foreground app changed")

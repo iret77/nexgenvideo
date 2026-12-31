@@ -227,7 +227,8 @@ class Section:
         self.state("native-dialog-pointer", {"title": "Cancel"})
         self.pointer("production.assembly.rebuild")
         self.state("native-dialog-pointer", {"title": "Rebuild production cut"})
-        self.pointer("sequence.build", "sequence.play", "sequence.pause", "sequence.whole", "sequence.inspect-boundary", "sequence.adjacent",
+        self.pointer("sequence.build", "sequence.play", "sequence.pause", "sequence.whole", "sequence.inspect-boundary",
+                     "sequence.cut.verdict.120", "sequence.cut.observation.120",
                      "sequence.record", "style.begin", "style.record", "export.start", "export.artwork.frame", "export.artwork.remove",
                      "export.qc.recheck")
         self.interactions.append({"kind": "save-panel", "exactURLVerified": True})
@@ -582,6 +583,16 @@ class SectionEvidenceTests(unittest.TestCase):
             "confirmed first": titled("Rebuild production cut", "Cancel"), "never confirmed": titled("Cancel", "Cancel"), "one dialog": titled("Cancel"),
             **{key: self.recorded(drift, key, False) for key in ("keepPreservedTimeline", "cancelPreservedTimeline", "rebuildRestoredPlan", "gatesUnchanged")},
             "one clip rebuilt": self.recorded(drift, "rebuiltClipIDs", ["same", "same"])})
+
+    def test_every_picture_boundary_gets_its_own_verdict_and_observation(self):
+        def without(control):
+            def change(row, _):
+                events = row["nativeEvidence"]["interactions"]
+                events[:] = [item for item in events if item.get("id") != control]
+            return change
+        self.assert_refused("core", "film", {
+            "no verdict": without("sequence.cut.verdict.120"), "no observation": without("sequence.cut.observation.120"),
+            "another boundary": lambda row, _: row["delivery"].update(reviewedBoundaries=[90])})
 
     def test_the_film_files_are_bound_to_their_bytes(self):
         attempt, finished = "owner-v2-delivery.json", "owner-v2-finished-evidence.json"
