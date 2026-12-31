@@ -38,6 +38,31 @@ def validate_next_shot_navigation(native, first_take_id, next_take_id, next_shot
                 "Next-shot navigation has no unique before/after native image")
 
 
+def validate_completed_output(record, generated, request, batch):
+    """The Take is a project copy of the one generated file, which only the approved batch execution produced and settled."""
+    executions = batch["journal"]["executions"]
+    require(len(executions) == 1 and executions[0]["state"] == "complete"
+            and executions[0]["outputAssetIDs"] == [generated["assetID"]], "The approved batch produced another output")
+    execution, output = executions[0], record["output"]
+    # The copy has its own path and role, so both files are joined by the generated asset and its exact bytes.
+    require(record["generation"]["id"] == generated["output"]["id"] == generated["assetID"]
+            and generated["output"]["role"] == "host.generated-output" and output["role"] == "host.production-video"
+            and generated["output"]["sha256"] == output["sha256"] == request["outputSHA256"]
+            and record["takeID"] == output["id"] == request["takeID"]
+            == sha((generated["assetID"] + "\n" + output["sha256"]).encode()),
+            "The actual output differs from its canonical Take or completed receipt")
+    # The host writes the receipt with the finished file and settles afterwards; only the batch authority holds the whole transaction.
+    events, recorded = batch["authoritySpendEvents"], generated["spendEvents"]
+    require([e["kind"] for e in events] == ["reserved", "submitted", "settled"]
+            and all(e.get("money") is None and e["transactionId"] == execution["transactionID"]
+                    and e["model"] == request["modelID"] and e["provider"] == request["providerID"]
+                    and e["endpoint"] == request["endpoint"] for e in events)
+            and all(e["generationPackageID"] == request["packageSHA256"] for e in events[1:])
+            and events[1]["providerRequestId"] == execution["providerRequestID"] == request["providerRequestID"]
+            and len(recorded) >= 2 and recorded == events[:len(recorded)],
+            "Actual submitted/settled request evidence is absent or invented")
+
+
 def validate(directory, kind):
     require(kind in {"aiEnhanced", "frameContinuation", "nativeExtension"}, "Unknown actual source recipe")
     result = json.loads(read(directory, "result.json"))
@@ -79,19 +104,13 @@ def validate(directory, kind):
     generated = ref_json(record["generation"])
     package = ref_json(generated["package"])
     submission = ref_json(record["submission"])
-    require(record["takeID"] == request["takeID"] and record["output"]["sha256"] == request["outputSHA256"]
-            and generated["output"] == record["output"] and sha(ref_bytes(record["output"])) == request["outputSHA256"],
-            "The actual output differs from its canonical Take or completed receipt")
+    batch = json.loads(read(directory, "source-approved-batch.json"))
+    validate_completed_output(record, generated, request, batch)
+    require(sha(ref_bytes(record["output"])) == request["outputSHA256"], "The captured Take is not the actual output")
     require(generated["modality"] == package["payload"]["modality"] == "video"
             and generated["package"]["id"] == package["id"] == request["packageSHA256"]
             and package["payload"]["generationInput"]["model"] == request["modelID"],
             "The output has no matching actual generation package")
-    events = generated["spendEvents"]
-    require([e["kind"] for e in events] == ["reserved", "submitted", "settled"]
-            and all(e.get("money") is None for e in events)
-            and events[1]["providerRequestId"] == request["providerRequestID"],
-            "Actual submitted/settled request evidence is absent or invented")
-    batch = json.loads(read(directory, "source-approved-batch.json"))
     require(batch["authorityAvailable"] and batch["batch"]["id"] == request["batchID"]
             and batch["batch"]["payload"]["items"][0]["package"] == package
             and batch["journal"]["executions"][0]["state"] == "complete"
@@ -104,7 +123,7 @@ def validate(directory, kind):
             "The actual compiled record changed")
     require(sha(package["payload"]["prompt"].encode()) == request["compiledSHA256"], "The actual compiled prompt differs")
     body = request["submittedEnvelope"]
-    materialization = ref_json(package["payload"]["routing"]["productionMaterialization"])
+    materialization = ref_json(package["payload"]["routing"]["production_materialization"])
     selections = [ref_json(ref) for ref in materialization["sourceMedia"]]
     timings = {row["shotID"]: row for row in projection["timings"]}
     if kind == "aiEnhanced":
