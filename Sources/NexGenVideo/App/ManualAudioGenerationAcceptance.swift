@@ -237,12 +237,38 @@ enum ManualAudioGenerationAcceptance {
                 && driver.text("agent.dialog.direction", in: window) == panelDirection
                 && driver.state("music.model", in: window) == false && driver.state("music.input", in: window) == false
         }
-        try await driver.click("agent.dialog.choice.character.sparse", in: window)
-        try await driver.click("agent.dialog.choice.character.warm", in: window)
+        let character = "agent.dialog.choice.character."
+        var characterTrace: [[String: Any]] = []
+        func noteCharacter(_ step: String) {
+            var row: [String: Any] = ["step": step, "uptime": ProcessInfo.processInfo.systemUptime]
+            for id in [character + "sparse", character + "warm", "agent.dialog.choice.mood.ambient", "agent.dialog.direction", "music.model"] {
+                row[id] = driver.text(id, in: window) ?? "<missing>"
+            }
+            characterTrace.append(row)
+        }
+        // Read and pictured before the injected catalog is removed, which closes the question.
+        func refuseCharacter(_ step: String) -> GateBlocked {
+            noteCharacter(step)
+            try? driver.observe("music character choices", fields: ["steps": characterTrace])
+            try? driver.capture("music-character-refused", target: window)
+            let sparse = driver.text(character + "sparse", in: window) ?? "missing"
+            let warm = driver.text(character + "warm", in: window) ?? "missing"
+            return GateBlocked("The actual music direction did not retain both character choices: \(step), sparse \(sparse), warm \(warm).")
+        }
+        noteCharacter("before")
+        for (choice, chosen) in [("sparse", ["sparse"]), ("warm", ["sparse", "warm"])] {
+            try await driver.click(character + choice, in: window)
+            noteCharacter("clicked " + choice)
+            do {
+                try await driver.wait("music character selected natively " + choice) {
+                    chosen.allSatisfy { driver.text(character + $0, in: window) == "selected" }
+                }
+            } catch { throw refuseCharacter("after " + choice) }
+        }
         try await driver.fill("agent.dialog.direction", value: direction, in: window, requireFocusExit: true)
-        guard driver.text("agent.dialog.choice.character.sparse", in: window) == "selected",
-              driver.text("agent.dialog.choice.character.warm", in: window) == "selected" else {
-            throw GateBlocked("The actual music direction did not retain both character choices.")
+        guard driver.text(character + "sparse", in: window) == "selected",
+              driver.text(character + "warm", in: window) == "selected" else {
+            throw refuseCharacter("after direction")
         }
         try driver.capture("native-music-mood-direction", target: window)
         let timelineBeforeMusic = editor.timeline

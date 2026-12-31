@@ -26,6 +26,8 @@ struct MusicTab: View {
     /// user shapes mood/character with clicks — the panel path enters the same generative flow the
     /// agent uses, never a silent render.
     @State private var genDialog: AgentDialog?
+    /// The model the open question was asked for; a catalog or route change must not discard the answers.
+    @State private var questionModelID: String?
     /// Seeds genDialog's mood section when opened from the Mood submenu.
     @State private var dialogPreselected: [String: Set<String>] = [:]
     @State private var dialogDraft = AgentDialogDraft()
@@ -43,6 +45,11 @@ struct MusicTab: View {
     }
 
     private var model: AudioModelConfig? {
+        if let id = questionModelID, let m = models.first(where: { $0.id == id }) { return m }
+        return currentModel
+    }
+
+    private var currentModel: AudioModelConfig? {
         if let id = selectedModelId, let m = models.first(where: { $0.id == id }) { return m }
         if let id = routedMusicModelID, let m = models.first(where: { $0.id == id }) { return m }
         return models.first
@@ -437,6 +444,7 @@ struct MusicTab: View {
         let root = editor.workingRoot, generation = editor.openWorkingCopyGeneration, direction = prompt
         banner = nil
         genDialog = dialog
+        questionModelID = model.id
         dialogPreselected = selections
         dialogDraft = AgentDialogDraft()
         dialogDraft.direction = prompt
@@ -451,6 +459,8 @@ struct MusicTab: View {
             let trimmed = intent.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return }
             prompt = trimmed
+            // Closing the question must not switch the answered request to another model.
+            if currentModel?.id != model.id { selectedModelId = model.id }
             performGenerate(intent: trimmed, model: model)
         }
     }
@@ -460,6 +470,7 @@ struct MusicTab: View {
             editor.agentService.onGenerationDialogIntent = nil
         }
         genDialog = nil
+        questionModelID = nil
         dialogPreselected = [:]
         dialogDraft = AgentDialogDraft()
     }
