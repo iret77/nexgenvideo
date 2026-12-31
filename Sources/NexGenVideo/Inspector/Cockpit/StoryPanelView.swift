@@ -10,27 +10,104 @@ import SwiftUI
 final class StoryPanelDrafts {
     var briefDraft = ""
     var treatmentDraft = ""
-    var editedMission = ""
+    var editedMission = BriefPresentation.MissionDraft.own("")
     var editedPlatform = ""
     var editedAspect = ""
     var editedMode = ""
     var seededBrief: BriefData?
     var isSeeded = false
+    private(set) var sentEdits: SentEdits?
     var playbackRange = PlaybackRangeDraft()
     /// The treatment document on screen; nil while the Treatment workspace is closed.
     var shownTreatment: ShownTreatment?
+    /// The Script on screen; nil while the Script workspace is closed.
+    var shownScript: ShownScript?
+
+    /// The Brief fields the form edits, each on its own.
+    struct BriefFields: Equatable {
+        var mission = BriefPresentation.MissionDraft.own("")
+        var platform = ""
+        var aspect = ""
+        var mode = ""
+
+        /// These fields where they differ from `base`, and `current` everywhere else.
+        func edits(since base: Self, on current: Self) -> Self {
+            var merged = current
+            if mission != base.mission { merged.mission = mission }
+            if platform != base.platform { merged.platform = platform }
+            if aspect != base.aspect { merged.aspect = aspect }
+            if mode != base.mode { merged.mode = mode }
+            return merged
+        }
+    }
+
+    /// Brief edits the agent is applying. What it left out returns to the form when its turn ends.
+    struct SentEdits: Equatable {
+        let fields: BriefFields
+        let base: BriefFields
+    }
+
+    var fields: BriefFields {
+        get { BriefFields(mission: editedMission, platform: editedPlatform, aspect: editedAspect, mode: editedMode) }
+        set {
+            editedMission = newValue.mission; editedPlatform = newValue.platform
+            editedAspect = newValue.aspect; editedMode = newValue.mode
+        }
+    }
+
+    /// Moves the form to a newer Brief: untouched fields follow it, edited ones stay the user's.
+    func rebase(onto brief: BriefData) {
+        let current = BriefFields(brief)
+        fields = isSeeded ? seededBrief.map { fields.edits(since: BriefFields($0), on: current) } ?? current : current
+        seededBrief = brief
+        isSeeded = true
+    }
+
+    /// Hands the form's edits to the agent. Fields of an earlier order that are not settled yet stay with them.
+    func send(brief: BriefData) {
+        rebase(onto: brief)
+        let current = BriefFields(brief)
+        sentEdits = SentEdits(fields: fields.edits(since: current, on: openSentFields(on: current) ?? current), base: current)
+        discard(brief: brief)
+    }
+
+    func settleSentEdits(brief: BriefData?) {
+        guard let brief, let open = openSentFields(on: BriefFields(brief)) else { return }
+        sentEdits = nil
+        rebase(onto: brief)
+        // A newer edit in the form goes first.
+        fields = fields.edits(since: BriefFields(brief), on: open)
+    }
+
+    /// The Brief with every sent field the agent has not written yet; nil when nothing was sent.
+    private func openSentFields(on current: BriefFields) -> BriefFields? {
+        sentEdits.map { current.edits(since: $0.base, on: $0.fields) }
+    }
+
+    /// Whether an edit the agent received is still missing in this Brief.
+    func awaitsSentEdits(in brief: BriefData) -> Bool {
+        let current = BriefFields(brief)
+        return openSentFields(on: current).map { $0 != current } ?? false
+    }
 
     struct ShownTreatment: Equatable {
         /// Nil until a treatment is read.
         let version: Int?
     }
+
+    struct ShownScript: Equatable {
+        /// Nil until a Script is read.
+        let sha256: String?
+    }
 }
 
 extension EditorViewModel {
-    /// Approval counts for the treatment the user sees, not for a newer one that is still being read.
-    func shownTreatmentBlock(phase: String) -> String? {
-        guard phase == "treatment", let shown = storyPanelDrafts.shownTreatment,
+    /// Approval counts for the document the user sees, not for a newer one that is still being read.
+    func shownDocumentBlock(phase: String) -> String? {
+        guard phase == "treatment" || phase == "script",
               let root = workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
+        if phase == "script" { return shownScriptBlock(dataRoot: root) }
+        guard let shown = storyPanelDrafts.shownTreatment else { return nil }
         guard let versions = try? TreatmentStore.checkedVersions(dataRoot: root) else {
             return String(localized: "The treatment can't be read. Reload it, then approve.")
         }
@@ -38,8 +115,26 @@ extension EditorViewModel {
         return String(localized: "A newer treatment is still opening. Read it, then approve.")
     }
 
-    func requireShownTreatment(phase: String) throws {
-        if let block = shownTreatmentBlock(phase: phase) { throw GateBlocked(block) }
+    private func shownScriptBlock(dataRoot: URL) -> String? {
+        guard let shown = storyPanelDrafts.shownScript,
+              FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(ScriptV1.currentPath).path) else { return nil }
+        guard let url = try? ProjectLocalFile.resolve(ScriptV1.currentPath, dataRoot: dataRoot),
+              let current = try? FileDigest.sha256(of: url) else {
+            return String(localized: "The Script can't be read. Reload it, then approve.")
+        }
+        return shown.sha256 == current ? nil : String(localized: "A newer Script is still opening. Read it, then approve.")
+    }
+
+    func requireShownDocument(phase: String) throws {
+        if let block = shownDocumentBlock(phase: phase) { throw GateBlocked(block) }
+    }
+
+    /// What the user approves with this click. Reads the files before it compares the screen, so no change falls between the two.
+    func reviewedContents(phase: String) throws -> [String: String] {
+        guard let root = workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { throw NativeGateWriter.WriteError.notInitialized }
+        let contents = Result { try PhaseArtifactReadState.contents(phase: phase, dataRoot: root) }
+        try requireShownDocument(phase: phase)
+        return try contents.mapError { GateBlocked(PhaseReadFailure($0).message) }.get()
     }
 }
 
@@ -68,7 +163,7 @@ struct StoryPanelView: View {
     @State private var loadToken = 0
 
     // Inline-editable structured Brief fields — seeded from `editor.brief` and diffed against it
-    // to compose the Apply command (briefEditsCommand), so only changed fields are sent.
+    // to compose the Apply command (StoryPanelDrafts.command), so only changed fields are sent.
 
     private static let aspectRatioOptions = [
         "16:9", "9:16", "1:1", "4:5", "5:4", "4:3", "3:4", "21:9", "9:21", "other",
@@ -295,7 +390,11 @@ struct StoryPanelView: View {
     private func productionRows(_ brief: BriefData) -> [BriefRow] {
         var rows: [BriefRow] = [.editableMenu("Mode", $drafts.editedMode, projectModeOptions)]
         func catalogName(_ value: String?) -> String? {
-            value.map { BriefImageModelBinding.catalogMatch($0, in: ImageModelConfig.allModels).model?.displayName ?? $0 }
+            value.map { value in
+                let models = ImageModelConfig.allModels
+                return BriefImageModelBinding.catalogMatch(value, in: models).model?.displayName
+                    ?? BriefImageModelBinding.readableName(of: value, in: models)
+            }
         }
         Self.add(&rows, "Frame images", modelName(brief.frameImageModel, other: catalogName(brief.frameImageModelOther)))
         Self.add(&rows, "Reference images", modelName(brief.bibleImageModel, other: catalogName(brief.bibleImageModelOther)))
@@ -396,10 +495,9 @@ struct StoryPanelView: View {
 
     private var missionDisplay: Binding<String> {
         Binding(get: {
-            BriefPresentation.editingDisplay(drafts.editedMission, other: drafts.seededBrief?.missionOther)
+            BriefPresentation.missionDisplay(drafts.editedMission)
         }, set: { value in
-            drafts.editedMission = BriefPresentation.editedValue(value, original: drafts.seededBrief?.mission ?? "",
-                other: drafts.seededBrief?.missionOther)
+            drafts.editedMission = BriefPresentation.editedMission(value, current: drafts.editedMission)
         })
     }
 
@@ -416,30 +514,22 @@ struct StoryPanelView: View {
             let imageID = FrameImageModel(rawValue: id).flatMap(BriefImageModelBinding.catalogModelID)
             let internalID = catalog.internalByLogical[id] ?? imageID ?? id
             if catalog.byId[internalID] != nil { return ModelRegistry.displayName(for: internalID) }
-            if id == "per_shot" { return String(localized: "Choose per shot") }
-            let identity = ModelKnowledgeStore.shared.identity(endpointID: internalID, displayName: nil, groupKey: nil)
-            return [identity.familyName, identity.generation, identity.variantLabel].compactMap { $0 }.joined(separator: " ")
+            return BriefImageModelBinding.readableName(of: internalID, in: [])
         }
     }
 
     private func seedBriefEdits(_ brief: BriefData?) {
         guard !drafts.isSeeded || drafts.seededBrief != brief else { return }
-        guard !drafts.isSeeded || (drafts.seededBrief.map({ briefEditsCommand(against: $0) == nil }) ?? true) else { return }
-        drafts.seededBrief = brief
-        drafts.isSeeded = true
         guard let brief else {
-            drafts.editedMission = ""; drafts.editedPlatform = ""; drafts.editedAspect = ""; drafts.editedMode = ""
+            // A Brief that cannot be read for a moment does not take the user's edits along.
+            guard !drafts.isSeeded || (drafts.seededBrief.map({ drafts.command(against: $0) == nil }) ?? true) else { return }
+            drafts.seededBrief = nil
+            drafts.isSeeded = true
+            drafts.fields = .init()
             return
         }
-        drafts.editedMission = brief.mission
-        drafts.editedPlatform = brief.targetPlatform
-        drafts.editedAspect = brief.aspectRatio
-        drafts.editedMode = brief.projectMode
+        drafts.rebase(onto: brief)
     }
-
-    /// One structured command per changed field, folded into a single agent message — the visible,
-    /// reviewable diff that replaces free-prose guessing. `nil` when nothing changed.
-    private func briefEditsCommand(against brief: BriefData) -> String? { drafts.command(against: brief) }
 
     private func proseBlock(_ label: String, _ text: String) -> some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
@@ -764,7 +854,7 @@ struct TreatmentSummaryView: View {
             HStack(alignment: .top, spacing: AppTheme.Spacing.xl) {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
                     storyList(summary)
-                    fullTreatment(data, summary: summary)
+                    fullTreatment(data)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 mediaColumn(summary: summary, cast: cast).frame(width: side, alignment: .leading)
@@ -773,7 +863,7 @@ struct TreatmentSummaryView: View {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
                 storyList(summary)
                 if hasMedia { mediaColumn(summary: summary, cast: cast) }
-                fullTreatment(data, summary: summary)
+                fullTreatment(data)
             }
         }
     }
@@ -792,12 +882,12 @@ struct TreatmentSummaryView: View {
         }
     }
 
-    private func fullTreatment(_ data: TreatmentData, summary: TreatmentSummary) -> some View {
+    private func fullTreatment(_ data: TreatmentData) -> some View {
         DisclosureSection("Full treatment", probe: "treatment.full", isExpanded: Binding(
             get: { expandedVersion == data.version },
             set: { expandedVersion = $0 ? data.version : nil })) {
-            MarkdownDocumentView(text: data.bodyMarkdown, lead: summary.premise,
-                                 report: data.review ?? TreatmentReviewData(findings: [], sections: []),
+            MarkdownDocumentView(text: data.bodyMarkdown, lead: data.premise,
+                                 report: data.review ?? TreatmentReviewData(),
                                  sections: materials.analysis?.sections ?? [], probePrefix: "treatment.document",
                                  stripsInternalMarkers: true)
         }
@@ -884,24 +974,33 @@ struct TreatmentMaterials: Equatable, Sendable {
 extension StoryPanelDrafts {
     func unappliedCommand(against brief: BriefData) -> String? {
         guard isSeeded, let seeded = seededBrief else { return nil }
-        if seeded != brief, command(against: seeded) == nil { return nil }
-        return command(against: brief)
+        return Self.command(for: fields.edits(since: BriefFields(seeded), on: BriefFields(brief)), against: brief)
     }
 
-    func command(against brief: BriefData) -> String? {
+    func command(against brief: BriefData) -> String? { Self.command(for: fields, against: brief) }
+
+    private static func command(for fields: BriefFields, against brief: BriefData) -> String? {
         var clauses: [String] = []
-        if editedMission != brief.mission { clauses.append("mission → \"\(editedMission)\"") }
-        if editedPlatform != brief.targetPlatform { clauses.append("target_platform → \"\(editedPlatform)\"") }
-        if editedAspect != brief.aspectRatio { clauses.append("aspect_ratio → \"\(editedAspect)\"") }
-        if editedMode != brief.projectMode { clauses.append("project_mode → \"\(editedMode)\"") }
+        for edit in BriefPresentation.missionEdits(fields.mission, mission: brief.mission, other: brief.missionOther) {
+            clauses.append("\(edit.field) → \"\(edit.value)\"")
+        }
+        if fields.platform != brief.targetPlatform { clauses.append("target_platform → \"\(fields.platform)\"") }
+        if fields.aspect != brief.aspectRatio { clauses.append("aspect_ratio → \"\(fields.aspect)\"") }
+        if fields.mode != brief.projectMode { clauses.append("project_mode → \"\(fields.mode)\"") }
         guard !clauses.isEmpty else { return nil }
         return "Update the project brief: \(clauses.joined(separator: "; ")). Apply it via the brief phase and show the diff."
     }
 
     func discard(brief: BriefData) {
-        editedMission = brief.mission; editedPlatform = brief.targetPlatform
-        editedAspect = brief.aspectRatio; editedMode = brief.projectMode
+        fields = BriefFields(brief)
         seededBrief = brief
+    }
+}
+
+private extension StoryPanelDrafts.BriefFields {
+    init(_ brief: BriefData) {
+        self.init(mission: BriefPresentation.missionDraft(brief.mission, other: brief.missionOther),
+            platform: brief.targetPlatform, aspect: brief.aspectRatio, mode: brief.projectMode)
     }
 }
 

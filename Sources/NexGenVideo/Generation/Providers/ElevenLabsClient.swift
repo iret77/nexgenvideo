@@ -167,6 +167,7 @@ actor ElevenLabsClient {
         request.setValue(apiKey, forHTTPHeaderField: "xi-api-key")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        try await PaidSend.requireApproval()
         return try await send(request)
     }
 

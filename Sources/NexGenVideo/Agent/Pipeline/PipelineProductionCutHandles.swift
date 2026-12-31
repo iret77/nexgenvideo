@@ -126,7 +126,8 @@ enum PipelineProductionCutHandles {
         }
         guard refused.isEmpty else { throw GateBlocked(refused.joined(separator: "\n")) }
         return (.init(expectedDraftFingerprint: proposal.expectedDraftFingerprint,
-            expectedAssetGraphFingerprint: proposal.expectedAssetGraphFingerprint, shots: shots, musicvideoPlan: proposal.musicvideoPlan), ordered)
+            expectedAssetGraphFingerprint: proposal.expectedAssetGraphFingerprint, shots: shots, musicvideoPlan: proposal.musicvideoPlan,
+            sceneContinuity: proposal.sceneContinuity), ordered)
     }
 
     /// The extra footage a planned shot really has, whoever chose its length.

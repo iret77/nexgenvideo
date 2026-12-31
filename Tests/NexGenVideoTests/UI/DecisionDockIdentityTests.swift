@@ -35,6 +35,27 @@ struct DecisionDockIdentityTests {
         #expect(middle < range.upperBound && middle >= range.lowerBound)
     }
 
+    /// A quick Return after the keyboard moved on belongs to the other field, even before SwiftUI reports the change.
+    @Test func returnBelongsToTheNoteOnlyWhileItsOwnFieldIsEdited() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let content = try #require(window.contentView)
+        let note = NSTextField(frame: NSRect(x: 20, y: 120, width: 300, height: 40))
+        let other = NSTextField(frame: NSRect(x: 20, y: 40, width: 300, height: 40))
+        let marker = NSView(frame: note.frame)
+        for view in [marker, note, other] { content.addSubview(view) }
+        let anchor = NoteFieldAnchor()
+        anchor.view = marker
+        try #require(window.makeFirstResponder(note))
+        let noteEditor = try #require(note.currentEditor())
+        #expect(anchor.holds(noteEditor))
+        try #require(window.makeFirstResponder(other))
+        let otherEditor = try #require(other.currentEditor())
+        #expect(!anchor.holds(otherEditor))
+    }
+
     @Test func theOpenQuestionStaysTheSameCardWhenThePhasesFinishLoading() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("decision-dock-\(UUID().uuidString)", isDirectory: true)
         let harness = ToolHarness()
@@ -111,9 +132,10 @@ struct DecisionDockIdentityTests {
                 AgentDialog.Section(id: "scenes", label: "Which scenes return?",
                     kind: .choices(options: (1...24).map { .init(id: "scene-\($0)", label: "Scene number \($0)") }, multiSelect: false), required: true)
             ]))
-        // The footer's own line sits beside Continue, so it is whole on screen only when the actions are.
         func actionsShown() -> Bool {
-            AgentActivityColumnAcceptance.shown(in: host, id: Self.missing).first.map { $0.visibleRect.contains($0.bounds) } == true
+            [Self.missing, "agent.dialog.confirm"].allSatisfy { id in
+                AgentActivityColumnAcceptance.shown(in: host, id: id).first.map { !$0.bounds.isEmpty && $0.visibleRect.contains($0.bounds) } == true
+            }
         }
         try await settle(until: actionsShown)
         let after = try #require(dockHeight(Self.missing), "The question never appeared.")

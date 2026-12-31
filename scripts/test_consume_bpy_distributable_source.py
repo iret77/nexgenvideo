@@ -30,9 +30,9 @@ class QualifiedSourceConsumerTests(unittest.TestCase):
                          'artifactDigest': 'sha256:' + 'c' * 64, 'artifactSize': 1000}}
         self.lock = {'distributionStatus': 'ready', 'distributionClosure': {'publicSourceAsset': self.public}}
 
-    def test_pins_require_fixed_release_and_complete_original_provenance(self):
+    def test_pins_require_complete_original_provenance(self):
         self.assertEqual(source.public_asset(self.lock), self.public)
-        for field, value in [('releaseTag', 'latest'), ('sha256', ''), ('size', True), ('producer', {})]:
+        for field, value in [('sha256', ''), ('size', True), ('producer', {})]:
             lock = copy.deepcopy(self.lock)
             lock['distributionClosure']['publicSourceAsset'][field] = value
             with self.subTest(field=field), self.assertRaises((KeyError, ValueError)):
@@ -183,6 +183,7 @@ class QualifiedSourceConsumerTests(unittest.TestCase):
         destination = self.root / 'output'
         with patch.dict(os.environ, environment), patch.object(source, 'LOCK_PATH', lock), \
                 patch.object(source, 'QUALIFIED_HANDOFF', pins), patch.object(source, 'validate') as validate, \
+                patch.object(source, 'released', return_value=None), \
                 patch.object(source, 'acquire_source_pair', side_effect=acquire) as fetch:
             actual = source.consume(destination, self.sha, intake)
             proof = source.verify_reuse(destination, self.sha, self.root / 'evidence/source.json')
@@ -230,6 +231,7 @@ class QualifiedSourceConsumerTests(unittest.TestCase):
             return result
         with patch.dict(os.environ, environment), patch.object(source, 'LOCK_PATH', lock), \
                 patch.object(source, 'QUALIFIED_HANDOFF', pins), patch.object(source, 'validate') as validate, \
+                patch.object(source, 'released', return_value=None), \
                 patch.object(source, 'acquire_source_pair', side_effect=replace):
             with self.assertRaisesRegex(ValueError, 'replaced'): source.consume(destination, self.sha, intake)
             validate.assert_not_called()
@@ -243,6 +245,7 @@ class QualifiedSourceConsumerTests(unittest.TestCase):
         linked = self.root / 'linked-evidence'; linked.symlink_to(outside, target_is_directory=True)
         with patch.dict(os.environ, environment), patch.object(source, 'LOCK_PATH', lock), \
                 patch.object(source, 'QUALIFIED_HANDOFF', pins), patch.object(source, 'validate') as validate, \
+                patch.object(source, 'released', return_value=None), \
                 patch.object(source, 'acquire_source_pair', side_effect=acquire):
             source.consume(destination, self.sha, intake)
             path = destination / 'bpy-source-consumer-reused.json'; original = path.read_bytes(); proof = json.loads(original)
@@ -256,6 +259,56 @@ class QualifiedSourceConsumerTests(unittest.TestCase):
             with self.assertRaises(ValueError): source.verify_reuse(destination, self.sha)
             validate.assert_not_called()
         self.assertEqual(list(outside.iterdir()), [])
+
+    def release(self, tag='v0.8.1', number=81, **changes):
+        base = f'https://github.com/{source.REPOSITORY}/releases/download/{tag}/'
+        assets = [{'name': self.public[name], 'size': size, 'digest': 'sha256:' + self.public[sha],
+                   'browser_download_url': base + self.public[name]}
+                  for name, size, sha in (('filename', 8, 'sha256'), ('manifestFilename', 2, 'manifestSHA256'))]
+        return {'id': number, 'tag_name': tag, 'draft': False, 'prerelease': False,
+                'published_at': '2026-12-01T00:00:00Z', 'assets': assets, **changes}
+
+    def test_source_comes_from_the_public_release_that_carries_it_not_from_the_descriptor_tag(self):
+        carrier = self.release()
+        other = [{'name': 'NexGenVideo.dmg', 'size': 5}]
+        changed = copy.deepcopy(carrier['assets']); changed[0]['digest'] = 'sha256:' + 'f' * 64
+        listing = [self.release('v0.8.3', 83, draft=True), self.release('v0.8.3-rc.1', 82, prerelease=True),
+                   self.release('plugins', 84), self.release('v0.8.2', 85, assets=other),
+                   self.release('v0.8.2', 86, assets=carrier['assets'][:1]), self.release('v0.8.2', 87, assets=changed)]
+        pages = {'/releases?per_page=30&page=1': [self.release('v0.7.0', 1, assets=other)] * 30,
+                 '/releases?per_page=30&page=2': [*listing, carrier]}
+        with patch.object(source, 'api', side_effect=pages.__getitem__):
+            self.assertEqual(source.released(self.public), carrier)
+        with patch.object(source, 'api', return_value=listing):
+            self.assertIsNone(source.released(self.public))
+
+    def test_a_build_after_the_first_publication_hands_its_release_source_on(self):
+        receipt, pins, intake, lock, environment, acquire = self.handoff_fixture()
+        carrier = self.release()
+        payloads = {asset['browser_download_url']: data for asset, data in zip(carrier['assets'], (b'original', b'{}'))}
+        with patch.dict(os.environ, environment), patch.object(source, 'LOCK_PATH', lock), \
+                patch.object(source, 'QUALIFIED_HANDOFF', pins), patch.object(source, 'released', return_value=carrier), \
+                patch.object(source.urllib.request, 'urlopen', side_effect=lambda url, timeout: io.BytesIO(payloads[url])), \
+                patch.object(source, 'validate', return_value=receipt['validation']) as validate, \
+                patch.object(source, 'acquire_source_pair') as actions, patch.object(source, 'copy_actions') as original:
+            built = self.root / 'built'
+            # A newer release carries the same pair; the check of a tag reads only that release.
+            newer = self.release('v0.8.2', 82)
+            tags = {'/releases/tags/v0.8.1': carrier, '/releases/tags/v0.8.3': self.release('v0.8.3', 83, assets=[])}
+            with patch.object(source, 'released', return_value=newer), patch.object(source, 'api', side_effect=tags.__getitem__):
+                published = source.consume(built, self.sha, published_tag='v0.8.1')
+                with self.assertRaisesRegex(ValueError, 'does not carry'):
+                    source.consume(self.root / 'wrong', self.sha, published_tag='v0.8.3')
+            self.assertEqual(published['origin'], {'kind': 'release', 'tag': 'v0.8.1', 'releaseID': 81})
+            checked = self.root / 'checked'
+            source.consume(checked, self.sha, built / source.RECEIPT)
+            proof = source.verify_reuse(checked, self.sha)
+            self.assertEqual(proof['originEvidence']['release']['tag_name'], 'v0.8.1')
+            path = checked / 'bpy-source-consumer-reused.json'
+            for key, value in (('id', 82), ('draft', True), ('published_at', '2999-01-01T00:00:00Z')):
+                path.write_text(json.dumps({**proof, 'originEvidence': {'release': {**proof['originEvidence']['release'], key: value}}}))
+                with self.subTest(key=key), self.assertRaises(ValueError): source.verify_reuse(checked, self.sha)
+            validate.assert_called_once(); actions.assert_not_called(); original.assert_not_called()
 
     def test_no_handoff_still_performs_fresh_semantic_validation(self):
         receipt, pins, intake, lock, environment, acquire = self.handoff_fixture()

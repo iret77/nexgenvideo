@@ -11,7 +11,7 @@ def encoded(value):
     return json.dumps(value, separators=(",", ":"), sort_keys=True).encode()
 
 
-def repair_fixture(directory, native):
+def repair_fixture(directory, native, shot_id="actual-shot", output="c" * 64):
     root = Path(directory); rows = native["interactions"]
     def write(name, raw):
         path = root / ("take-repair-evidence/" + name)
@@ -19,9 +19,9 @@ def repair_fixture(directory, native):
         return digest(raw)
     def state(label, value):
         rows.append({"kind": "verified-state", "label": label, "evidence": value})
-    take_id, shot_id = "a" * 64, "actual-shot"
-    take = {"schema": "render-take/v1", "id": take_id, "shotID": shot_id, "phase": "final", "output": {"sha256": "c" * 64}}
-    review = {"schema": "take-review/v1", "takeID": take_id, "reviewer": "native-user", "outputSHA256": "c" * 64,
+    take_id = "a" * 64
+    take = {"schema": "render-take/v1", "id": take_id, "shotID": shot_id, "phase": "final", "output": {"sha256": output}}
+    review = {"schema": "take-review/v1", "takeID": take_id, "reviewer": "native-user", "outputSHA256": output,
         "findings": [{"pass": "identity", "verdict": "rejected"}]}
     review_path = "renders/takes/reviews/" + take_id + "/current.v1.json"
     actual = {"gates.yaml": b"render: pending\n", "lineage.json": encoded({"actual": "same"}),
@@ -65,7 +65,7 @@ def repair_fixture(directory, native):
     legacy = next((row["evidence"] for row in rows if row.get("label") == "native take repair stop and rescue"), None)
     if legacy is None:
         legacy = {}; state("native take repair stop and rescue", legacy)
-    legacy.update(stopSHA256=choices[0]["id"], rescueSHA256=choices[-1]["id"], reviewSHA256=before[review_path],
+    legacy.update(takeID=take_id, stopSHA256=choices[0]["id"], rescueSHA256=choices[-1]["id"], reviewSHA256=before[review_path],
                   invalidLimitBlocked=True, staleContinuationBlocked=True, actualGenerationGuardBlocked=True)
     return choices
 

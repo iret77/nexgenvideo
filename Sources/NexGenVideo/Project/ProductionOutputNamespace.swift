@@ -15,6 +15,7 @@ enum ProductionOutputNamespace {
         case unreadableProjectFiles
         case invalidOutput
         case changedSource
+        case damagedRecord
 
         var errorDescription: String? {
             switch self {
@@ -22,6 +23,7 @@ enum ProductionOutputNamespace {
             case .unreadableProjectFiles: "The project's existing files couldn't be read."
             case .invalidOutput: "The path for new production media isn't valid."
             case .changedSource: "The media file changed while it was copied into the production."
+            case .damagedRecord: "The project's record of its production output folder is damaged."
             }
         }
     }
@@ -112,10 +114,9 @@ enum ProductionOutputNamespace {
     }
 
     private static func load(dataRoot: URL) throws -> Record {
-        let record = try JSONDecoder().decode(Record.self,
-            from: Data(contentsOf: ProjectLocalFile.resolve(relativePath, dataRoot: dataRoot)))
-        guard record.schema == schema, let id = UUID(uuidString: record.id), id.uuidString.lowercased() == record.id,
-              record.protectedPaths.allSatisfy(isValidRelativePath) else { throw NamespaceError.invalidOutput }
+        let data = try Data(contentsOf: ProjectLocalFile.resolve(relativePath, dataRoot: dataRoot))
+        guard let record = try? JSONDecoder().decode(Record.self, from: data), record.schema == schema, let id = UUID(uuidString: record.id), id.uuidString.lowercased() == record.id,
+              record.protectedPaths.allSatisfy(isValidRelativePath) else { throw NamespaceError.damagedRecord }
         return record
     }
 

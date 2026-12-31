@@ -115,7 +115,10 @@ struct TitleBarView: View {
         }
         .padding(AppTheme.Spacing.xxs)
         .background {
-            RoundedRectangle(cornerRadius: AppTheme.Radius.sm).fill(AppTheme.Background.baseColor)
+            ZStack {
+                RoundedRectangle(cornerRadius: AppTheme.Radius.sm).fill(AppTheme.Background.baseColor)
+                TitleBarDragArea()
+            }
         }
     }
 
@@ -154,7 +157,11 @@ struct TitleBarView: View {
         .frame(maxWidth: AppTheme.Layout.titleBarFormatStatusMaxWidth, alignment: .trailing)
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Format \(activePluginLabel)")
-        .help("Project format. Change it in Production project settings.")
+        .accessibilityHint("Project format. Change it in Production project settings.")
+        .overlay {
+            TitleBarDragArea(help: String(localized: "Project format. Change it in Production project settings."))
+                .accessibilityHidden(true)
+        }
     }
 
     private var activePluginLabel: String {
@@ -193,12 +200,30 @@ struct TitleBarView: View {
     }
 }
 
-/// Empty title bar space: a drag moves the window and a double-click zooms it.
+/// What a double-click on the title bar does, as set in System Settings.
+enum TitleBarDoubleClick: Equatable {
+    case zoom, minimize, none
+
+    /// The value macOS keeps under `AppleActionOnDoubleClick`; it is missing until the user changes the setting.
+    init(setting: String?) {
+        switch setting {
+        case "Minimize": self = .minimize
+        case "None": self = .none
+        default: self = .zoom
+        }
+    }
+
+    static var current: Self { .init(setting: UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick")) }
+}
+
+/// Empty title bar space: a drag moves the window and a double-click follows the system setting.
 /// AppKit hands the mouse-down straight to the window server, so no SwiftUI gesture arbitration
 /// (double-tap versus drag) can delay or swallow the drag. Buttons above it keep their own clicks.
 private struct TitleBarDragArea: NSViewRepresentable {
+    var help: String?
+
     func makeNSView(context: Context) -> NSView { DragView() }
-    func updateNSView(_ nsView: NSView, context: Context) {}
+    func updateNSView(_ nsView: NSView, context: Context) { nsView.toolTip = help }
 
     private final class DragView: NSView {
         // A drag on an inactive window moves it at once, as on the native title bar.
@@ -210,7 +235,11 @@ private struct TitleBarDragArea: NSViewRepresentable {
             guard let window else { return }
             GenericNLEAcceptance.titleBarMouseDown?(event)
             if event.clickCount == 2 {
-                window.zoom(nil)
+                switch TitleBarDoubleClick.current {
+                case .zoom: window.zoom(nil)
+                case .minimize: window.miniaturize(nil)
+                case .none: break
+                }
             } else {
                 window.performDrag(with: event)
             }

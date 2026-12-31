@@ -27,6 +27,13 @@ public enum PackCatalog {
             revisions[pack.name] = nextRevision
         }
 
+        func remove(named name: String) {
+            lock.lock(); defer { lock.unlock() }
+            guard byName.removeValue(forKey: name) != nil else { return }
+            order.removeAll { $0 == name }
+            revisions[name] = nil
+        }
+
         func removeAll() {
             lock.lock(); defer { lock.unlock() }
             byName.removeAll()
@@ -55,6 +62,9 @@ public enum PackCatalog {
     /// Register a pack loaded from a `.ngvpack`. Idempotent by `name`
     /// (last-write-wins) so re-registering an updated build replaces it in place.
     public static func register(_ pack: Pack) { store.register(pack) }
+
+    /// Drop one registered pack — for tests that register their own.
+    public static func remove(named name: String) { store.remove(named: name) }
 
     /// Drop every registered pack — for tests that need a clean slate.
     public static func removeAll() { store.removeAll() }

@@ -37,10 +37,10 @@ struct ModelKnowledgeSeedTests {
     func bundledSeed() throws {
         let seed = try BundledModelKnowledge.load()
         #expect(seed.schema == "model-knowledge/v1")
-        #expect(seed.observedAt == "2026-12-10")
+        #expect(seed.observedAt == "2026-12-21")
         #expect(seed.identity.families.count == 41)
         #expect(seed.cards.filter { $0.confidence == .verified }.count == 3)
-        #expect(seed.cards.filter { $0.confidence == .researched }.count == 26)
+        #expect(seed.cards.filter { $0.confidence == .researched }.count == 28)
     }
 
     @Test("unlisted endpoints are exactly the active ids the fal listing omits")
@@ -103,6 +103,8 @@ struct ModelKnowledgeSeedTests {
         #expect(seedance?.tags.contains(ModelKnowledgeTag.nativeAudio) == true)
         #expect(card("bytedance/seedance-2.5/reference-to-video")?.confidence == .verified)
         #expect(card("bytedance/seedance-2.5/flash/text-to-video")?.confidence == .unrated)
+        #expect(card("bytedance/seedance-2.6/flash/text-to-video")?.confidence == .researched)
+        #expect(card("bytedance/seedance-2.6/flash/text-to-video")?.tags.contains(ModelKnowledgeTag.fastIteration) == true)
         #expect(card("bytedance/seedance-2.5/us/text-to-video")?.confidence == .unrated)
         #expect(card("bytedance/seedance-2.0/fast/text-to-video")?.confidence == .unrated)
         #expect(card("fal-ai/veo3.1")?.confidence == .unrated)

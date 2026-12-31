@@ -26,6 +26,12 @@ enum GenerationBatchStore {
 
         nonisolated func validate() throws { try journal.validate(batch: batch) }
 
+        /// A job that stopped before its last result keeps the ones it delivered.
+        nonisolated func hasVerifiedOutput(_ assetID: String, of execution: GenerationBatchJournal.Execution) -> Bool {
+            execution.outputAssetIDs.contains(assetID)
+                || recoveredOutputs.contains { $0.asset.id == assetID && $0.itemID == execution.itemID }
+        }
+
         nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
             lhs.batch == rhs.batch && lhs.journal == rhs.journal
                 && lhs.authorityAvailable == rhs.authorityAvailable
@@ -48,7 +54,17 @@ enum GenerationBatchStore {
         guard let project else {
             throw GenerationRequestError.storage("The generation batch is not recorded for this project.")
         }
-        return project
+        return Snapshot(batch: project.batch, journal: project.journal, recoveredOutputs: projectOutputs(project, home: home))
+    }
+
+    /// The results a project copy carries with their receipts, for a Mac without the execution record. Damaged ones do not count.
+    nonisolated private static func projectOutputs(_ project: Snapshot, home: URL) -> [GenerationBatchOutput] {
+        project.journal.executions.flatMap { execution in
+            execution.placeholders.compactMap { placeholder in
+                try? GenerationBatchOutput.load(authorization: .init(batchID: project.batch.id, itemID: execution.itemID),
+                    assetID: placeholder.id, home: home, snapshot: project)
+            }
+        }
     }
 
     nonisolated static func all(home: URL,
@@ -84,6 +100,8 @@ enum GenerationBatchStore {
     static func approve(_ batch: GenerationBatch, editor: EditorViewModel,
                         approval: GenerationBatchApproval = .verifiedPrices,
                         authority supplied: GenerationExecutionAuthorityStore? = nil,
+                        at date: Date = Date(),
+                        automatically: Bool = false,
                         confirm: (@MainActor () throws -> Void)? = nil) async throws -> Snapshot {
         guard let home = editor.workingRoot else {
             throw GenerationRequestError.storage("Save this project before approving a generation batch.")
@@ -96,7 +114,9 @@ enum GenerationBatchStore {
         let workingCopyGeneration = editor.openWorkingCopyGeneration
         let authorityID = try authority.authorityID(projectKey: batch.payload.projectKey, batchID: batch.id)
         let snapshot = Snapshot(batch: batch,
-            journal: try GenerationBatchJournal(approving: batch, authorityID: authorityID, approval: approval), authorityAvailable: true)
+            journal: try GenerationBatchJournal(approving: batch, authorityID: authorityID, approval: approval, at: date,
+                automatically: automatically),
+            authorityAvailable: true)
         var checked = Set<String>()
         for item in batch.payload.items where checked.insert(item.package.id).inserted {
             try await item.package.requireCurrentContext(editor: editor)
@@ -161,12 +181,21 @@ enum GenerationBatchStore {
             recoveredOutputs: current.recoveredOutputs)
         try candidate.validate()
         guard updatedJournal.approvedAt == current.journal.approvedAt,
+              updatedJournal.startedAutomatically == current.journal.startedAutomatically,
               updatedJournal.pricingOverrideItemIDs == current.journal.pricingOverrideItemIDs,
               updatedJournal.revision >= current.journal.revision,
               updatedJournal.revision > current.journal.revision || !addingSpendEvents.isEmpty || candidate == current else {
             throw GenerationRequestError.gate("The generation batch cannot replace its approval or rewind execution.")
         }
-        guard candidate != current else { return current }
+        guard candidate != current else {
+            // A result can arrive without changing the journal.
+            if (try? scope.requireCurrent(editor: editor)) != nil,
+               let shown = editor.generationBatchCoordinator.snapshots.first(where: { $0.batch.id == current.batch.id }),
+               shown == current, shown.recoveredOutputs != current.recoveredOutputs {
+                editor.generationBatchCoordinator.record(current)
+            }
+            return current
+        }
         try scope.requireCurrent(editor: editor)
         try markDirty(editor: editor)
         let authorityRecord = try authority.load(projectKey: projectKey, batchID: expected.batch.id)
@@ -204,7 +233,8 @@ enum GenerationBatchStore {
             .journal.executions.first { $0.itemID == item.itemID }?.state
     }
 
-    static func recordFailure(_ item: GenerationBatchAuthorization, detail: String, editor: EditorViewModel) throws {
+    static func recordFailure(_ item: GenerationBatchAuthorization, detail: String,
+                              refusal: GenerationBatchJournal.Refusal? = nil, editor: EditorViewModel) throws {
         guard let state = try recordedState(of: item, editor: editor), [.submitting, .running].contains(state) else { return }
         guard let home = editor.workingRoot, let projectKey = editor.projectId else {
             throw GenerationRequestError.storage("The batch project is closed.")
@@ -212,8 +242,10 @@ enum GenerationBatchStore {
         let scope = try GenerationProjectMutationScope(projectHome: home, editor: editor)
         let workingCopyGeneration = editor.openWorkingCopyGeneration
         try markDirty(editor: editor)
-        let record = try GenerationExecutionAuthorityStore.live().recordFailure(item, projectKey: projectKey, detail: detail)
-        publish(record, snapshot: Snapshot(record: record), home: home, scope: scope,
+        let record = try GenerationExecutionAuthorityStore.live().recordFailure(item, projectKey: projectKey, detail: detail,
+            refusal: refusal)
+        let delivered = editor.generationBatchCoordinator.snapshots.first { $0.batch.id == record.batch.id }?.recoveredOutputs ?? []
+        publish(record, snapshot: Snapshot(record: record, recoveredOutputs: delivered), home: home, scope: scope,
             workingCopyGeneration: workingCopyGeneration, editor: editor)
     }
 
@@ -269,7 +301,8 @@ enum GenerationBatchStore {
         if changedLog { try editor.persistGenerationLog() }
 
         var changedMedia = false
-        for receipt in snapshots.flatMap(\.recoveredOutputs) {
+        // Without this Mac's execution record, the project's own media list decides.
+        for receipt in snapshots.filter(\.authorityAvailable).flatMap(\.recoveredOutputs) {
             guard case .project(let path) = receipt.asset.source else { continue }
             let url = try ProjectLocalFile.resolve(path, dataRoot: home)
             if let asset = editor.mediaAssets.first(where: { $0.id == receipt.asset.id }) {
@@ -327,6 +360,40 @@ enum GenerationBatchStore {
             }
         }
         return completed
+    }
+
+    /// The refusals every batch journal of this project holds, whether or not the project's record could be written.
+    /// `unreadable` counts the journals too damaged to tell.
+    nonisolated static func refusals(home: URL) throws -> (refusals: [ProviderRefusalLog.Binding], unreadable: Int) {
+        var refused: [String: Snapshot] = [:], readable: Set<String> = [], unreadable = 0
+        if let projectKey = projectIdentity(home: home) {
+            let host = try GenerationExecutionAuthorityStore.live().refusedRecords(projectKey: projectKey)
+            for record in host.records { refused[record.batch.id] = Snapshot(record: record) }
+            readable = host.readable
+            unreadable = host.unreadable
+        }
+        let folder = try directory(home: home, create: false)
+        if FileManager.default.fileExists(atPath: folder.path) {
+            for id in try FileManager.default.contentsOfDirectory(atPath: folder.path) where !id.hasPrefix(".") && refused[id] == nil {
+                let journal = folder.appendingPathComponent(id + "/journal.json")
+                guard FileManager.default.fileExists(atPath: journal.path) else { continue }
+                switch GenerationBatchJournal.mentionsRefusal(try Data(contentsOf: journal)) {
+                case true?: refused[id] = try loadProjectIfPresent(id: id, home: home)
+                case false?: break
+                // This Mac's own record of the batch already tells.
+                case nil: if !readable.contains(id) { unreadable += 1 }
+                }
+            }
+        }
+        let refusals = refused.values.flatMap { snapshot in
+            snapshot.journal.executions.compactMap { execution -> ProviderRefusalLog.Binding? in
+                guard execution.refusal == .refused,
+                      let item = snapshot.batch.payload.items.first(where: { $0.id == execution.itemID }) else { return nil }
+                return .init(scope: item.refusalScope, refusedAt: execution.refusedAt ?? snapshot.journal.approvedAt,
+                    asset: item.purpose, transactionID: execution.transactionID)
+            }
+        }.sorted { $0.refusedAt < $1.refusedAt }
+        return (refusals, unreadable)
     }
 
     /// Every transaction a validated project-local batch journal tracks; batch resume owns those runs.

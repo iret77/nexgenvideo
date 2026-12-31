@@ -179,7 +179,7 @@ extension OwnerFlowData {
             throw GateBlocked("The V2 writer rejected actual generated output: " + detail)
         }
         let takeID = PipelineRenderTakeStore.identity(eventID: assetID, outputSHA256: FileDigest.sha256(of: outputBytes))
-        let take = try await TakeReview.capture(takeID: takeID, home: home)
+        let take = try await TakeReview.capture(takeID: takeID, home: home, editor: editor)
         guard abs(take.durationSeconds - 8) <= 1 / Double(editor.timeline.fps), take.take.output.sha256 == FileDigest.sha256(of: outputBytes) else {
             throw GateBlocked("The recorded take differs from the submitted complete provider duration and bytes.")
         }
@@ -196,14 +196,18 @@ extension OwnerFlowData {
         { batchID, ready in
             let coordinator = editor.generationBatchCoordinator
             let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(30))
+            @MainActor func requireRepeatable() throws {
+                if let reason = coordinator.error ?? coordinator.preflightIssue { throw GateBlocked(reason) }
+                guard clock.now < deadline else { throw GateBlocked("The generation batch approval was refused without a reason for 30 seconds.") }
+            }
             while true {
                 try ready()
                 guard let pending = coordinator.pending, pending.id == batchID else { throw GateBlocked("The generation batch is no longer pending.") }
                 if await coordinator.approve(editor: editor, expectedBatchID: batchID,
                     approval: pending.totalEUR == nil ? .acceptUnknownPrices : .verifiedPrices) { return }
-                if let reason = coordinator.error ?? coordinator.preflightIssue { throw GateBlocked(reason) }
-                guard clock.now < deadline else { throw GateBlocked("The generation batch approval was refused without a reason for 30 seconds.") }
+                try requireRepeatable()
                 try await clock.sleep(for: .milliseconds(50))
+                try requireRepeatable()
             }
         }
     }
@@ -216,6 +220,15 @@ extension OwnerFlowData {
             .init(pass: pass, verdict: pass == .identity ? .conforms : .acceptedDeviation,
                 observation: "Native acceptance \(pass.rawValue): the moving synthetic source is an intentional test composition.",
                 startSeconds: 0, endSeconds: seconds)
+        }
+    }
+
+    /// Every required result seen over the whole take; nil where the project's knowledge requires none.
+    static func takeRequirements(_ snapshot: TakeReview.Snapshot) -> [TakeReview.RequirementResult]? {
+        snapshot.requirements?.map { requirement in
+            .init(requirement: requirement, verdict: .seen,
+                observation: "Native acceptance: the synthetic composition holds in every played frame.",
+                startSeconds: 0, endSeconds: snapshot.durationSeconds, holdsThroughout: requirement.kind == .acceptance)
         }
     }
 
@@ -232,7 +245,7 @@ extension OwnerFlowData {
     static func plannedRange(takeID: String, context: Context) async throws -> ReviewedTakeRange.Range {
         let editor = context.editor, root = context.dataRoot
         guard let home = editor.workingRoot else { throw GateBlocked("The take project closed.") }
-        let snapshot = try await TakeReview.capture(takeID: takeID, home: home)
+        let snapshot = try await TakeReview.capture(takeID: takeID, home: home, editor: editor)
         let projection = try await Task.detached { try ProductionPlanningLineageV2.projection(dataRoot: root) }.value
         guard let timing = projection.timing(for: snapshot.take.shotID), editor.timeline.fps > 0 else {
             throw GateBlocked("The selected take has no canonical planned duration.")
@@ -253,8 +266,9 @@ extension OwnerFlowData {
     static func reviewTake(_ takeID: String, context: Context) async throws -> String {
         let editor = context.editor
         guard let home = editor.workingRoot else { throw GateBlocked("The take project closed.") }
-        let snapshot = try await TakeReview.capture(takeID: takeID, home: home)
-        try await TakeReview.save(snapshot: snapshot, findings: takeFindings(seconds: snapshot.durationSeconds), editor: editor)
+        let snapshot = try await TakeReview.capture(takeID: takeID, home: home, editor: editor)
+        try await TakeReview.save(snapshot: snapshot, requirements: takeRequirements(snapshot),
+            findings: takeFindings(seconds: snapshot.durationSeconds), editor: editor)
         await editor.refreshEngineState()
         try await TakeReview.select(take: snapshot.take, home: snapshot.home, editor: editor)
         let range = try await plannedRange(takeID: takeID, context: context)

@@ -76,5 +76,24 @@ struct ModelChoicePresentationTests {
         #expect(shortlist == ["two", "one"])
         #expect(rows.allSatisfy { $0.price == "Price unknown" && $0.strength == nil })
         #expect(plan.initialSelections["model"] == ["two"])
+        #expect(!AgentDialogCard.showsIntro(dialog), "the rows carry the reason")
+    }
+
+    @Test("A card saved with plain model choices still shows why a model is recommended")
+    func legacyCardKeepsItsReason() {
+        let plan = ProjectModelChoicePlan(task: .imageEdit, modelIDs: ["one"], proposedID: "one", currentID: nil, alternativeIDs: [])
+        let current = plan.dialog(reason: "Fits the shot.", displayName: { $0 })
+        let saved = AgentDialog(id: current.id, title: current.title, symbol: current.symbol, intro: "Fits the shot.", costHint: nil,
+            confirmLabel: current.confirmLabel, textField: nil, sections: [.init(id: "model", label: "Model",
+                kind: .choices(options: [.init(id: "one", label: "One")], multiSelect: false))],
+            purpose: .modelChoice, modelChoice: plan)
+        #expect(AgentDialogCard.showsIntro(saved))
+    }
+
+    @Test("The use of a model is asked before the full catalog, which can be a long scroll")
+    func scopeComesBeforeTheCatalog() {
+        let plan = ProjectModelChoicePlan(task: .imageEdit, modelIDs: ["one", "two"], proposedID: "one", currentID: nil, alternativeIDs: [])
+        let dialog = plan.dialog(reason: "Fits the shot.", displayName: { $0 })
+        #expect(AgentDialogCard.bodyParts(dialog.sections) == [.section("model"), .section("scope"), .allModels("model")])
     }
 }

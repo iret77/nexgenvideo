@@ -26,6 +26,18 @@ extension DiagnosticsProjection.Problem {
 }
 
 extension DiagnosticsProjection {
+    /// The song-analysis steps without a full result, with the recorded reason.
+    static func analysisFacts(_ stages: [AnalysisSurfaceData.StageDiagnostic]) -> [AgentResultSummary.Fact] {
+        stages.map { stage in
+            let status = switch stage.status {
+            case "failed": String(localized: "Failed")
+            case "unavailable": String(localized: "Not available")
+            default: String(localized: "Partial")
+            }
+            return .plain(stage.displayName, stage.detail.isEmpty ? status : "\(status): \(stage.detail)")
+        }
+    }
+
     /// One entry per result, its open points before its passed checks.
     func results(in messages: [AgentMessage]) -> [Result] {
         let notes = Dictionary(notes.map { ($0.id, $0.summary) }) { first, _ in first }
@@ -151,10 +163,7 @@ enum AgentDiagnosticsLog {
             if !record.attachmentNames.isEmpty { facts.append(fact(String(localized: "Files"), DecisionText.files(record.attachmentNames))) }
         }
         if let record = presentation.choiceRecord {
-            facts += record.selections.map { selection in
-                let values = selection.values.isEmpty ? [selection.userText].compactMap { $0 } : selection.visibleValues
-                return fact(selection.visibleLabel, values.joined(separator: ", "))
-            }
+            facts += record.selections.map { fact($0.visibleLabel, $0.shownValues.joined(separator: ", ")) }
             if !record.attachmentNames.isEmpty { facts.append(fact(String(localized: "Files"), DecisionText.files(record.attachmentNames))) }
         }
         if let text = presentation.typedText, !text.isEmpty { facts.append(fact(String(localized: "You wrote"), text)) }

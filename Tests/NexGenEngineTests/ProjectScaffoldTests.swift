@@ -48,7 +48,7 @@ struct ProjectScaffoldTests {
         #expect(meta.budgetEur == 50.0)
         #expect(fm.fileExists(atPath: dataRoot.appendingPathComponent(PipelineLayout.gatesFile).path))
         // Every pipeline is pinned at its start; nothing else has to pin it.
-        #expect(try ProductionKnowledgePinStoreV1.load(dataRoot: dataRoot)?.revision == .v3_6_0)
+        #expect(try ProductionKnowledgePinStoreV1.load(dataRoot: dataRoot)?.revision == .v3_8_2)
     }
 
     @Test("init_project on an existing project throws alreadyAProject")
@@ -60,6 +60,35 @@ struct ProjectScaffoldTests {
         #expect(throws: ProjectScaffold.ScaffoldError.self) {
             try ProjectScaffold.initProject(home: home, name: "demo")
         }
+    }
+
+    @Test("init_project never writes beside production files it can't read as a project", arguments: [
+        PipelineLayout.projectFile, PipelineLayout.briefFile, ProductionPlanProjectionV1.versionPath(1),
+        ProductionPlanProjectionV1.versionPath(2),
+    ])
+    func initKeepsIncompleteProductionFiles(path: String) throws {
+        let home = tempDir().appendingPathComponent("proj")
+        defer { try? FileManager.default.removeItem(at: home.deletingLastPathComponent()) }
+        let file = home.appendingPathComponent(DataRootResolver.pipelineDirname).appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("damaged".utf8).write(to: file)
+        let before = try FileManager.default.subpathsOfDirectory(atPath: home.path)
+        #expect(throws: ProjectScaffold.ScaffoldError.self) {
+            try ProjectScaffold.initProject(home: home, name: "demo")
+        }
+        #expect(try Data(contentsOf: file) == Data("damaged".utf8))
+        #expect(try FileManager.default.subpathsOfDirectory(atPath: home.path) == before)
+    }
+
+    @Test("init_project sets up a pipeline folder that holds only exports")
+    func initAcceptsEarlierExports() throws {
+        let home = tempDir().appendingPathComponent("proj")
+        defer { try? FileManager.default.removeItem(at: home.deletingLastPathComponent()) }
+        try FileManager.default.createDirectory(
+            at: home.appendingPathComponent(DataRootResolver.pipelineDirname).appendingPathComponent("delivery"),
+            withIntermediateDirectories: true)
+        let dataRoot = try ProjectScaffold.initProject(home: home, name: "demo")
+        #expect(DataRootResolver.dataRoot(of: home) == dataRoot)
     }
 
     // MARK: - test_gates_block_until_approved

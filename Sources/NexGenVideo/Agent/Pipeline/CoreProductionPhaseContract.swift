@@ -94,7 +94,8 @@ enum HostProductionPhaseGate {
             }
             let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: dataRoot,
                 storyboard: PlanningWriterIO.storyboard(dataRoot: dataRoot))
-            try BibleAnchorCoverageV1.requireCovered(bible: bible, draft: draft)
+            try BibleAnchorCoverageV1.requireCovered(bible: bible, draft: draft,
+                states: BibleEntityStateStoreV1.loadIfPresent(dataRoot: dataRoot)?.states ?? [])
             let references = bible.characters.flatMap(\.referenceImages) + bible.ensembles.flatMap(\.referenceImages)
                 + bible.props.flatMap(\.referenceImages) + bible.locations.flatMap(\.referenceImages)
             for path in Set(references).sorted() {
@@ -105,6 +106,7 @@ enum HostProductionPhaseGate {
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
             _ = try PipelineShotPlanningPromotionStore.requireCurrent(projection: projection, dataRoot: dataRoot)
             try PipelineStoryboardSketchAssignments.requireComplete(dataRoot: dataRoot)
+            try SceneContinuityPlanStoreV1.requireCurrent(projection: projection, dataRoot: dataRoot)
         case "render_review":
             guard let review = try PipelineRenderReviewWriter.loadIfPresent(dataRoot: dataRoot) else {
                 throw GateBlocked("Review the actual compiled production inputs before rendering.")

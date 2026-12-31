@@ -41,6 +41,29 @@ struct ExportDataRootTests {
         #expect(try !ExportDataRoot.holdsNoProduction(home))
     }
 
+    @Test(arguments: ["delivery", "delivery/linked", "delivery/job/linked"])
+    func exportsBehindASymbolicLinkAreRejected(_ link: String) throws {
+        let home = try fixture()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let external = home.appendingPathComponent("other")
+        try FileManager.default.createDirectory(at: external, withIntermediateDirectories: false)
+        let path = home.appendingPathComponent("pipeline").appendingPathComponent(link)
+        try FileManager.default.createDirectory(at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #expect(try ExportDataRoot.holdsNoProduction(home))
+        try FileManager.default.createSymbolicLink(at: path, withDestinationURL: external)
+        #expect(try !ExportDataRoot.holdsNoProduction(home))
+        #expect(throws: (any Error).self) { try ExportDataRoot.resolve(in: home) }
+    }
+
+    @Test func aFileInPlaceOfTheDeliveryFolderIsRejected() throws {
+        let home = try fixture()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let pipeline = home.appendingPathComponent("pipeline")
+        try FileManager.default.createDirectory(at: pipeline, withIntermediateDirectories: true)
+        try Data("not a folder".utf8).write(to: pipeline.appendingPathComponent("delivery"))
+        #expect(try !ExportDataRoot.holdsNoProduction(home))
+    }
+
     @Test func missingBoundProductionAndSymlinkedDeliveryRootAreRejected() throws {
         let home = try fixture()
         defer { try? FileManager.default.removeItem(at: home) }

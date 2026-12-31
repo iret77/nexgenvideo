@@ -677,6 +677,9 @@ struct GenerationBatchTests {
             if canceled {
                 #expect(current.journal.executions.allSatisfy { $0.state == .canceled })
                 try coordinator.requireAfterGenerationWait(batchItem, placeholderID: placeholder, editor: editor)
+                let asset = try #require(editor.mediaAssets.first { $0.id == placeholder })
+                #expect(asset.generationStatus == .failed(MediaAsset.GenerationStatus.generationCanceledMessage))
+                #expect(editor.generationLog.spendEvents.contains { $0.transactionId == reserved.transactionId && $0.kind == .released })
             } else {
                 #expect(current.journal == approved.journal)
                 #expect(throws: (any Error).self) {
@@ -1007,6 +1010,41 @@ struct GenerationBatchTests {
         #expect((shown.waiting == nil) == (expected == .failed))
     }
 
+    @Test("a partly refused request stays open until the provider confirms the end of its other jobs", arguments: [true, false])
+    func aPartRefusalKeepsTheRunOpen(ended: Bool) async throws {
+        let (root, editor, authorization) = try await runningJob("job-one")
+        defer { cleanup(root) }
+        let transaction = try #require(authorization.transactionId)
+        editor.generationService.refusedTransactions.insert(transaction)
+        if ended { editor.generationService.markFinished(authorization: authorization, editor: editor) }
+        try await #require(authorization.batchItem).settle(editor: editor)
+        let execution = try stored(authorization, editor).journal.executions[0]
+        #expect(execution.state == (ended ? .failed : .blocked))
+        #expect(execution.refusal == .refused)
+    }
+
+    @Test("a request that started several jobs keeps every job ID")
+    func everyAcceptedJobIsKept() async throws {
+        let (root, _, batch) = try await fixture()
+        defer { cleanup(root) }
+        let item = batch.payload.items[0]
+        func journal(_ jobIDs: [String]) throws -> GenerationBatchJournal {
+            var journal = try GenerationBatchJournal(approving: batch, authorityID: "test-authority")
+            try journal.beginSubmission(itemID: item.id, packageID: item.package.id, transactionID: "one",
+                placeholders: placeholders(item, transaction: "one"), batch: batch)
+            try journal.recordProviderRequest(itemID: item.id, transactionID: "one", requestID: "job-a", jobIDs: jobIDs)
+            return journal
+        }
+        let several = try journal(["job-a", "job-b"])
+        try several.validate(batch: batch)
+        #expect(several.executions[0].providerJobIDs == ["job-a", "job-b"])
+        // A single job writes no new field, so older journals keep their bytes.
+        let single = try GenerationPackageV1.canonicalData(try journal(["job-a"]))
+        #expect(!String(decoding: single, as: UTF8.self).contains("providerJobIDs"))
+        let foreign = try journal(["job-b", "job-c"])
+        #expect(throws: (any Error).self) { try foreign.validate(batch: batch) }
+    }
+
     @Test("a resumed job takes the provider's final answer into the journal",
           arguments: [("job-failed", GenerationBatchJournal.State.failed), ("job-rejected", .failed), ("job-empty", .failed), ("job-unread", .blocked)])
     func aResumedJobThatEndedIsNotAskedAgain(requestID: String, expected: GenerationBatchJournal.State) async throws {
@@ -1026,6 +1064,31 @@ struct GenerationBatchTests {
         let ended = try stored(authorization, editor)
         #expect(ended.journal.executions[0].state == expected)
         #expect(editor.generationBatchCoordinator.continuation(for: ended) == (expected == .blocked ? .recordedJobs : nil))
+    }
+
+    @Test func aFailedResumeKeepsTheResultAlreadyDelivered() async throws {
+        let (root, editor, authorization) = try await runningJob("job-failed", outputs: 2)
+        defer { cleanup(root) }
+        let home = try #require(editor.workingRoot), batchItem = try #require(authorization.batchItem)
+        let planned = try stored(authorization, editor).journal.executions[0].placeholders
+        guard case .project(let path) = planned[0].source else { Issue.record("Expected a project output"); return }
+        let url = home.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("delivered picture".utf8).write(to: url)
+        let delivered = MediaAsset(entry: planned[0], resolvedURL: url)
+        editor.mediaAssets.append(delivered)
+        try await GenerationBatchOutput.record(asset: delivered, authorization: batchItem, editor: editor)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RecordedJobURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        editor.generationService.reconciliation = ProviderRunReconciliation(session: session, providerKey: { _ in "unit-no-key" },
+            falCharge: { _, _, _ in nil })
+
+        try await editor.generationService.resumeBatchJob(batchItem, editor: editor)
+        #expect(delivered.generationStatus == .none)
+        let missing = try #require(editor.mediaAssets.first { $0.id == planned[1].id })
+        #expect(missing.generationStatus.isFailed)
     }
 
     @Test func aFailedDownloadIsRecordedAsAnExistingResult() async throws {
@@ -1687,6 +1750,9 @@ struct GenerationBatchTests {
         _ = try GenerationBatchStore.update(submitted, editor: editor) {
             try $0.stop(itemID: item.id, state: .blocked, detail: "Connection interrupted after download")
         }
+        // The stopped job keeps the result it delivered, so the inspector shows its file.
+        #expect(editor.mediaInspectorFacts(asset).execution?.hasVerifiedOutput == true)
+        #expect(MediaInspectorState.resolve(editor.mediaInspectorFacts(asset)) == .ready)
         let restored = try await Task.detached {
             try GenerationBatchOutput.load(authorization: authorization, assetID: entry.id, home: home)
         }.value
@@ -2797,6 +2863,15 @@ struct GenerationBatchTests {
         try GenerationBatchStore.reconcileRuntime([restored], editor: editor)
         #expect(editor.mediaAssets.contains(where: { $0.id == entry.id && $0.generationStatus == .none }))
         #expect(editor.mediaManifest.entries.contains(entry))
+
+        // Another Mac has no execution record, only the project with its receipts.
+        let anotherHost = try GenerationExecutionAuthorityStore(root: authorityRoot, hostID: UUID().uuidString)
+        let foreign = try GenerationBatchStore.load(id: batch.id, home: home, authority: anotherHost)
+        #expect(!foreign.authorityAvailable)
+        #expect(foreign.recoveredOutputs == [receipt])
+        #expect(foreign.hasVerifiedOutput(entry.id, of: foreign.journal.executions[0]))
+        try Data("replaced bytes".utf8).write(to: outputURL)
+        #expect(try GenerationBatchStore.load(id: batch.id, home: home, authority: anotherHost).recoveredOutputs.isEmpty)
     }
 
     @Test func batchImagesAreCheckedAgainstOneLoadedArchive() async throws {
@@ -3090,6 +3165,7 @@ struct GenerationBatchTests {
         #expect(coordinator.pending == nil)
         #expect(editor.phaseSpendApproval.current?.runs.count == 1)
         #expect(try GenerationBatchStore.all(home: home).map(\.batch.id) == [replacement.id])
+        #expect(try GenerationBatchStore.all(home: home).first?.journal.startedAutomatically == true)
 
         let runs = try #require(editor.phaseSpendApproval.current?.runs)
         let images = replacement.payload.items.reduce(0) { $0 + $1.package.imageCount }
@@ -3099,6 +3175,25 @@ struct GenerationBatchTests {
         coordinator.cancelRemaining(batchID: replacement.id, editor: editor)
         #expect(runs.map { $0.counting(coordinator.snapshots) }.map(\.images) == [0])
         #expect(runs.map { $0.counting(coordinator.snapshots) }.map(\.costEUR) == [0])
+    }
+
+    @Test func aStoppedRequestCountsTheImagesItAlreadyStored() async throws {
+        let (root, editor, batch) = try await fixture()
+        defer { cleanup(root) }
+        let item = try #require(batch.payload.items.first { $0.package.imageCount > 0 })
+        let approved = try await GenerationBatchStore.approve(batch, editor: editor)
+        let placeholders = self.placeholders(item, transaction: "stopped")
+        let stopped = try GenerationBatchStore.update(approved, editor: editor) {
+            try $0.beginSubmission(itemID: item.id, packageID: item.package.id, transactionID: "stopped",
+                placeholders: placeholders, batch: batch)
+            try $0.stop(itemID: item.id, state: .blocked, detail: "The connection was lost.")
+            $0.cancelRemaining()
+        }
+        let run = PhaseSpendApproval.Run(id: "run", label: "Batch", detail: "", batchID: batch.id, at: Date())
+        #expect(run.counting([stopped]).images == 0)
+        let counted = run.counting([stopped], stored: [placeholders[0].id, "unrelated"])
+        #expect(counted.images == 1)
+        #expect(counted.costEUR == nil)
     }
 
     @Test func cancellationAfterFinalInputChecksCannotPublishThePackage() async throws {

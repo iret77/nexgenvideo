@@ -392,7 +392,7 @@ enum GenerationRecoveryOwnerAcceptance {
         editor.workspaceFocus == .media && editor.mediaPanelTab == .assets && editor.selectedMediaAssetIds == [id]
     }
 
-    private static func history(batchID: String, parent: NSWindow, editor: EditorViewModel,
+    static func history(batchID: String, parent: NSWindow, editor: EditorViewModel,
                                 driver: ProductionVisualSourcesDriver) async throws -> NSWindow {
         let row = "generation-batch.row." + batchID
         let window = try await activityWindow(parent: parent, editor: editor, driver: driver, identifier: row)

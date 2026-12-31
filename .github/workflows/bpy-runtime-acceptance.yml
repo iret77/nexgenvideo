@@ -24,6 +24,10 @@ on:
       app_artifact_sha256:
         type: string
         default: ''
+      expected_app_tree_sha256:
+        description: App tree its producer recorded; required for a distribution build
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -51,8 +55,13 @@ jobs:
           ORIGINAL_ARTIFACT: ${{ inputs.app_artifact_id }}
           ORIGINAL_DIGEST: ${{ inputs.app_artifact_sha256 }}
           DISTRIBUTION: ${{ inputs.distribution }}
+          EXPECTED_APP_TREE: ${{ inputs.expected_app_tree_sha256 }}
         run: |
           set -euo pipefail
+          if [ "$DISTRIBUTION" = true ]; then
+            [[ "$EXPECTED_APP_TREE" =~ ^[0-9a-f]{64}$ ]] \
+              || { echo "::error::A distribution check needs the app tree its producer recorded"; exit 1; }
+          fi
           if [ -z "$ORIGINAL_RUN" ]; then
             test -z "$ORIGINAL_SOURCE$ORIGINAL_ARTIFACT$ORIGINAL_DIGEST"
           else
@@ -164,6 +173,7 @@ jobs:
           APP_ZIP: ${{ inputs.app_zip }}
           DISTRIBUTION: ${{ inputs.distribution }}
           EXPECTED_SOURCE: ${{ inputs.expected_source_sha || github.sha }}
+          EXPECTED_APP_TREE: ${{ inputs.expected_app_tree_sha256 }}
         run: |
           set -euo pipefail
           [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 26 ]
@@ -172,6 +182,10 @@ jobs:
             "$RUNNER_TEMP/fake-bin" "$RUNNER_TEMP/approved-input"
           ditto -x -k "$RUNNER_TEMP/download/$APP_ZIP" "$RUNNER_TEMP/relocated"
           APP="$RUNNER_TEMP/relocated/NexGenVideo.app"
+          if [ "$DISTRIBUTION" = true ] || [ -n "$EXPECTED_APP_TREE" ]; then
+            [ "$(python3 scripts/external-gui/acceptance.py tree-sha256 --app "$APP")" = "$EXPECTED_APP_TREE" ] \
+              || { echo "::error::The unpacked app differs from the app of the verified image"; exit 1; }
+          fi
           codesign --verify --strict --verbose=2 "$APP"
           [[ "$EXPECTED_SOURCE" =~ ^[0-9a-f]{40}$ ]] || exit 1
           [ "$(/usr/libexec/PlistBuddy -c 'Print :NGVSourceCommit' "$APP/Contents/Info.plist")" = "$EXPECTED_SOURCE" ]

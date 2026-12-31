@@ -31,6 +31,11 @@ enum DecisionText {
         return shown.isEmpty ? String(localized: "Unnamed item") : shown
     }
 
+    /// Whether the whole line is one file name, whatever spaces it has.
+    static func isFileName(_ text: String) -> Bool {
+        text.range(of: #"(?i)^[^\n:;,]*[^\s:;,]"# + file + "$", options: .regularExpression) != nil
+    }
+
     /// The names stay out of the text; the views offer the user's own file names as help.
     static func files(_ names: [String]) -> String {
         names.count == 1 ? String(localized: "1 file") : String(localized: "\(names.count) files")
@@ -74,6 +79,13 @@ extension AgentChoiceRecord.Selection {
 
     var visibleLabel: String { DecisionText.visible(label) }
     var visibleValues: [String] { values.map(label == "Phase" ? PhaseDisplay.label : DecisionText.visible) }
+
+    /// The whole answer: what was picked, then what was typed.
+    var shownValues: [String] {
+        guard let typed = userText?.trimmingCharacters(in: .whitespacesAndNewlines), !typed.isEmpty,
+              !values.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == typed }) else { return visibleValues }
+        return visibleValues + [typed]
+    }
 }
 
 extension AgentWorkflowRecord.Outcome {

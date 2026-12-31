@@ -101,12 +101,12 @@ struct AgentPanelView: View {
                     taskHeader
                     statusRegion(items: items)
                 }
-                if surfaceState.dockOwner != .composer && surfaceState.dockOwner != .backendRecovery {
+                if surfaceState.dockLeads(inDecisionDock: presentation == .decision) {
                     composerDock.layoutPriority(2)
                 }
                 if presentation != .decision {
                     taskResult(items: items)
-                    if surfaceState.dockOwner == .composer || surfaceState.dockOwner == .backendRecovery {
+                    if !surfaceState.dockLeads(inDecisionDock: false) {
                         composerDock.layoutPriority(2)
                     }
                     GenerationBatchScrolledList(editor: editor)
@@ -211,7 +211,8 @@ struct AgentPanelView: View {
             }
             if !notices.isEmpty || batches.activityError != nil {
                 return AgentLiveStatus(state: notices.contains { $0.needsAttention } ? .waiting : .failed,
-                    title: "Generation needs attention",
+                    title: notices.contains { $0.refused }
+                        ? String(localized: "Refused by the provider's content check") : "Generation needs attention",
                     detail: "Review Generation batches below. Dismissing an activity alert keeps the job and its results unchanged.")
             }
         }
@@ -305,10 +306,10 @@ struct AgentPanelView: View {
             return AgentLiveStatus(state: .ready, title: "Agent continuation pending")
         case .stream:
             return AgentLiveStatus(state: .working,
-                title: service.currentTaskPhase.map { phase in
-                    PhaseWorkActivity(phase: phase, source: .agent, step: nil, startedAt: nil, canStop: true)
-                        .title(hasResult: false)
-                } ?? taskActivity.title,
+                title: AgentTaskActivityPresentation.runningTitle(task: service.currentTaskActivity) { phase in
+                    editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) }
+                        .map { PhaseArtifactReadState.hasDocument(phase: phase, dataRoot: $0) } == true
+                },
                 detail: AgentActivityEvent.shownStep(service.activityEvents), canCancel: true)
         case .turnFailure:
             return service.agentIsUnresponsive
@@ -357,7 +358,7 @@ struct AgentPanelView: View {
         case .gateApproval:
             phase = decisionPhase
         case .spendApproval:
-            phase = editor.generationBatchCoordinator.pending?.resultSurfacePhase ?? service.pendingSpendResultPhase
+            phase = editor.pendingGenerationResultPhase
         default:
             phase = editor.projectState?.nextPhaseName
         }
@@ -427,7 +428,6 @@ struct AgentPanelView: View {
                         .monospacedDigit()
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .accessibilityLabel("Time in this chat")
                 }
                 if time == nil, let usage {
                     DisclosureSection("Usage · \(Self.tokens(usage.promptTokens + usage.outputTokens)) tokens") {
@@ -652,7 +652,6 @@ struct AgentPanelView: View {
                     ($0.phase, editor.phasePresentation(of: $0, current: editor.projectState?.nextPhaseName).glyphState)
                 }),
                 currentPhase: editor.projectState?.nextPhaseName,
-                onShowPhase: { editor.revealReviewSurface(for: $0) },
                 onShowModelSettings: { editor.setWorkspaceFocus(.production); editor.cockpitTab = .project })
         case .diagnostics:
             diagnosticsOverview
@@ -786,7 +785,8 @@ struct AgentPanelView: View {
         let images = executions.filter { $0.state == .complete }.flatMap(\.outputAssetIDs).compactMap { id in
             editor.mediaAssets.first { $0.id == id }.flatMap { editor.mediaViewerImage($0) }
         }
-        let running = executions.first { $0.state == .submitting || $0.state == .running }?.itemID
+        let imageItems = Set(items.filter { $0.package.payload.modality == ClipType.image.rawValue }.map(\.id))
+        let running = executions.first { ($0.state == .submitting || $0.state == .running) && imageItems.contains($0.itemID) }?.itemID
         return AgentLiveThumbnail.newest(images, running: running)
     }
 
@@ -882,6 +882,13 @@ struct AgentPanelView: View {
                             facts: result.summary.facts)
                     }
                 }
+                if !analysisStages.isEmpty {
+                    InspectorSectionLabel(title: PhaseDisplay.label("analysis"))
+                    AgentFactsRow(probe: "agent.diagnostics.analysis", titleProbe: "agent.diagnostics.analysis.title",
+                        title: String(localized: "Steps without a full result"),
+                        glyph: .init(symbol: "minus", color: AppTheme.Text.mutedColor, label: String(localized: "Not complete")),
+                        facts: DiagnosticsProjection.analysisFacts(analysisStages))
+                }
                 if !models.entries.isEmpty || !sessionTotals.isEmpty {
                     InspectorSectionLabel(title: String(localized: "Model and usage"))
                     ForEach(models.entries) { entry in
@@ -914,6 +921,13 @@ struct AgentPanelView: View {
             }
             .interfaceFont(size: AppTheme.Typography.ui)
             .padding(AppTheme.ActivityPanel.cardInset)
+        }
+        .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") {
+            let root = editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) }
+            let stages = await Task.detached(priority: .utility) {
+                root.flatMap { AnalysisSurfaceData.load(dataRoot: $0) }?.nonSuccessStageDiagnostics ?? []
+            }.value
+            if !Task.isCancelled { analysisStages = stages }
         }
         .reviewAcceptanceProbe("agent.diagnostics.overview")
         .transformEnvironment(\.pipelineAcceptanceProbes) { if ChatHangReplay.isRequested { $0 = true } }
@@ -1027,6 +1041,7 @@ struct AgentPanelView: View {
     @State private var batchListState = GenerationBatchListState()
     @State private var showDiagnostics = false
     @State private var technicalLogExpanded = false
+    @State private var analysisStages: [AnalysisSurfaceData.StageDiagnostic] = []
     @State private var statusRegionHeight: CGFloat?
     @State private var messageScrollPosition = ScrollPosition(idType: String.self)
     @State private var showUtilities = false
@@ -1128,7 +1143,7 @@ struct AgentPanelView: View {
         if service.backend == .anthropicAPI && service.hasApiKey {
             let groups = AnthropicModelSelection.pickerGroups(service.pickerModels)
             let isEnabled = !groups.current.isEmpty
-            modelMenu(title: modelPickerTitle, isEnabled: isEnabled, help: isEnabled
+            AgentModelMenu(title: modelPickerTitle, isEnabled: isEnabled, help: isEnabled
                 ? "Agent model · Anthropic API key"
                 : "No model list available yet · Anthropic API key") {
                 ForEach(groups.current) { model in
@@ -1144,8 +1159,8 @@ struct AgentPanelView: View {
                 }
             }
         } else if service.backend == .claudeCode && service.claudeStatus?.isAuthenticated == true {
-            modelMenu(title: service.claudeCodeModel.displayName, isEnabled: true,
-                      help: "Agent model · Claude subscription") {
+            AgentModelMenu(title: service.claudeCodeModel.displayName, isEnabled: true,
+                           help: "Agent model · Claude subscription") {
                 ForEach(ClaudeCodeModel.allCases, id: \.self) { model in
                     modelMenuItem(model.displayName, isSelected: model == service.claudeCodeModel) {
                         service.selectClaudeCodeModel(model)
@@ -1153,18 +1168,6 @@ struct AgentPanelView: View {
                 }
             }
         }
-    }
-
-    private func modelMenu<Items: View>(title: String, isEnabled: Bool, help: String,
-                                        @ViewBuilder items: () -> Items) -> some View {
-        Menu(content: items) {
-            ActionMenuLabel(title: title)
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(.capsule(.secondary, size: .small))
-        .disabled(!isEnabled)
-        .help(help)
     }
 
     private func modelMenuItem(_ model: AnthropicModelInfo) -> some View {
@@ -1280,7 +1283,8 @@ struct AgentPanelView: View {
                     if let latestMessage {
                         Button("Reply") { service.stageReply(to: latestMessage.id) }
                             .buttonStyle(.capsule(.secondary, size: .small))
-                            .help("Reply to the agent’s latest message")
+                            .help(AgentLastResult.firstLine(of: latestMessage).map { String(localized: "Reply to “\($0)”") }
+                                ?? String(localized: "Reply to the agent’s latest message"))
                             .reviewAcceptanceProbe("agent.transcript.reply")
                             .disabled(service.isStreaming || service.isComposerBlocked)
                             .agentWorkOrderControl()
@@ -1473,7 +1477,7 @@ struct AgentPanelView: View {
                     error: service.spendApprovalError,
                     isWorking: service.spendApprovalIsRunning,
                     onApprove: { option in
-                        if let phase = service.pendingSpendResultPhase { editor.revealReviewSurface(for: phase) }
+                        editor.revealPendingGenerationResult()
                         Task { await service.approveSpend(option) }
                     },
                     onDecline: { service.declineSpend() },
@@ -1481,7 +1485,7 @@ struct AgentPanelView: View {
                     onPrepare: { service.prepareSpendOption($0) },
                     approvalPhase: service.pendingSpendPhase,
                     onApproveAll: { option in
-                        if let phase = service.pendingSpendResultPhase { editor.revealReviewSurface(for: phase) }
+                        editor.revealPendingGenerationResult()
                         Task { await service.approveSpendForPhase(option) }
                     }
                 )

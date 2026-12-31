@@ -158,6 +158,7 @@ def validate_blockout_recovery(directory, entry, scale):
                 == {key: value for key, value in new.items() if key not in ("revision", "origin", "inputs")}, "unexpected canonical revision transition")
 
     before = canonical("before")
+    continuity("before", before)
     selected = next((shot for shot in before.get("shots", []) if shot.get("shotID") == item.get("shotID")), None)
     require(selected is not None and selected.get("camera", {}).get("blockingReference"), "missing original shot assignment")
     original = selected["camera"]["blockingReference"]
@@ -190,6 +191,7 @@ def validate_blockout_recovery(directory, entry, scale):
             shot.get("camera", {}).pop("blockingReference", None)
         transition(snapshot, removed, cleared_shots)
         transition(removed, undone, snapshot["shots"])
+        continuity(state + "-removed", removed)
         before_inputs, before_rows = continuity(state + "-snapshot", snapshot)
         undone_inputs, undone_rows = continuity(state + "-undo", undone)
         require(undone_inputs == before_inputs, "native Undo did not restore exact source inputs")
@@ -207,10 +209,12 @@ def validate_blockout_recovery(directory, entry, scale):
         require(end.get("restoredReceiptSHA256") == original["sha256"], "native Undo ran without the restored original receipt bytes")
         previous_end, prior_name, prior = end_index, state + "-undo", undone
     single = canonical("cleared")
+    continuity("cleared", single)
     single_shots = json.loads(json.dumps(prior["shots"]))
     next(shot for shot in single_shots if shot["shotID"] == item["shotID"])["camera"].pop("blockingReference")
     transition(prior, single, single_shots)
     after = canonical("reattached")
+    continuity("reattached", after)
     reattached = next((shot for shot in after.get("shots", []) if shot.get("shotID") == item["shotID"]), None)
     require(reattached is not None, "reattached shot missing")
     replacement = reattached.get("camera", {}).get("blockingReference", {})

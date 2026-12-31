@@ -142,6 +142,9 @@ enum ProductionSpatialAcceptance {
         context.document.close(); opened = nil
         let reopened = try await VideoProject.load(from: context.packageURL)
         defer { reopened.close() }
+        // The project counts as reopened only once its editor owns a window, as after opening it from Finder.
+        NSDocumentController.shared.addDocument(reopened)
+        reopened.makeWindowControllers()
         guard let reopenedHome = reopened.editorViewModel.workingRoot, let reopenedRoot = DataRootResolver.dataRoot(of: reopenedHome) else { throw failed("The project did not reopen.") }
         let locationID = assigned.id, shotID = shot.id
         let reopenedState = try await Task.detached(priority: .userInitiated) { () throws -> (String?, Bool) in

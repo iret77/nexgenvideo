@@ -46,8 +46,12 @@ on:
         description: Complete current merged PR source proof for public transport
         type: string
         default: ''
+      journey_run_id:
+        description: Run of the passed signed journey for public transport; empty when the release run of the image contains it
+        type: string
+        default: ''
       journey_job_id:
-        description: Passed normal journey job from the original release run
+        description: Passed normal journey job of that run
         type: string
         default: ''
       journey_artifact_id:
@@ -128,6 +132,8 @@ jobs:
     if: inputs.candidate_kind != 'signed-scene-history' && inputs.candidate_kind != 'signed-scene-editing'
     outputs:
       mounted-pack-sha256: ${{ steps.candidate.outputs.mounted-pack-sha256 }}
+      diagnostic-app-tree-sha256: ${{ steps.candidate.outputs.diagnostic-app-tree-sha256 }}
+      mounted-app-tree-sha256: ${{ steps.candidate.outputs.mounted-app-tree-sha256 }}
     runs-on: macrunner
     # Signed acceptance runs the full six-minute suite; the other signed checks keep their bound.
     timeout-minutes: ${{ (inputs.candidate_kind == 'signed-release' || inputs.candidate_kind == 'signed-transport') && 10 || 5 }}
@@ -191,6 +197,7 @@ jobs:
         env:
           KIND: ${{ inputs.candidate_kind }}
           VERIFIED_PR: ${{ inputs.verified_pr_run_id }}
+          JOURNEY_RUN: ${{ inputs.journey_run_id }}
           JOURNEY_JOB: ${{ inputs.journey_job_id }}
           JOURNEY_ARTIFACT: ${{ inputs.journey_artifact_id }}
           JOURNEY_DIGEST: ${{ inputs.journey_artifact_sha256 }}
@@ -201,12 +208,14 @@ jobs:
           python3 - <<'PY'
           import os, re
           fields = [os.environ[key] for key in ('VERIFIED_PR', 'JOURNEY_JOB', 'JOURNEY_ARTIFACT', 'JOURNEY_DIGEST')]
+          journey_run = os.environ.get('JOURNEY_RUN', '')
           if os.environ['KIND'] == 'signed-transport':
               if (any(not re.fullmatch('[1-9][0-9]*', value) for value in fields[:3])
                       or not re.fullmatch('[a-f0-9]{64}', fields[3]) or os.environ['SCALE'] != '1.5'
-                      or not re.fullmatch('[a-f0-9]{64}', os.environ['DMG_DIGEST'])):
+                      or not re.fullmatch('[a-f0-9]{64}', os.environ['DMG_DIGEST'])
+                      or journey_run and not re.fullmatch('[1-9][0-9]*', journey_run)):
                   raise SystemExit('Public transport requires one passed journey, exact DMG and current source proof.')
-          elif any(fields[1:]) or fields[0] and os.environ['KIND'] != 'signed-release' and not (
+          elif journey_run or any(fields[1:]) or fields[0] and os.environ['KIND'] != 'signed-release' and not (
                   os.environ['KIND'] == 'signed-journey' and os.environ.get('JOURNEY_SCENARIO') == 'normal-fresh-local-musicvideo'):
               raise SystemExit('Public transport inputs cannot be silently ignored by another mode.')
           PY
@@ -258,6 +267,12 @@ jobs:
           if jq -e '.mountedInternalImage' "$RUNNER_TEMP/candidate-metadata/harness.json" >/dev/null; then
             pack_sha="$(jq -er '.mountedInternalImage.packArchiveSHA256 | select(test("^[0-9a-f]{64}$"))' "$RUNNER_TEMP/candidate-metadata/harness.json")"
             echo "mounted-pack-sha256=$pack_sha" >> "$GITHUB_OUTPUT"
+            mounted_tree="$(jq -er '.mountedInternalImage.mountedAppTreeSHA256 | select(test("^[0-9a-f]{64}$"))' "$RUNNER_TEMP/candidate-metadata/harness.json")"
+            echo "mounted-app-tree-sha256=$mounted_tree" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$CANDIDATE_KIND" = signed-bpy ]; then
+            app_tree="$(jq -er '.diagnosticAppTreeSHA256 | select(test("^[0-9a-f]{64}$"))' "$RUNNER_TEMP/candidate-metadata/harness.json")"
+            echo "diagnostic-app-tree-sha256=$app_tree" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-artifact@v4
         with:
@@ -304,12 +319,15 @@ jobs:
         id: transport_fixture
         env:
           GH_TOKEN: ${{ github.token }}
+          JOURNEY_RUN: ${{ inputs.journey_run_id || inputs.run_id }}
+          IMAGE_APP_TREE: ${{ needs.source.outputs.mounted-app-tree-sha256 }}
           JOURNEY_JOB: ${{ inputs.journey_job_id }}
           JOURNEY_ARTIFACT: ${{ inputs.journey_artifact_id }}
           JOURNEY_DIGEST: ${{ inputs.journey_artifact_sha256 }}
           DMG_DIGEST: ${{ inputs.expected_dmg_sha256 }}
         run: |
           python3 scripts/external-gui/transport_fixture.py --run-id "$CANDIDATE_RUN" \
+            --journey-run-id "$JOURNEY_RUN" --app-tree-sha256 "$IMAGE_APP_TREE" \
             --job-id "$JOURNEY_JOB" --artifact-id "$JOURNEY_ARTIFACT" --artifact-sha256 "$JOURNEY_DIGEST" \
             --source-sha "$CANDIDATE_SOURCE" --dmg-sha256 "$DMG_DIGEST" --output "$RUNNER_TEMP/transport-fixture"
       - uses: actions/upload-artifact@v4
@@ -324,7 +342,7 @@ jobs:
     needs: source
     if: inputs.candidate_kind == 'signed-release'
     runs-on: macrunner
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -339,9 +357,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$CANDIDATE_ARTIFACT/zip" > "$RUNNER_TEMP/candidate.zip"
-          ACTUAL="$(shasum -a 256 "$RUNNER_TEMP/candidate.zip" | cut -d' ' -f1)"
-          [ "$ACTUAL" = "$CANDIDATE_DIGEST" ]
+          python3 scripts/retained_app_test_products.py "$CANDIDATE_ARTIFACT" "$CANDIDATE_DIGEST" "$RUNNER_TEMP/candidate.zip"
           ditto -x -k "$RUNNER_TEMP/candidate.zip" "$RUNNER_TEMP/candidate"
           ditto -x -k "$RUNNER_TEMP/candidate/diagnostic-app.zip" .
           ditto -x -k "$RUNNER_TEMP/candidate/diagnostic-symbols.zip" .
@@ -418,6 +434,7 @@ jobs:
       expected_source_sha: ${{ inputs.source_sha }}
       app_artifact_id: ${{ inputs.artifact_id }}
       app_artifact_sha256: ${{ inputs.artifact_sha256 }}
+      expected_app_tree_sha256: ${{ needs.source.outputs.diagnostic-app-tree-sha256 }}
 
   signed-journey:
     needs: source

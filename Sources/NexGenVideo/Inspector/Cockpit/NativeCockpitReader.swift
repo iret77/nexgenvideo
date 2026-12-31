@@ -123,24 +123,6 @@ enum NativeCockpitReader {
         return value
     }
 
-    /// `read.py` "router": `{tiers:{tier: family or pinned id}, models:{tier: newest discovered id},
-    /// task_classes:{name:{tier, effort}}}`.
-    static func routerJSON(
-        dataRoot: URL? = nil,
-        catalog: AnthropicModelCatalogStore = AnthropicModelCatalogStore()
-    ) throws -> Data {
-        var taskClasses: [String: Any] = [:]
-        for tc in ModelRouter.taskClasses {
-            taskClasses[tc.name] = ["tier": tc.tier, "effort": tc.effort]
-        }
-        let manifest = ModelRouter.manifest(dataRoot: dataRoot)
-        var models: [String: Any] = [:]
-        for (tier, value) in manifest {
-            if let id = catalog.resolveRoute(value).modelID { models[tier] = id }
-        }
-        return try serialize(["tiers": manifest, "models": models, "task_classes": taskClasses])
-    }
-
     // MARK: - Project kinds
 
     /// `read.py` "state": `mcp_server.project_state()` → `ProjectState.model_dump()` (snake_case, no
@@ -403,11 +385,12 @@ enum NativeCockpitReader {
     /// The production plan check: `{project, shot_ids, findings:[{level, code, shot_id, related_shot_ids, message}]}`,
     /// or `{error:"no shotlist", project_dir}` when there is no plan to check yet.
     static func sanityJSON(dataRoot: URL, workflow: HostWorkflowKey? = nil) throws -> Data {
-        guard workflow != nil,
+        guard let workflow,
               let plan = try ProductionPlanPresentation.projectionIfPresent(dataRoot: dataRoot) else {
             return try serialize(["error": "no shotlist", "project_dir": dataRoot.path])
         }
-        return try serialize(sanityDictionary(ProductionPlanAuditV1.report(projection: plan, dataRoot: dataRoot), plan: plan))
+        return try serialize(sanityDictionary(ProductionPlanAuditV1.report(projection: plan, dataRoot: dataRoot,
+            shotListApproved: ApprovedShotList.isCurrent(dataRoot: dataRoot, workflow: workflow)), plan: plan))
     }
 
     static func sanityDictionary(_ report: SanityReport, plan: ProductionPlanProjectionV1) -> [String: Any] {

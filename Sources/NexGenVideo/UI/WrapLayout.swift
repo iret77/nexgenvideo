@@ -132,8 +132,8 @@ enum WrapLayoutGeometry {
             x = finiteSum(x, finiteSum(size.width, safeSpacing))
         }
         centerRow()
-        if trailingLastItem, let availableWidth, width <= availableWidth,
-           rowStart == 0, let lastSize = subviewSizes.last {
+        // The last item keeps its trailing place on whichever row it lands, so it does not move when the text before it wraps.
+        if trailingLastItem, let availableWidth, width <= availableWidth, let lastSize = subviewSizes.last {
             origins[origins.count - 1].x = availableWidth - lastSize.width
             width = availableWidth
         }

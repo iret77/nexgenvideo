@@ -20,7 +20,8 @@ struct ProductionInputRange: Sendable, Equatable {
         if wholeSong {
             return "\(PackSurfaceFormat.mmss(range.timebase.seconds(for: positionTicks))) / \(PackSurfaceFormat.mmss(range.timebase.seconds(for: range.durationTicks)))"
         }
-        return "\(ProductionTimeEntry.seconds(positionTicks, timebase: range.timebase)) / \(ProductionTimeEntry.seconds(range.durationTicks, timebase: range.timebase)) s"
+        // The running position drops its fraction, so it never reads later than the length.
+        return "\(PackSurfaceFormat.mmss(range.timebase.seconds(for: positionTicks).rounded(.down))) / \(PackSurfaceFormat.position(range.timebase.seconds(for: range.durationTicks)))"
     }
 }
 
@@ -72,7 +73,7 @@ struct ProductionInputPreview: View {
     let dataRoot: URL
     let title: String
     var sourceRange: ProductionInputRange?
-    /// The project's whole song reads in m:ss; any other audio is an excerpt and keeps precise seconds.
+    /// The project's whole song reads in m:ss; any other audio is an excerpt and keeps hundredths where its length has them.
     var wholeSong = false
     @State private var image: CGImage?
     @State private var failure: String?

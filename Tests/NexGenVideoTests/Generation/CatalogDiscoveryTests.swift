@@ -260,13 +260,34 @@ struct CatalogDiscoveryTests {
     @MainActor
     @Test("A local app counts as connected only when it answers")
     func localAppStateFollowsItsAnswer() {
-        func state(enabled: Bool, answered: Bool) -> ProviderDiscoveryState {
-            CatalogDiscovery.localAppDiscoveryState(.ace, isEnabled: enabled, answered: answered, modelCount: 0)
+        func state(enabled: Bool, answered: Bool, models: Int = 2, reason: String? = nil) -> ProviderDiscoveryState {
+            CatalogDiscovery.localAppDiscoveryState(.ace, isEnabled: enabled, answered: answered, modelCount: models, emptyReason: reason)
         }
-        #expect(state(enabled: true, answered: true) == .ready(modelCount: 0))
+        #expect(state(enabled: true, answered: true) == .ready(modelCount: 2))
+        #expect(state(enabled: true, answered: true, models: 0, reason: "No usable model.") == .unavailable("No usable model."))
+        #expect(state(enabled: true, answered: true, models: 0) == .unavailable("ACE Studio offers no model this app can run."))
         #expect(state(enabled: true, answered: false)
             == .unavailable("ACE Studio does not answer. Open the app on this Mac, then choose Refresh models."))
         #expect(state(enabled: false, answered: true) == .inactive)
+    }
+
+    @MainActor
+    @Test("A local app switched on during a pass is checked, not disabled")
+    func localAppEnabledDuringAPassIsChecking() {
+        func access(enabled: Bool) -> CatalogDiscovery.ProviderAccess {
+            .init(hasMCPConfig: { _ in enabled }, hasOAuthSignIn: { _ in false }, hasKey: { _ in false })
+        }
+        let catalog = ModelCatalog()
+        catalog.setProviderDiscoveryState(.inactive, for: .ace)
+        CatalogDiscovery.showQueuedLocalApps(in: catalog, access: access(enabled: false))
+        #expect(catalog.providerDiscovery[.ace] == .inactive)
+        CatalogDiscovery.showQueuedLocalApps(in: catalog, access: access(enabled: true))
+        #expect(catalog.providerDiscovery[.ace] == .checking)
+        catalog.setProviderDiscoveryState(.ready(modelCount: 2), for: .ace)
+        CatalogDiscovery.showQueuedLocalApps(in: catalog, access: access(enabled: true))
+        #expect(catalog.providerDiscovery[.ace] == .ready(modelCount: 2))
+        // The running pass asked before the switch; its answer must not turn the app off again.
+        #expect(CatalogDiscovery.localAppDiscoveryState(.ace, isEnabled: false, enabledMeanwhile: true, answered: true, modelCount: 0) == .checking)
     }
 
     @Test("A background revalidation keeps verified providers usable; first and forced passes fail closed")

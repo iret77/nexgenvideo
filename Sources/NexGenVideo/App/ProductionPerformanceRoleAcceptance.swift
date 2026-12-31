@@ -110,7 +110,7 @@ enum ProductionPerformanceRoleAcceptance {
         let negatives = try await refusalCases(plan: plan, context: context)
         let projection = try await ProductionPlanningAcceptanceFixture.promoteImported(in: context, musicvideoPlan: plan)
         try await ProductionV2PlanningAcceptance.selectPhase("shotlist", context: context, driver: driver)
-        try await inspect(plan, voice: voice, driver: driver)
+        try await inspect(plan, voice: voice, context: context, driver: driver)
         let root = context.dataRoot
         let bound = try await Task.detached { () throws -> (MusicvideoProductionExtensionV2, Data, Data, Data, Data, Data) in
             let value = try MusicvideoProductionExtensionStoreV2.requireCurrent(projection: projection, dataRoot: root)
@@ -180,7 +180,7 @@ enum ProductionPerformanceRoleAcceptance {
             dataRoot: reopenedRoot, executor: generation.executor(editor: flow.editor))
         try await reopenedDriver.click("editor.workspace.production", in: reopenedWindow, enabled: false)
         try await ProductionV2PlanningAcceptance.selectPhase("shotlist", context: reopenedContext, driver: reopenedDriver)
-        try await inspect(plan, voice: voice, driver: reopenedDriver)
+        try await inspect(plan, voice: voice, context: reopenedContext, driver: reopenedDriver)
         try await ProductionBibleEntityAcceptance.requireReopened(editor: flow.editor, output: output)
         let result: [String: Any] = ["schema": "nexgenvideo/performance-role-native-evidence/1", "status": "source-only-pending",
             "scope": "technical-dialogue-binding-only", "viewport": viewport, "performedSongClaim": false, "lipQualityClaim": false, "liveProviderClaim": false,
@@ -282,13 +282,15 @@ enum ProductionPerformanceRoleAcceptance {
         return evidence
     }
 
-    private static func inspect(_ plan: MusicvideoProductionPlanDraftV1, voice: PerformanceVoiceEvidence, driver: ProductionVisualSourcesDriver) async throws {
+    private static func inspect(_ plan: MusicvideoProductionPlanDraftV1, voice: PerformanceVoiceEvidence,
+                                context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver) async throws {
         guard plan.performanceSegments.count == 1, let segment = plan.performanceSegments.first,
               segment.id == segmentID, segment.mouthOwnership.count == 1 else { throw failed("The actual role inspection has no unique declared segment and mouth owner.") }
         let window = driver.window
         let voiceID = voice.identifier
         let performer = "production.musicvideo.performers." + segmentID
         try await driver.wait("canonical music plan loaded") { driver.state("production.musicvideo.review", in: window) == true }
+        try await inspectArc(plan.visualArc, context: context, driver: driver)
         try await ProductionNativeDisclosureAcceptance.toggle("production.musicvideo.performance.open", content: performer, expanded: true, driver: driver, in: window)
         try await ProductionNativeReadingAcceptance.read(performer, expected: "Reference performer", driver: driver)
         try await ProductionNativeReadingAcceptance.read("production.musicvideo.voices." + segmentID,
@@ -308,6 +310,27 @@ enum ProductionPerformanceRoleAcceptance {
         try driver.record("native technical role bindings inspected", fields: ["segmentID": segmentID,
             "performerIDs": segment.performerIDs, "audibleVoiceIDs": segment.audibleVoiceIDs,
             "mouthText": expectedMouth, "coverageText": expectedCoverage, "performedSongClaim": false])
+    }
+
+    /// The concept's More, a song section's Details and the picture of one of its shots, each opened by a click.
+    private static func inspectArc(_ arc: MusicVisualArcDraftV1, context: ProductionPlanningAcceptanceFixture.Context,
+                                   driver: ProductionVisualSourcesDriver) async throws {
+        let window = driver.window, root = context.dataRoot
+        guard let motif = arc.motifs.first, let section = arc.sections.first(where: { !$0.shotIDs.isEmpty }),
+              let shotID = section.shotIDs.first, let home = context.editor.workingRoot else {
+            throw failed("The Music Video plan has no motif, song section or shot to open.")
+        }
+        let board = try await Task.detached { try PlanningWriterIO.sketchedStoryboard(dataRoot: root) }.value
+        try await ProductionShotPictureAcceptance.inspect(control: "production.musicvideo.shot." + section.sectionID + "." + shotID,
+            shotID: shotID, board: board, home: home, dataRoot: root, driver: driver, in: window)
+        let description = "production.musicvideo.motif." + motif.id
+        try await ProductionNativeDisclosureAcceptance.toggle("production.musicvideo.arc.open", content: description,
+            expanded: true, driver: driver, in: window)
+        try await ProductionNativeReadingAcceptance.read(description, expected: motif.description, driver: driver)
+        let function = "production.musicvideo.function." + section.sectionID
+        try await ProductionNativeDisclosureAcceptance.toggle("production.musicvideo.section." + section.sectionID + ".open",
+            content: function, expanded: true, driver: driver, in: window)
+        try await ProductionNativeReadingAcceptance.read(function, expected: section.musicalFunction, driver: driver)
     }
 
     /// Minutes and seconds of the bounded eight-second source, with hundredths between whole seconds.

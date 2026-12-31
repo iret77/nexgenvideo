@@ -17,8 +17,9 @@ struct ProductionFramesFixture {
     var root: URL { context.dataRoot }
     var home: URL { FrameInventory.projectHome(of: root) }
 
-    static func make() async throws -> Self {
-        let original = try await Planning.makePromotion(presentation: .editorSession)
+    /// The default pin audits an image before it is recorded; 3.8.2 audits recorded stills only.
+    static func make(knowledge: ProductionKnowledgeRevisionV1 = .v3_6_0) async throws -> Self {
+        let original = try await Planning.makePromotion(presentation: .editorSession, knowledge: knowledge)
         let catalog = ModelCatalog()
         catalog.load(entries: ModelCatalog.launchEntries)
         let activation = ProviderActivation(active: [.init(provider: .fal, transport: .api)])

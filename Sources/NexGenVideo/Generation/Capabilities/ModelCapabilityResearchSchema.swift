@@ -228,7 +228,7 @@ enum ModelCapabilityResearchSourceAuthority {
         "runway-gen-image": ["runwayml.com"],
         "runway-gwm": ["runwayml.com"],
         "seed-audio": ["seed.bytedance.com"],
-        "seedance": ["seed.bytedance.com"],
+        "seedance": ["seed.bytedance.com", "byteplus.com"],
         "seedream": ["seed.bytedance.com"],
         "stable-diffusion": ["platform.stability.ai"],
         "veo": [

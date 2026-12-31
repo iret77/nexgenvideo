@@ -14,7 +14,7 @@ import wave
 import yaml
 
 from production_performance_role_evidence import validate, wav16
-from test_production_bible_entity_evidence import fixture as bible_fixture, put
+from test_production_bible_entity_evidence import fixture as bible_fixture, put, viewer_return
 
 
 def wave_bytes(values, rate=22050):
@@ -58,9 +58,11 @@ def fixture(root, analysis_rate=22050):
                    channels=1, output=dict(sha256=digest(source_bytes)), byteCount=len(source_bytes))
     put(root, "performance-role-audio-receipt.json", receipt)
     receipt_sha = digest((root / "performance-role-audio-receipt.json").read_bytes())
+    arc = dict(motifs=[dict(id="light-and-shape", description="Coloured shapes.")], sections=[dict(section_id="section-0",
+        musical_function="Carry the first verse.", shot_ids=["shot1", "shot2"])])
     extension = dict(schema="musicvideo-production/v2", header=dict(projectID="project", revision=1), track=dict(path="audio/role-source.wav", sha256=voice["sourceSHA256"]),
                      performanceSegments=[dict(draft=segment, segment_sha256=digest(source_bytes), segment_byte_count=len(source_bytes), exported_sample_count=len(source), source_track_sha256=digest(source_bytes))], performanceReceipts=[dict(sha256=receipt_sha)],
-                     finalMix={}, visualArc={}, coverage=coverage)
+                     finalMix={}, visualArc=arc, coverage=coverage)
     analysis = dict(sections=[dict(index=0)])
     if analysis_rate is not None:
         analysis["sample_rate"] = analysis_rate
@@ -91,13 +93,17 @@ def fixture(root, analysis_rate=22050):
              "production.musicvideo.voices.native-spoken-owner": "installed.voice",
              "production.musicvideo.purpose.native-spoken-owner": "Shot 1, Shot 2 · Dialogue / scene audio",
              "production.musicvideo.mouth.native-spoken-owner.0": mouth,
-             "production.musicvideo.coverage.native-spoken-coverage.spoken-owner": coverage_text}
+             "production.musicvideo.coverage.native-spoken-coverage.spoken-owner": coverage_text,
+             "production.musicvideo.motif.light-and-shape": "Coloured shapes.",
+             "production.musicvideo.function.section-0": "Carry the first verse."}
     reopened = dict(interactions=[dict(kind="verified-state", label="actual technical role project reopened",
         evidence=dict(projectKey=package_key, extensionSHA256=extension_sha))], screenshots=[])
     for index, item in enumerate((native, reopened)):
         item["interactions"] += [dict(kind="verified-state", label="native technical role bindings inspected", evidence=inspected)]
         item["interactions"] += [dict(kind="verified-state", label="native disclosure pointer", evidence=dict(id=value)) for value in
-                                 ("production.musicvideo.performance.open", "production.musicvideo.coverage.open")]
+                                 ("production.musicvideo.performance.open", "production.musicvideo.coverage.open",
+                                  "production.musicvideo.arc.open", "production.musicvideo.section.section-0.open")]
+        item["interactions"].append(viewer_return("production.musicvideo.shot.section-0.shot1", "3" * 64))
         item["interactions"] += [dict(kind="verified-state", label="complete compiled direction inspected",
             evidence=dict(id=identifier, textSHA256=digest(value.encode()), height=100, coveredHeight=100)) for identifier, value in texts.items()]
         image = ("fixture-before" if index == 0 else "fixture-reopened") + "-role-and-coverage-visible.png"
@@ -108,7 +114,7 @@ def fixture(root, analysis_rate=22050):
     negatives = []
     for case in ("foreign-performer", "unowned-voice", "missing-coverage-role"):
         declared = dict(segment, sample_rate=22050, source_end_sample=len(source) * 22050 // 48000)
-        proposal = json.loads(json.dumps(dict(performance_segments=[declared], final_mix={}, visual_arc={}, coverage=coverage)))
+        proposal = json.loads(json.dumps(dict(performance_segments=[declared], final_mix={}, visual_arc=arc, coverage=coverage)))
         if case == "foreign-performer":
             proposal["performance_segments"][0]["performer_ids"] = ["missing-native-performer"]
             proposal["performance_segments"][0]["mouth_ownership"][0]["performer_id"] = "missing-native-performer"
@@ -179,6 +185,21 @@ class RoleEvidenceTests(unittest.TestCase):
             put(root, "performance-role-evidence.json", evidence)
             with self.assertRaisesRegex(ValueError, "distinct actual reopen"):
                 validate(root)
+
+    def test_more_details_and_a_shot_picture_are_opened(self):
+        for kind, name, match in (("id", "production.musicvideo.arc.open", "disclosure"),
+                                  ("id", "production.musicvideo.section.section-0.open", "disclosure"),
+                                  ("control", "production.musicvideo.shot.section-0.shot1", "shot picture"),
+                                  ("id", "production.musicvideo.function.section-0", "visible role reading")):
+            with self.subTest(name), TemporaryDirectory() as temp:
+                root = Path(temp); fixture(root)
+                evidence = json.loads((root / "performance-role-evidence.json").read_bytes())
+                record = evidence["native"]
+                record["interactions"] = [row for row in record["interactions"] if row.get("evidence", {}).get(kind) != name]
+                put(root, record["progress"], dict(**record, failure=None))
+                put(root, "performance-role-evidence.json", evidence)
+                with self.assertRaisesRegex(ValueError, match):
+                    validate(root)
 
     def test_reopen_observation_must_precede_fresh_inspection(self):
         with TemporaryDirectory() as temp:

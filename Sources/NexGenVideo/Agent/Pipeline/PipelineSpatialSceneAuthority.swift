@@ -206,14 +206,29 @@ final class PipelineSpatialSceneAuthority: SpatialSceneAuthority {
             return stamps
         }
 
-        /// With `excluding`, the paths at and below that directory are not compared; every other fenced path still is.
-        func requireUnchanged(excluding excluded: URL? = nil) throws {
-            let prefix = excluded.map { $0.standardizedFileURL.path }
+        /// The caller's own `owned` directories may change; their parents must stay the same directory with the same other entries.
+        func requireUnchanged(exceptOwned owned: [URL] = []) throws {
+            let ownedPaths = owned.map { $0.standardizedFileURL.path }
+            let parents = Set(owned.map { $0.standardizedFileURL.deletingLastPathComponent().path })
             for (path, expected) in paths {
                 try Task.checkCancellation()
-                if let prefix, path.path == prefix || path.path.hasPrefix(prefix + "/") { continue }
+                if ownedPaths.contains(where: { path.path == $0 || path.path.hasPrefix($0 + "/") }) { continue }
+                if parents.contains(path.path) {
+                    try requireSameEntries(of: path, expected: expected, ownedPaths: ownedPaths)
+                    continue
+                }
                 guard try Self.stamp(path, identityOnly: expected.identityOnly) == expected else { throw SpatialSceneError.changed }
             }
+        }
+
+        private func requireSameEntries(of directory: URL, expected: Stamp, ownedPaths: [String]) throws {
+            let current = try Self.stamp(directory)
+            guard current.values.count == expected.values.count, current.values.count > 5,
+                  [0, 1, 3, 5].allSatisfy({ current.values[$0] == expected.values[$0] }) else { throw SpatialSceneError.changed }
+            let ownedNames = Set(ownedPaths.map { ($0 as NSString).lastPathComponent })
+            let before = Set(paths.keys.filter { $0.deletingLastPathComponent().path == directory.path }.map(\.lastPathComponent))
+            let now = Set(try FileManager.default.contentsOfDirectory(atPath: directory.path))
+            guard now.subtracting(ownedNames) == before.subtracting(ownedNames) else { throw SpatialSceneError.changed }
         }
 
         func requireCanonicalRootsUnchanged() throws {

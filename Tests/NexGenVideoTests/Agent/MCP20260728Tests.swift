@@ -1,4 +1,5 @@
 import Foundation
+import MCP
 import Testing
 
 @testable import NexGenVideo
@@ -237,10 +238,30 @@ struct MCP20260728Tests {
     }
 
     @Test("wire bridging never narrows an out-of-range JSON number")
-    func outOfRangeWireNumberStaysDouble() {
-        let value = MCP20260728.WireValue.fromAny(
+    func outOfRangeWireNumberStaysDouble() throws {
+        let value = try MCP20260728.WireValue.fromAny(
             NSNumber(value: Double(Int.max))
         )
         #expect(value == .double(Double(Int.max)))
+    }
+
+    @Test("wire bridging keeps raw numbers exact and refuses what JSON cannot hold")
+    func wireNumbersAreExactOrRefused() throws {
+        let numbers: [(NSNumber, Int)] = [
+            (NSNumber(value: 0), 0), (NSNumber(value: 1), 1),
+            (NSNumber(value: Int32.max), Int(Int32.max)),
+            (NSNumber(value: Int64.min), Int.min), (NSNumber(value: Int64.max), Int.max),
+        ]
+        for (number, expected) in numbers {
+            #expect(try MCP20260728.WireValue.fromAny(["minimum": number]) == .object(["minimum": .int(expected)]))
+        }
+        #expect(try MCP20260728.WireValue.fromAny([true, NSNumber(value: false), NSNull(), 0.5] as [Any])
+            == .array([.bool(true), .bool(false), .null, .double(0.5)]))
+        for refused in [NSNumber(value: UInt64.max), NSNumber(value: Double.infinity), Date(),
+                        Value.double(.infinity), Value.object(["limits": .array([.double(.nan)])])] as [Any] {
+            #expect(throws: MCP20260728.WireValue.ConversionError.self) {
+                try MCP20260728.WireValue.fromAny(["minimum": refused])
+            }
+        }
     }
 }

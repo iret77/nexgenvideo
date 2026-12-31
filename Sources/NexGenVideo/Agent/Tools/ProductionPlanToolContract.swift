@@ -26,6 +26,7 @@ enum ProductionPlanToolContract {
         "proposal": object([
             "expectedDraftFingerprint": hash, "expectedAssetGraphFingerprint": hash,
             "musicvideoPlan": PipelineArtifactWriteContract.musicvideoProductionPlan,
+            "sceneContinuity": sceneContinuity,
             "shots": array(object([
                 "execution": execution,
                 "nativeDurationTicks": described(positiveInteger, "Length to order for this shot's video. Omit it and generation_requirement.duration and the host sets both with the extra footage the Brief asks for."),
@@ -44,6 +45,37 @@ enum ProductionPlanToolContract {
             ], required: ["execution", "sourceInTicks", "referenceDemands"]), minimum: 1),
         ], required: ["expectedDraftFingerprint", "expectedAssetGraphFingerprint", "shots"]),
     ], required: ["origin", "proposal"]) }
+
+    static var sceneContinuity: [String: Any] {
+        let extras = object(["count": positiveInteger, "place": text, "activity": text], required: ["count", "place", "activity"])
+        let fixedSide = object([
+            "subject_id": described(text, "Bible ID of the subject."),
+            "detail": described(text, "The detail alone, for example the shoulder strap."),
+            "side": described(enumeration(SceneFixedSideV1.BodySide.allCases.map(\.rawValue)), "The subject's own left or right, never a side of the frame."),
+        ], required: ["subject_id", "detail", "side"])
+        let line = object([
+            "shot_id": text, "framing_size": enumeration(SceneFramingSizeV1.allCases.map(\.rawValue)),
+            "camera_position": described(text, "Where the camera stands on the ground plan and what it looks toward."),
+            "background": described(text, "What is behind the subject in this view."),
+            "extras": described(array(extras), "Visible background people; empty when there are none."),
+            "fixed_sides": array(fixedSide),
+        ], required: ["shot_id", "framing_size", "camera_position", "background", "extras", "fixed_sides"])
+        let scene = object([
+            "scene_id": text,
+            "ground_plan": described(text, "The place in words: landmarks, props, light sources, access, camera axis and routes."),
+            "time_and_light": described(text, "Time of day, weather, key light and its direction."),
+            "shots": described(array(line, minimum: 1), "One line per shot of the scene, in shot order."),
+        ], required: ["scene_id", "ground_plan", "time_and_light", "shots"])
+        let boundary = object([
+            "outgoing_shot_id": text, "incoming_shot_id": text,
+            "kind": described(enumeration(SceneBoundaryV1.Kind.allCases.map(\.rawValue)), "continuation only where Shot Planning chains the shots."),
+            "changes_camera_angle": described(boolean, "True when the camera moves about 30° or more around the subject, or to another place."),
+            "handover": described(text, "What carries over and which phase of the action resumes."),
+            "directed_exception": described(text, "Only for a jump cut the director ordered at exactly this cut: the director's words. The Shot List shows it as a jump cut and its approval grants it. Omit it otherwise."),
+        ], required: ["outgoing_shot_id", "incoming_shot_id", "kind", "changes_camera_angle", "handover"])
+        return described(object(["scenes": array(scene), "boundaries": array(boundary)], required: ["scenes", "boundaries"]),
+            "Production knowledge 3.8.2 only: one continuity plan per scene with generated or AI-enhanced shots, and one boundary for every pair of neighbouring shots.")
+    }
 
     private static var state: [String: Any] { object([
         "summary": text, "entity_state_ids": strings, "spatial_state": text,

@@ -29,7 +29,7 @@ final class AgentReviewChildRuntime: AgentReviewChildRuntimeDriving {
         switch request.backend {
         case .anthropicAPI:
             guard var client = apiClient, client.model.id == request.modelID else {
-                throw ToolError("The review model differs from the selected Anthropic model.")
+                throw ToolError("The approved review model is not available. Check the Anthropic key or prepare a new review.")
             }
             let control = AgentReviewChildStreamControl { [weak self] bytes in
                 guard let self else { throw CancellationError() }

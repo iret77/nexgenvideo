@@ -95,7 +95,7 @@ struct AgentLiveStatusView: View {
     @ViewBuilder
     private var actions: some View {
         if let onOpenPipeline {
-            Button("Open Production", action: onOpenPipeline)
+            Button("Open Production", systemImage: "arrow.right", action: onOpenPipeline)
                 .buttonStyle(.capsule(.secondary, size: .small))
                 .reviewAcceptanceProbe("agent.open-production")
         }

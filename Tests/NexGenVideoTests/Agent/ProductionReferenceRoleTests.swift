@@ -135,8 +135,8 @@ struct ProductionReferenceRoleTests {
         #expect(submitted.productionRouting != nil)
         var earlier = submitted
         earlier.resolution = "480p"
-        try TakeRepairPlan.validateChange(from: earlier, to: submitted, operation: .reroll)
-        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: submitted, to: earlier, operation: .reroll) }
+        try TakeRepairPlan.validateChange(from: earlier, to: submitted, operation: .reroll, revision: .v3_6_0)
+        #expect(throws: (any Error).self) { try TakeRepairPlan.validateChange(from: submitted, to: earlier, operation: .reroll, revision: .v3_6_0) }
     }
 
     private func approveUpToRender(in context: ProductionPlanningAcceptanceFixture.Context) async throws {
@@ -293,7 +293,8 @@ struct ProductionReferenceRoleTests {
                 referenceDemands: demands, selectedModelID: modelID, selectedOffering: candidate.candidate.capabilities.offering)
         }
         let proposal = PipelineProductionPlanWriter.Proposal(expectedDraftFingerprint: prepared.draft.sha256,
-            expectedAssetGraphFingerprint: prepared.graph.sha256, shots: shots)
+            expectedAssetGraphFingerprint: prepared.graph.sha256, shots: shots,
+            sceneContinuity: try Planning.sceneContinuity(in: project.context))
         return ["origin": "agentProposal", "proposal": try Planning.object(proposal)]
     }
 }

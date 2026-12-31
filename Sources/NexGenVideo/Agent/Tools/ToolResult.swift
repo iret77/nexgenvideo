@@ -34,6 +34,21 @@ struct ToolResult: Sendable {
         )
     }
 
+    /// Checks on a raw prompt that no machine can decide; a compiled one returns them from compile_prompt.
+    func adding(readingTasks tasks: [String]) -> ToolResult {
+        guard !isError, !tasks.isEmpty else { return self }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard let data = try? encoder.encode(OpenChecks(readingTasks: tasks)) else { return .error("Failed to encode the open checks of the raw prompt.") }
+        return ToolResult(content: content + [.text(String(decoding: data, as: UTF8.self))], isError: false, turnDisposition: turnDisposition)
+    }
+
+    /// The same key as in the answer of compile_prompt.
+    private struct OpenChecks: Encodable {
+        let note = "Read the raw prompt against each of readingTasks. When one does not hold, tell the user and correct the prompt."
+        let readingTasks: [String]
+    }
+
     static func suspended(_ text: String) -> ToolResult {
         ToolResult(
             content: [.text(text)],

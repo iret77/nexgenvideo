@@ -14,8 +14,10 @@ enum ProductionImageViewerAcceptance {
         let dockWasVisible = driver.shown("production.dock", in: window)
         // The grid position Back must restore is read only once the tile and its clipping scroll stopped moving.
         try await driver.waitForPresentation(of: window, control: control)
-        let scroll = probe(control, window)?.enclosingScrollView
-        let before = scroll?.contentView.bounds.origin
+        guard let scroll = probe(control, window)?.enclosingScrollView else {
+            throw GateBlocked("The image's grid has no scroll view, so Back cannot be held to its position: " + control)
+        }
+        let before = scroll.contentView.bounds.origin
         try await driver.click(control, in: window)
         try await driver.wait("image rendered on the visible surface") {
             driver.state("production.image.rendered", in: window) == true
@@ -27,7 +29,8 @@ enum ProductionImageViewerAcceptance {
             (try? measure(window: window, bitmap: bitmap, oneToOne: false)) != nil
         }
         let fit = try measure(window: window, bitmap: bitmap, oneToOne: false)
-        if dockWasVisible { try driver.visible(["production.dock"], in: window) }
+        // Both in one call: the image and the dock must be whole and must not overlap.
+        if dockWasVisible { try driver.visible(["production.image.rendered", "production.dock"], in: window) }
         try driver.capture(captureLabel, target: window)
         if checkPixels {
             try driver.pressKey(18, characters: "1", modifiers: .command, in: window)
@@ -37,6 +40,7 @@ enum ProductionImageViewerAcceptance {
             let actual = try measure(window: window, bitmap: bitmap, oneToOne: true)
             try driver.record("image viewer one-to-one pixels", fields: actual)
             try driver.capture("large-image-actual-pixels", target: window)
+            try await requireSpokenControls(driver: driver, in: window)
             try driver.pressKey(29, characters: "0", modifiers: .command, in: window)
             try await driver.wait("Command zero restores fitted pixels") { (try? measure(window: window, bitmap: bitmap, oneToOne: false)) != nil }
         }
@@ -44,11 +48,44 @@ enum ProductionImageViewerAcceptance {
         try await driver.wait("Back restores the same grid and scroll") {
             guard driver.state("production.image.rendered", in: window) != true,
                   driver.shown(control, in: window) else { return false }
-            guard let before, let after = scroll?.contentView.bounds.origin else { return true }
+            let after = scroll.contentView.bounds.origin
             return abs(before.x - after.x) <= 1 && abs(before.y - after.y) <= 1
         }
         try driver.record("image viewer real click and return", fields: ["control": control, "assetID": image.id,
             "sourceSHA256": FileDigest.sha256(of: source), "fit": fit, "scrollRestored": true])
+    }
+
+    /// A glyph button names itself only to an assistive client, so its spoken label is read through public accessibility.
+    static func requireSpokenControls(driver: ProductionVisualSourcesDriver, in window: NSWindow) async throws {
+        let controls: [(ImageViewerControl, String)] = [(.previous, "production.image.previous"), (.next, "production.image.next"),
+            (.fit, "production.image.fit"), (.actualSize, "production.image.actual")]
+        let deadline = ProcessInfo.processInfo.systemUptime + 10 * NativeAcceptancePatience.factor
+        var spoken: [String: [String]] = [:]
+        repeat {
+            try Task.checkCancellation()
+            if let snapshot = await driver.publicAccessibility(of: window).snapshot, NativeButtonAccessibility.qualified(snapshot) {
+                spoken = Dictionary(uniqueKeysWithValues: controls.map { ($0.1, labels(of: $0.1, in: snapshot, driver: driver, window: window)) })
+                if controls.allSatisfy({ spoken[$0.1] == [$0.0.title] }) {
+                    try driver.record("image viewer spoken controls", fields: spoken)
+                    return
+                }
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        } while ProcessInfo.processInfo.systemUptime < deadline
+        try? driver.observe("image viewer spoken controls at timeout", fields: spoken)
+        throw GateBlocked("The image viewer's buttons do not name themselves to assistive clients.")
+    }
+
+    /// The names of the buttons public accessibility reports inside a control's probe.
+    static func labels(of control: String, in snapshot: NativeButtonAccessibility.Snapshot,
+                       driver: ProductionVisualSourcesDriver, window: NSWindow) -> [String] {
+        guard let screen = NSScreen.screens.first else { return [] }
+        return snapshot.nodes.compactMap { node in
+            guard node.role == kAXButtonRole, let frame = node.frame, frame.valid else { return nil }
+            let rect = NSRect(x: frame.x, y: screen.frame.maxY - frame.y - frame.height, width: frame.width, height: frame.height)
+            guard driver.probeFraction(ofScreenRect: rect, control, in: window) != nil else { return nil }
+            return [node.label, node.title].compactMap { $0 }.first { !$0.isEmpty } ?? ""
+        }
     }
 
     static func measure(window: NSWindow, bitmap: NSBitmapImageRep, oneToOne: Bool) throws -> [String: Any] {

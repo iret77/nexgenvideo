@@ -93,7 +93,7 @@ struct GenerationRouteDeclarationTests {
         #expect(payload.routeReceipt.state == .fromReference)
         let slate = try #require(try GenerationPackageV1.renderSlate(
             payload: payload, parameters: params, projectTitle: "Lightcat", modelName: "Seedance 2.5",
-            facts: GenerationRenderSlateTests.facts, canonDraft: false, authorship: .agent
+            facts: GenerationRenderSlateTests.facts, canonDraft: false, authorship: .agent, revision: .v3_6_0
         ))
         let declaration = try GenerationRouteDeclaration(receipt: payload.routeReceipt, modelName: "Seedance 2.5",
                                                          operation: payload.operation, knowledge: knowledge())
@@ -112,7 +112,7 @@ struct GenerationRouteDeclarationTests {
         #expect(checked.routeReceipt.state == .liveChecked)
         let live = try #require(try GenerationPackageV1.renderSlate(
             payload: checked, parameters: checkedParams, projectTitle: "Lightcat", modelName: "Seedance 2.5",
-            facts: GenerationRenderSlateTests.facts, canonDraft: false, authorship: .agent
+            facts: GenerationRenderSlateTests.facts, canonDraft: false, authorship: .agent, revision: .v3_6_0
         ))
         #expect(live.runIn == "FAL-API@2026-12-11 · fal.ai → API → \(target.endpoint) → Seedance 2.5 · generate_video"
             + " → model_catalog fixture://catalog @ 2026-12-11T01:02:03Z · live-checked 2026-12-11")

@@ -660,6 +660,7 @@ enum AppTheme {
         static let thumbnailMedium: Double = 110
         static let thumbnailLarge: Double = 150
         static let thumbnailXlarge: Double = 200
+        static let thumbnailAspect: CGFloat = 16.0 / 9.0
         static let contextRowHeight: CGFloat = IconSize.md
     }
 

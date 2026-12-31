@@ -94,6 +94,9 @@ struct PhaseDockCurrentPhaseView: View {
     var versionedLabel: String? = nil
     var postponed = false
     var sendBlockReason: String? = nil
+    /// The note just cancelled; its opening action takes the keyboard focus back.
+    var returningNote: DecisionNoteDraft? = nil
+    @FocusState private var noteFocused: Bool
     @Environment(\.projectPalette) private var palette
 
     static let workingMessage = "Approval is available when the AI finishes."
@@ -168,6 +171,12 @@ struct PhaseDockCurrentPhaseView: View {
             Button(stable.artifact == .missing || stable.artifact.diagnostic != nil ? "Add direction…" : "Request changes…",
                    action: stable.artifact == .missing || stable.artifact.diagnostic != nil ? addDirection : requestChanges)
                 .disabled(layout.settling || !controlsReady || sendBlockReason != nil)
+                .focused($noteFocused)
+                .onAppear {
+                    guard let returningNote else { return }
+                    returningNote.returnsFocus = false
+                    noteFocused = true
+                }
                 .reviewAcceptanceProbe(stable.artifact == .missing || stable.artifact.diagnostic != nil ? "production.direction" : "production.changes", state: !layout.settling && controlsReady && sendBlockReason == nil)
         } else {
             // No result yet: keep the actions' space without offering one.
@@ -291,7 +300,7 @@ struct PhaseApproveButton: View {
     let action: () -> Void
 
     /// The decision bar's Approve names the phase; the dock reserves this width in every state.
-    static func decisionTitle(_ phase: String) -> String { "Approve \(PhaseDisplay.label(phase))" }
+    static func decisionTitle(_ phase: String) -> String { String(localized: "Approve \(PhaseDisplay.label(phase))") }
 
     var body: some View {
         Group {

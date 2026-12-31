@@ -51,7 +51,7 @@ def _validate(directory):
         raise ValueError("The actual native driver evidence differs from its summary")
     clicks = Counter(row.get("id") for row in interactions if row.get("kind") == "pointer")
     pattern_id = result["patternID"]
-    for action in ("production.pattern.details." + pattern_id,
+    for action in ("production.pattern.options", "production.pattern.details." + pattern_id,
                    "production.pattern.choose." + pattern_id, "production.pattern.none"):
         if clicks[action] < 1:
             raise ValueError("Missing actual native pointer action: " + action)
@@ -251,6 +251,9 @@ def _validate(directory):
     if not stages[0] < index("pattern visible provider values") < choose_position \
             or not stages[0] < index("pattern visible signature basis") < choose_position:
         raise ValueError("The rendered pattern observations are not before the actual choice")
+    for action in ("production.pattern.options", "production.pattern.details." + pattern_id):
+        if not any(row.get("kind") == "pointer" and row.get("id") == action for row in interactions[:index("pattern visible provider values")]):
+            raise ValueError("The compared values were observed before their section was opened: " + action)
     if deliberate:
         reason_positions = [i for i, row in enumerate(interactions) if row.get("kind") == "text"
                             and row.get("field", {}).get("id") == "production.pattern.reason"]
@@ -261,6 +264,9 @@ def _validate(directory):
         if len(reason_positions) != 1 or len(acknowledge_positions) != 1 or len(confirm_positions) != 1 \
                 or not choose_position < reason_positions[0] < acknowledge_positions[0] < confirm_positions[0] < stages[1]:
             raise ValueError("Deliberate warning decisions are outside the actual choose/save interval")
+        if states["pattern visible warnings"] != {"patternID": pattern_id, "warnings": warnings} \
+                or not choose_position < index("pattern visible warnings") < confirm_positions[0]:
+            raise ValueError("The warnings were not visible before the deliberate choice was confirmed")
 
     screenshots = evidence["screenshots"]
     for suffix in ("comparison", "signature", "excluded", "included", "selected", "undo", "redo", "optional-no-pattern"):

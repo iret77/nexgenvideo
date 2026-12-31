@@ -268,12 +268,14 @@ enum StoryPictureSurface {
     }
 
     static func namesBlank(_ text: String) -> Bool {
-        StoryNameMatcher.containsAny(of: blanks, in: text) || matches(unlettered, text)
+        let rest = withoutDenials(text)
+        return StoryNameMatcher.containsAny(of: blanks, in: rest) || matches(unlettered, rest)
     }
 
     /// Stronger than `namesBlank`: "the empty street" says nothing about the signs in it.
     static func saysUnlettered(_ text: String) -> Bool {
-        [unlettered, unnamed, blankSign, signIsBlank].contains { matches($0, text) }
+        let rest = withoutDenials(text)
+        return [unlettered, unnamed, blankSign, signIsBlank].contains { matches($0, rest) }
     }
 
     private static let surfaces: Set<String> = ["canvas", "easel", "painting", "picture", "drawing", "poster", "photo", "photograph", "portrait",
@@ -308,6 +310,15 @@ enum StoryPictureSurface {
     private static let signIsBlank = "\\b" + sign + "\\s+(?:[^.;,!?]*?\\b(?:is|are|was|were|stays?|remains?|hangs?|left|ist|sind|war|waren|bleibt|bleiben)\\s+"
         + "(?:\\w+\\s+)?)?" + bare + "\\b"
     private static let textSigns = "(?:laden|stra(?:ß|ss)en|verkehrs|orts|wirtshaus|namens|hinweis|firmen|t(?:ü|ue)r|reklame|werbe)schild(?:er|es)?\\b"
+
+    /// "The letter is not empty" says the opposite of blank.
+    private static let deniedBlank = "\\b(?:not|never|\\w+n['’]t|nicht|nie|niemals|kein(?:e|en|em|er|es)?)\\s+"
+        + "(?:(?:an?|the|quite|completely|totally|entirely|just|really|mehr|ganz|v(?:ö|oe)llig|wirklich)\\s+){0,2}"
+        + "(?:blank|empty|bare|unpainted|leere?[nrs]?|unbemalte?[nrs]?)\\b"
+
+    private static func withoutDenials(_ text: String) -> String {
+        text.replacingOccurrences(of: deniedBlank, with: ",", options: [.regularExpression, .caseInsensitive])
+    }
 
     private static func matches(_ pattern: String, _ text: String) -> Bool {
         text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil

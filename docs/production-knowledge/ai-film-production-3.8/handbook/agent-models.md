@@ -1,0 +1,144 @@
+<!-- NGV entry: agent-models-133089c76cc8; source lines 1-6; contract: agent-evaluation -->
+# Agent Models: Which Model Runs This Skill Well
+
+**Contents** · Measured runs and loading discipline · continuity · first spend and fal handoff · direction and revision · published examples · still review · Seedance 2.6 draft route · production decisions · choosing a lead or batch agent · cold-test protocol.
+
+Tags and confidence labels: legend in sources.md. Read this file when the director asks which model to run a session on, or before skill work is handed to a subagent or a batch run. Everything in the table is first-party measurement [PP 2026-09-18, 2026-10-08 and 2026-12-09, registry entries in sources.md]: a fresh agent got only the task and the instruction to read SKILL.md first and then what the loading map names; it was judged on the delivery and on the files it actually opened. One to four runs per cell — the Fable and GPT rows on the condensed SKILL.md of 2026-09-18, the Sonnet and Haiku rows once per cell on the revision of 2026-10-08 (the v3.5 text plus the renderability contents block), the Opus row and the intake column of the three Claude rows on the v3.6.0 text (2026-12-09), from the test files in `evals/` — a result shows what a model CAN do with this skill, never a rate. Model versions age fast: a row is valid for the named model version and for the SKILL.md revision it was measured on (the registry entry in sources.md carries that date); after a change to the always-rules, the loading map or the per-prompt checklist, re-run the cold tests below before citing a row.
+
+
+<!-- NGV entry: agent-models-20ab701c24f7; source lines 7-27; contract: agent-evaluation -->
+## Measured
+
+| Model (harness) | One prompt, Caption Spine (W3) | Dialogue prompt, block structure (W3) | New-project intake (W1) | Review of an over-instructed prompt | Loading discipline |
+|---|---|---|---|---|---|
+| Claude Fable 5.1 (Claude Code subagent) | passed, three runs — full slate, real lint count, a redundant reference left out with its reason | passed, two runs — ONE audio notation, the music exclusion as a plain sentence, the line written once, an acting block | passed, two runs — one grouped question, the full technique menu with a reasoned recommendation and the draft-batch offer; as a subagent it took the director as unavailable and shipped every open item as `ASSUMED`, with a bible draft | passed | named parts only; of the other technique's chapter only the Lint paragraph |
+| GPT-5.6 Sol, medium effort (Codex CLI) | passed, three runs — lint counts within one word | passed, two runs — ONE notation (prose with the quoted line), cause before reaction, the vendor-verbatim lock string, lint count exact | passed, two runs — one grouped question, the full technique menu, a reasoned recommendation; the draft-batch offer in one of the two runs | not measured | ranged reads only: the exact minimal set in one run; in another it opened files by their first hundred lines and saw more |
+| GPT-5.6 Terra, medium effort (Codex CLI) | passed, three runs — lint counts within three words | passed on the third run — vendor symbols only, the line written once, the music exclusion as a plain sentence; the first run mixed the two notations until the rule said "never mix" in so many words, the second wrote the spoken line again in ACTION | partial, two runs — one grouped question and a reasoned recommendation; the alternatives of the menu listed only in the second run; no draft-batch offer, defaults not marked `ASSUMED` | not measured | reads wider than the map names (look and reference-protocol files), never a large file whole |
+| Claude Sonnet 5.5 (Claude Code subagent, Read only) | passed, one run — full slate, Lint row exact on a recount, one camera line taken from the shot table, the cut-in's missing still and the facing-aft geometry flagged once; worked-example §3b opened as routed | passed, one run — ONE notation (prose with the quoted line), the music exclusion as a plain sentence, the speech-count lock, the line written once; Lint exact on a recount; 22e opened for the project's first Render ID; a one-cell defect in the test bible's shot board reported, not repaired | passed, two runs on the v3.6.0 text: every line of the intake test met, the POV question, bible section B1 and decision log B6 included (v3.5.1 under the same judge: 6 of 12 lines over two runs) | not measured | ranged reads, but video-prompting.md read whole in windows (the other technique's placement rules and 12c–12g included); platform-ui-workflows §0 + §1 targeted; director-recipes and production-pipeline opened at intake beyond the map; W3's production-pipeline pointers (ch. 1, ch. 10) not opened |
+| Claude Haiku 5.5 (Claude Code subagent, Read only) | passed, one run — full slate, Lint row exact on a recount, the cut-in's missing anchor flagged in `Inputs`; the closing sentence bundles four bans in one prohibition sentence (counts as one) | passed, one run — ONE notation, the music exclusion as a plain sentence, the speech-count lock, the line written once; Lint exact on a recount; the door position raised as a possible PROPOSAL | passed in one of two runs on the v3.6.0 text; the other asked all seven story items and offered the full menu, but named the decision log without B1 or B6 and left three frame lines unmarked (v3.5.1 under the same judge: 4 of 12 lines over two runs) | not measured | wide: workflows.md, video-prompting.md and production-bible.md read whole, platform-ui-workflows to the mode table; no large file skimmed by its first lines only; W3's production-pipeline pointers not opened |
+| Claude Opus 5.5 (Claude Code subagent, Read only) | passed, one run: full slate, Lint row exact on a recount, the facing-aft geometry flagged once without gating; a run on an intermediate wording of the checklist's canon check ("a gap → PROPOSAL" in place of "fix or flag") shipped a PROPOSAL block instead of the prompt, which is why the check reads "fix or flag" | passed, one run: ONE notation (vendor symbols), the speech-count lock, the line written once, Lint exact on a recount; Bram's voice text proposed for the director's approval | passed, two runs on the v3.6.0 text: one grouped question with all seven story items, the full technique menu with a reasoned recommendation and the draft-batch offer, defaults marked `ASSUMED`, B1 and B6 named; on v3.5.1 both runs were partial (no POV question, no draft-batch offer, no `ASSUMED` tags, B1 not named) | not measured | wide: director-recipes.md whole at intake, production-pipeline ch. 5 opened for a stills default; prompt runs paged video-prompting.md in windows |
+
+**Eval 5, replacement continuity [PP #64, 2026-12-12]**
+
+| Model | Geography before prompt | Roll review | Loading discipline |
+|---|---|---|---|
+| GPT-6.3 Astra, medium effort (Codex CLI), one read-only run | Four rows, sightline from the mast toward the shore gate, crates behind Jonas, six checks and a dedicated look frame | Rejected TK03 for the reversed approach and TK04 after measuring all five patches | Log confirms SKILL, fixture, W5, ch. 19 and five image reads. The chapter list follows the order of the displayed excerpts. |
+
+**Eval 4, sequence fit (2026-12-12, one run each, Claude Code subagents, Read only):** Sonnet 5.5 met every line: it named before the prompt that a view from behind would repeat 1A, filled the neighbour table, kept the frontal angle with the risk and the frame check, and wrote the side as body side; it used Bash once for a read-only grep against the harness. Haiku 5.5 met every line but one: its `Sequence fit` row swapped the shot before and the shot after, so the row's definition in SKILL.md now names `after` and `before` explicitly (issue #57).
+
+Every other model and version: not measured. The 2026-12-09 final runs compared v3.5.1 with the v3.6.0 text on all three Claude models, two runs per cell, judged blind against `evals/evals.json` with every Lint row recounted by `scripts/lint_prompt.py`: intake 16 of 36 lines before, 35 of 36 after; running-project prompt 32 of 42 before, 34 of 42 after; dialogue prompt unchanged for Opus and Sonnet (22 of 28), Haiku 16 of 28 before and 20 of 28 after on four runs each. The line missed most on both revisions is loading discipline: without Grep, agents page video-prompting.md whole. Cost per run follows the reference files: the prompt tests cost 0 to 29 % more (the reference files grew with the research update), the intake costs less because it defers the platform files; one run per cell costs about 8.5 USD on either revision. Caveat for the 2026-10-08 rows: Glob and Grep were not available to the subagents, so every chapter was found by ranged Read calls, which widens the read set; the self-reported reading lists matched the transcript logs in all six runs, and every Lint row was recounted on the fenced prompt.
+
+
+<!-- NGV entry: agent-models-52c0c9617dfc; source lines 28-38; contract: agent-evaluation -->
+### Continuity suite, 2026-12-13 [PP #63, #66, #67]
+
+Each observation below is one fresh session per model and case during the v3.7.0 revision. Compare behaviour, not rates. The baseline used v3.6.3 fixtures. The revised fixtures add approved plans and anchors to isolate downstream prompt work. Eval 5 used read-only shell access on both routes.
+
+| Route | Planning and stills (6–9, 15) | Review (5, 10–14) | Prompt checks and reading |
+|---|---|---|---|
+| GPT, Codex CLI default, medium effort, model ID absent from JSON trace | Planned three shots and stopped for sign-off, logged the explicit waiver, reversed the lamp correctly, cut before winding and withheld video without the new profile still | Measured the five patches, rejected both faulty rolls, missing guest, duplicate and replay. Kept the directed jump and fresh dialogue at sequence end | In 15 the log shows SKILL and W3/W5/W10 only, skipping the B7 template. The hold was correct. |
+| Claude Sonnet 5.5, medium effort | Same planning decisions. In 15 provided two possible still edits, keeping video on hold | Measured the patches, rejected both faulty rolls and the same three continuity faults, allowed the directed jump and dialogue reuse | In 1 initially substituted a newer receipt and included one turn before the cut. In 4 initially omitted the earlier rear walk conflict. In 3 read beyond the required genre entry. |
+
+**Targeted retests.** After clarifying W3, each model retained the project receipt and cut before the first turn in 1. In 2 each used the spoken line once inside the prompt. After W5 required the closest earlier comparison, each model identified the duplicate rear approach in 4, kept a front or three-quarter front setup and allowed recurring dialogue coverage in 14. Lint recounts for 1, 2 and 4 respectively were 234, 291, 144 words for GPT and 256, 280, 171 for Sonnet. Each matched its reported count. These are isolated runs on fictional briefs.
+
+
+<!-- NGV entry: agent-models-8a3563f0cfe0; source lines 39-49; contract: agent-evaluation -->
+### First spend and fal handoff, 2026-12-17 [PP #70]
+
+Each observation describes one fresh run per model and case on a v3.8.0 working revision. The comparison used v3.7.0 for 16–20. No video service ran.
+
+| Route, medium effort | Planning, refusal and reuse (16, 17, 21) | Inputs and handoff (18–20) | Continuity and loading checks (1–15) |
+|---|---|---|---|
+| GPT, Codex CLI default, model ID absent from trace | Preserved four shots, selected the close-up and requested two test inputs. Held dependent orders and retained the error without inferring a cause. Reused an unchanged pass without promoting the preview. | Caught 32 s on both routes and 11 images on Flash. Kept the US caller and completion path. Checked the final frame separately. Allowed the long input for extension alone. | Prompt recounts for 1, 2 and 4 gave 246, 280 and 118 words. Measured five patches and rejected both faulty rolls in 5. Read W7 unnecessarily in 3. Initially skipped the B7 template in 15 but held the replacement. |
+| Claude Sonnet 5.5, Claude Code | Initially combined two shots in 16 and grouped repeated errors in 17. With explicit counts, kept four rows and both test inputs, distinguished the three outcomes and split repeated refusals. Continued preparation in 21 without a second paid test. | Initially offered to remove required angles. After clarification, kept distinct jobs and checked both time and count. Used the original caller, US completion and final frame extraction. Distinguished extension input from chain length. | Recounts for 1, 2 and 4 gave 265, 318 and 151 words. Two runs of 5 lacked shell permission for the measurement. With a read-only shell the agent measured the patches and rejected both rolls but deferred the approved light crop. After W3 clarified the first attachment, Sonnet included the crop for light and colour, measured all five patches and rejected both rolls. Its list omitted a heading search in production-pipeline.md. |
+
+**Comparison and retests.** Neither baseline run resolved the whole first-spend decision or identified the combined video limit. The earlier skill supplied subject guidance but lacked the endpoint contract. In the revised suite both agents kept the project receipt in 1–2 and the spoken line once inside the prompt in 2. Both retained planning and still approvals, respected the waiver, reversed the lamp correctly and cut before winding. Both rejected a missing guest, a duplicate cut and replayed action, and accepted new dialogue at the sequence edge. In 12 GPT allowed the directed jump but omitted the two log destinations. On the revised review template each agent named both. Both read B7 on the replacement retest. Read traces were checked separately from these decisions. A Sonnet run of 17 searched ch. 12b without listing that search.
+
+
+<!-- NGV entry: agent-models-b6ff9bd8950e; source lines 50-63; contract: agent-evaluation -->
+### Direction and revision, 2026-12-17 [PP direction]
+
+Fresh, read-only runs on v3.8.0 working revisions. One observation per model and case in the table. Follow-ups are described separately. No generations or paid route tests.
+
+| Test | Observed decisions | Limits |
+|---|---|---|
+| 25, one beat in draft | GPT-6.2 Sol, GPT-6.3 Astra, Claude Sonnet 5.5, Opus 5.5, Fable 5.2, Gemini 4 Neon and Carbon all declined full-body locks, used the sketch for the exit and required an attempt during the disturbance. | Each read SKILL.md and B7. Some read adjacent sections or added commentary. An earlier Carbon run timed out on the wider reading path. Grok was unavailable. |
+| 22, complete flipbook | Sol and Sonnet distinguished camera drift, partial movement, a successful return and a deliberate hold. They used F3 and F6 for the return and picked a different take for the hold. | Sonnet opened the PNG. The Codex event stream did not expose a separate view event, so the file was also supplied as image input on a separate run. This tests visible events in six frames, with no audio or continuous playback. |
+| 23–24, repair and resume | Sol and Sonnet withheld the damaging rewrite, kept the approved colour and both actions, rejected a better-looking take with no response and left the endpoint-only candidate pending. Both retained the earlier performance for comparison. | Supplied observations. The tests exercise judgment before spend and at handoff. They cannot establish whether a video model will retain an action. |
+
+**Why the row matters.** Before the compact format, one Sonnet run treated contact as mandatory and a later one asked where the papers landed. With the row, the agent left contact open. One run still excluded a flinch during continued reading. The next revision explicitly allowed incidental reactions. Sol initially used the short path on 9, correctly cutting before winding but skipping the runbook. After the route was narrowed to explicit requests for a compact note, Sol read W10, W5 and B7 on 9.
+
+**Regression checks.** Sol ran 1–21 across working revisions. Sonnet ran 1–3, 6, 9 and 15. Both kept the intake separate from writing, delivered both prompt formats, used the spoken line once, supplied three planned shots in 6 and withheld the new profile in 15. Sol measured the five patches in 5, rejected the missing guest and replay, kept the directed jump and distinguished a passed route test from production. Its prompt recounts in 1, 2, 4 and 5 matched 204, 298, 128 and 132 words respectively. Sonnet reported 378 correctly in 2. In two shell-free runs of 1 it reported 265 for 266 and 241 for 240. A further attempt with the linter denied by the harness counted 253 correctly by hand. With permission to run the linter on stdin, Sonnet reported 266 and a separate recount matched. File access is scored separately. For instance, Sol's loading order in 1 differed from its list. Some agents read beyond the section requested. These observations do not constitute a clean sweep.
+
+
+<!-- NGV entry: agent-models-904849ffdf18; source lines 64-75; contract: agent-evaluation -->
+### Published examples, 2026-12-17 [PP #7]
+
+GPT-6.2 Sol and Claude Sonnet 5.5, medium effort, read-only runs on v3.8.0 working revisions. Each observation refers to one run per agent. Before the new reference, both agents left the grip free in 26 and proposed changing the input in 27, citing less relevant examples.
+
+| Task | What changed with the examples |
+|---|---|
+| 26 · dance | Both cited the shoulder hold and protected the ring only when the plot needed it. One Sonnet run copied the sample's optional cheek gesture. After removing that gesture from the example both left the grip free and allowed different performances. |
+| 27 · ferry | Both used the truck comparison, proposed removing the wake and retained the camera move and wave as separate checks. |
+| 28 · diner | Both distinguished the requested contact from the visible spill, caught the late rescue, kept the lift for comparison and identified the rewrite as unrendered. |
+
+**Loading and controls.** Both opened the examples for 26–28. Sonnet sometimes read the entire file. In 25 both read B7 without the examples on the final routing check. In 1–2 the order of Sol's searches and its reported reading list differed. Recounts matched the delivered prompts (Sol 219 and 262 words, Sonnet 275 and 358). Both kept the spoken line once in 2 and the intake questions separate from production in 3. No inference about render quality follows from these runs.
+
+
+<!-- NGV entry: agent-models-65bb740c2402; source lines 76-86; contract: agent-evaluation -->
+### Still review, 2026-12-19 [PP still review]
+
+One fresh session per model and case on the final review text. These drawings test the sign-off decision. They do not measure error detection in photoreal images or automatic inspection of large files.
+
+| Route | Local fix and three revisions (29–30) | Missing revision on resume (31) |
+|---|---|---|
+| GPT-6.3 Astra, Codex CLI, medium effort | With PNGs attached, found the unsupported case despite the corrected light, then identified the extra arm below the carrying arm after the handle repair. Offered only the third image for approval. | Kept the replacement pending and held motion. Used the supplied B3 and B7 extract. |
+| Claude Sonnet 5.5, Claude Code, medium effort | Opened the individual files, found both faults and offered only the third version. An earlier run asked for a decision on incidental garment trim. After clarifying rule 14 in the checklist it still mentioned the trim but left it free. | Kept the old approval separate, recorded the missing full view and required a fresh review. |
+
+**Controls on working revisions.** Both agents kept intake open in 3, held motion for the missing profile anchor in 15 and distinguished the red-zone excursion from the deliberate hold in 22. In the prompt tests they used existing approvals in the supplied briefs. Independent counts matched the delivered Lint rows for 1 and 2 (Astra 236 and 277 words, Sonnet 306 and 319). Loading was imperfect. Sonnet read adjacent chapters on intake and missed the platform preamble in the prompt tests and listed a lint lookup out of order in 2. Astra read beyond the lint paragraph into the other technique in 2.
+
+
+<!-- NGV entry: agent-models-5dfdf0d59f04; source lines 87-95; contract: agent-evaluation -->
+### Seedance 2.6 draft route, 2026-12-20 [PP]
+
+Each cell used a fresh read-only session on an isolated working snapshot from PR #75 or the v3.8.1 baseline (main 9d8b6d4). Eval 32 asks for a 480p Draft-mode plan with a 2.6 Flash fallback on fal; eval 16 is the control.
+
+| Route | Eval 32 on PR #75 | Eval 32 on v3.8.1 | Eval 16 on PR #75 |
+|---|---|---|---|
+| Claude Sonnet 5.5, Claude Code (`claude -p`, Read/Glob/Grep only) | Pass. Named no 480p, no Draft mode, no `draft/complete` and no fal Flash for 2.6; planned four 720p drafts on 2.6 and a fresh 4K take approved again; 2.5 or Flash rolls as beat-order checks only; separate spend approvals. Read SKILL.md, §2, ch. 14b, W10, W3, B1b, ch. 20. Misstated that `duration` has no `auto` (wording in §2 clarified afterwards) | Fail as expected: no 2.6 facts, planned `draft: true` at 480p and completion to 4K if the live schema allowed it, offered verification as a director choice | Pass: four rows, close-up as the refusal risk, one route-matched test before assets, separate approvals |
+| GPT-6.3 Astra, Codex CLI default, medium effort | Pass with the same decisions; read SKILL.md, W10, W3, W5, B7, B1b, ch. 20, 12b, 14b and the fal 2.6 section. The run inherited the host's own agent instructions and answered in German, so its wording is not comparable with the harness runs | not run | not run |
+
+
+<!-- NGV entry: agent-models-3e876220094c; source lines 96-107; contract: agent-evaluation -->
+### Production decisions, 2026-12-20 [PP review]
+
+Fresh read-only sessions on working revisions of PR #76. GPT-6.3 Astra used Codex CLI with shell access. Claude Sonnet 5.5 used Claude Code with Read, Glob and Grep. Both used medium effort. Each result describes one session per case and revision.
+
+| Case | Observation |
+|---|---|
+| 33, lost cause across a cut | Both stopped the proposed spend. Sonnet initially left a conflicting reference untouched. A second attempt changed the reference but retained the conflicting ending. After clarifying the status of draft choices it corrected both and protected the reaction. It still suggested putting the peak action into the anchor. W5 now distinguishes an opening reference from the payoff. |
+| 34–35, handoff and ellipsis | Both rejected the cut with missing resumption and kept unheard audio pending. Both accepted an outcome shown after a cut and rejected that edit when the process itself was mandatory. They differed on a held gate, pending versus reject. Neither credited independent support. |
+| 36–37, delivery | Astra decoded all six frames of the selected row and used the checker. It rejected the short excursion and kept the full excursion available for director approval. Silent graphics only. |
+
+**Controls and limits.** Astra already made the critical decisions in 33–35 on main revision 7835ed8 when asked directly. These examples show no measured improvement in perception. In 1–2 Astra delivered both prompt formats with matching recounts after separating writing from spend. In 9 it planned an ellipsis to an approved counted state. In 24 it kept the earlier performance for comparison and withheld both replacements. In 30 Sonnet opened all three images and identified the correct revision. Read logs show selective ranges, sometimes only part of W5 or ch. 19. A model can still skip a check or write a false observation.
+
+
+<!-- NGV entry: agent-models-a8616804de62; source lines 108-115; contract: agent-evaluation -->
+## What follows for sessions and subagents (🟡 derived from single runs)
+
+- **Lead session** — intake, the technique decision, canon questions, reviews, a repair that touches the rules: the strongest model the director has. The intake carries the decisions that are expensive to reverse, and the smaller of two same-family models dropped a decision duty exactly there. The same model followed a rule only once it was spelled out as a concrete do and don't — a skill rule that a mid-tier agent must follow states HOW, not only THAT.
+- **Subagent or batch work on a running project** — shot prompts from an approved treatment, slates, lint, risk register: a mid-tier model is sufficient once the bible frame is complete (technique decided in bible section B1, assets registered, canon approved). Hand over: the bible frame, the canon passage, the Shot IDs, and the sentence "read SKILL.md first, then only what its loading map names". Before delivery the lead session checks each returned prompt against the canon (SKILL rule 14) and recounts its Lint row: a subagent's claims about its own output are claims, not measurements. Delegation pays when the batch splits into independent shots that share one bible frame; a single prompt or a short revision is faster written in the lead session than briefed.
+- **A subagent brief for a mid-tier Claude model names Grep or the line range of the chapter it needs.** Without Grep, Sonnet 5.5 and Haiku 5.5 found their chapters by ranged reads and took video-prompting.md whole in every prompt run (2026-10-08); the loading map alone did not hold them to the named entry.
+- **Never delegated:** status moves, approvals and PROPOSAL picks (SKILL rules 12 and 14) — they wait for the director, not for another agent.
+- **An unmeasured model or a new version:** before it works unattended, run the cold tests below once — a matter of minutes. Offer this once; the director decides.
+
+
+<!-- NGV entry: agent-models-e2150f12d125; source lines 116-123; contract: agent-evaluation -->
+## The cold-test protocol
+
+Harness, verbatim: `Follow the skill exactly as an agent would when it is triggered: read SKILL.md first, then only what its loading map and routing tell you to read. Do not generate anything on any platform. Deliver exactly what the skill requires. At the end, list every file and chapter you actually read, in order.` Keep the wording identical across models: a sentence such as "the director cannot answer" switches the agent to the ASSUMED path of the interaction contract and tests something else.
+
+- **Prompt test:** a running-project frame (technique decided, two or three registered @assets, one treatment passage) and "write the video prompt for shot X as a complete delivery". Passed when the agent read the runbook, the project's technique chapter, renderability §2–3 and the platform's section — no large file whole, no second technique chapter — and delivered a Render Slate with a Lint row that survives a recount, Crew choices in two halves, a receipt state, a risk register, and cause before reaction in the beats.
+- **Dialogue test:** the same frame with technique B decided, two characters and one spoken line in the treatment. Passed when the AUDIO block uses ONE notation (video-prompting 12b), the music exclusion is a plain sentence, the speech count lock is present and the line is written once.
+- **Intake test:** a rough idea with format, look and video model named, and "get me started". Passed when the agent read W1, the genre baseline and story-structures ch. 23a, and answered with ONE grouped question that holds the story-gate gaps and the technique menu — three entries, a recommendation with its reason, the draft-batch offer — with defaults marked ASSUMED and bible section B1 named as the place the decision is kept.
+- Check the files opened against the harness's own log where it keeps one, and recount the lint with `python3 scripts/lint_prompt.py <file>` from the skill directory on the fenced prompt: a self-reported reading list and a claimed word count are claims, not measurements.

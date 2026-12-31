@@ -19,6 +19,7 @@ SIGNED_BPY_HARNESS_PATHS = HARNESS_PATHS | {".github/workflows/bpy-runtime-accep
 SIGNED_JOURNEY_BASE_HARNESS_PATHS = SIGNED_BPY_HARNESS_PATHS | {
     ".github/workflows/external-gui-acceptance.yml",
     "scripts/external-gui/acceptance.py",
+    "scripts/pack_compatibility.py",
     "scripts/notarization_proof.py",
     "scripts/external-gui/test_bundle.py",
     "scripts/external-gui/project.yml",
@@ -59,6 +60,7 @@ SIGNED_ACCEPTANCE_EVIDENCE_PATHS = {
     "scripts/release_acceptance_identity.py",
     "scripts/settings_owner_acceptance.py",
     "scripts/external-gui/acceptance.py",
+    "scripts/pack_compatibility.py",
     "scripts/external-gui/transport.py",
     "scripts/external-gui/transport_fixture.py",
     "scripts/external-gui/NexGenVideoExternalUITests/UserJourneyTests.swift",
@@ -74,6 +76,9 @@ SIGNED_TRANSPORT_HARNESS_PATHS = SIGNED_ACCEPTANCE_EVIDENCE_PATHS
 SIGNED_SETTINGS_HARNESS_PATHS = SIGNED_ACCEPTANCE_EVIDENCE_PATHS
 
 
+MAC_RUNNERS = "macrunner or the hosted xcode-27 image"
+
+
 def on_mac_runner(job):
     """macrunner, or the GitHub-hosted macOS 27 image that stands in while macrunner is down."""
     return job.get("labels") in (["macrunner"], ["xcode-27"])
@@ -85,7 +90,7 @@ def verify(run, jobs, artifact, run_id, source_sha, artifact_id, digest, changed
                           changed_paths, harness_paths=CAPTURE_HARNESS_PATHS)
         release = next(job for job in jobs["jobs"] if job["name"] == "release")
         if run.get("actor", {}).get("login") != "iret77" or not on_mac_runner(release):
-            raise ValueError("RC capture must retain an owned macrunner release")
+            raise ValueError("RC capture must retain an owned release from " + MAC_RUNNERS)
         return mounted
     if not re.fullmatch(r"[0-9a-f]{40}", source_sha) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("invalid candidate identity")
@@ -117,10 +122,20 @@ def require_seal(jobs, run_id, source_sha, attempt):
         raise ValueError("candidate seal did not pass; the signed product lacks its native Release tests")
 
 
+INTERNAL_IMAGE_BRANCH = "iret77/rc-delivery-base-795"
+
+
+def internal_image(run, jobs):
+    """Only an internal image does not skip the job acceptance-pending; its state while it waits or runs is no answer."""
+    pending = [job for job in jobs.get("jobs", []) if job.get("name") == "acceptance-pending"]
+    if pending:
+        return any(job.get("conclusion") != "skipped" for job in pending)
+    return run.get("head_branch") == INTERNAL_IMAGE_BRANCH
+
+
 def verify_signed_bpy(run, jobs, artifact, run_id, source_sha, artifact_id, digest, changed_paths,
                       *, artifact_name="diagnostic-release-evidence", harness_paths=SIGNED_BPY_HARNESS_PATHS):
-    internal = any(job.get('name') == 'acceptance-pending' and job.get('conclusion') == 'failure'
-                   for job in jobs.get('jobs', []))
+    internal = internal_image(run, jobs)
     if (not re.fullmatch(r"[0-9a-f]{40}", source_sha)
             or not re.fullmatch(r"[0-9a-f]{64}", digest)
             or run.get("id") != run_id or run.get("head_sha") != source_sha
@@ -168,7 +183,7 @@ def verify_signed_transport(*args, **kwargs):
     mounted = verify_signed_bpy(*args, artifact_name="release-user-journey-input", harness_paths=SIGNED_TRANSPORT_HARNESS_PATHS, **kwargs)
     release = next(job for job in args[1]["jobs"] if job["name"] == "release")
     if not on_mac_runner(release):
-        raise ValueError("retained transport DMG must be produced on macrunner")
+        raise ValueError("retained transport DMG must be produced on " + MAC_RUNNERS)
     return mounted
 
 
@@ -176,7 +191,7 @@ def verify_signed_settings(*args, **kwargs):
     mounted = verify_signed_bpy(*args, artifact_name="workspace-ui-app", harness_paths=SIGNED_SETTINGS_HARNESS_PATHS, **kwargs)
     release = next(job for job in args[1]["jobs"] if job["name"] == "release")
     if not on_mac_runner(release):
-        raise ValueError("retained Settings runtime must be produced on macrunner")
+        raise ValueError("retained Settings runtime must be produced on " + MAC_RUNNERS)
     return mounted
 
 
@@ -188,7 +203,7 @@ def verify_signed_desktop(*args, **kwargs):
     mounted = verify_signed_bpy(*args, artifact_name="workspace-ui-app", harness_paths=SIGNED_DESKTOP_HARNESS_PATHS, **kwargs)
     release = next(job for job in args[1]["jobs"] if job["name"] == "release")
     if not on_mac_runner(release):
-        raise ValueError("retained desktop runtime must be produced on macrunner")
+        raise ValueError("retained desktop runtime must be produced on " + MAC_RUNNERS)
     return mounted
 
 
@@ -215,8 +230,11 @@ def main():
         "candidateKind": args.candidate_kind, "buildSourceSHA": args.source_sha,
         "harnessSourceSHA": harness_sha, "changedPaths": sorted(path for path in paths if path),
     }
-    if mounted is not None and args.candidate_kind in ('signed-release', 'signed-journey', 'signed-transport'):
+    if mounted is not None:
         record['mountedInternalImage'] = mounted
+    if args.candidate_kind == "signed-bpy":
+        from candidate_seal import sealed_producer
+        record['diagnosticAppTreeSHA256'] = sealed_producer(args.run_id, args.source_sha)['diagnosticAppTreeSHA256']
     (args.metadata / "harness.json").write_text(json.dumps(record, indent=2) + "\n")
     print(f"{args.candidate_kind} candidate provenance verified; only acceptance tooling changed.")
 

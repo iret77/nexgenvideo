@@ -432,6 +432,8 @@ struct StoryUserTexts: Sendable {
         let text: String
         /// Typed on the card about an object, so it is already that object's content.
         var isCardAnswer = false
+        /// The object a card answer is about, by its readable name.
+        var about: String? = nil
     }
 
     /// The user's own story; nil when the AI develops it.
@@ -527,7 +529,8 @@ struct StoryUserTexts: Sendable {
         let because: StoryEvidenceV2.Content.BlankReason? = saysSo ? .saidSo : nil
         // One quote proves only its own words; what the agent adds beside them stays its own.
         let source: StoryEvidenceV2.Content.Source = (shows.isEmpty || isShowsQuoted) && lettering.allSatisfy { $0.isUsers == true } ? .user : .agent
-        guard let answer = earlier.first(where: { $0.key == StoryNameMatcher.normalized(claim.entityID) }), let last = answer.answeredAfter else {
+        guard let answer = earlier.first(where: { $0.key == StoryNameMatcher.normalized(claim.entityID) }),
+              let last = answer.answeredAfter ?? cardAnswers(to: answer) else {
             return value(source, because: because)
         }
         let later = quotes.map { messages(with: $0, after: last) }
@@ -537,6 +540,19 @@ struct StoryUserTexts: Sendable {
     func storyNames(_ entityID: String, names: [StoryEvidenceV2.Name]) -> Bool {
         let known = [entityID] + names.filter { $0.key == StoryNameMatcher.normalized(entityID) }.map(\.word)
         return story.map { text in known.contains { StoryNameMatcher.names($0, kind: .object, in: text) } } == true
+    }
+
+    /// Where the chats hold the card answer behind content saved before 0.8.1, which did not record it; nil when they hold none.
+    private func cardAnswers(to content: StoryEvidenceV2.Content) -> [UUID]? {
+        guard content.source == .user else { return nil }
+        let names = [content.key, StoryNameMatcher.normalized(ProductionReferenceNames().subject(content.entityID))]
+        let found = chats.compactMap { chat in
+            chat.last { message in
+                message.isCardAnswer && (message.about.map { names.contains(StoryNameMatcher.normalized($0)) } == true
+                    || !message.text.isEmpty && StoryContext.collapsed(message.text) == content.shows)
+            }?.id
+        }
+        return found.isEmpty ? nil : found
     }
 
     /// The newest message of each chat with this quote that the user wrote after the given ones.

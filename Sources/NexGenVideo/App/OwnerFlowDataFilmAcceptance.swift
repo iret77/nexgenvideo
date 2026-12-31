@@ -34,6 +34,14 @@ extension OwnerFlowData {
         }
     }
 
+    /// Every measured cut cleared, its intended light change with a reason; empty where the project has no cut checks.
+    static func cutDecisions(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> [ProductionCutChecksV1.Cut] {
+        snapshot.cuts.map {
+            .init(cut: $0.cut, measurement: $0.measurement, verdict: .clear, lightChangeIntended: $0.measurement?.isLightJump == true,
+                observation: cutObservation($0.cut.cutFrame))
+        }
+    }
+
     /// Film review: the review film of the current cut with its whole-film and boundary findings, recorded as the sheet does.
     static func reviewFilm(in context: Context) async throws {
         let editor = context.editor, root = context.dataRoot
@@ -41,7 +49,8 @@ extension OwnerFlowData {
         guard !snapshot.cutFrames.isEmpty else { throw GateBlocked("The owner film requires an actual picture boundary.") }
         let findings = filmFindings(snapshot)
         try await PipelineProductionSequenceReviewStore.save(snapshot: snapshot, adjacentPairCompleted: true,
-            wholePlaybackCompleted: true, findings: findings, musicCoverage: try musicCoverage(snapshot), editor: editor)
+            wholePlaybackCompleted: true, findings: findings, musicCoverage: try musicCoverage(snapshot),
+            cuts: cutDecisions(snapshot), mirrors: snapshot.mirrors, editor: editor)
         let timeline = editor.timeline, resolver = editor.mediaResolver.snapshot()
         let review = try await Task.detached {
             try PipelineProductionSequenceReviewStore.requireCurrent(dataRoot: root, timeline: timeline, resolver: resolver)

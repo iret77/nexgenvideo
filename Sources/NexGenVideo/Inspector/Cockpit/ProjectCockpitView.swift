@@ -41,8 +41,11 @@ struct ProjectCockpitView: View {
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.interfaceScale) private var interfaceScale
     @State private var treatmentVersion: Int?
+    @State private var shotCount: Int?
     @State private var packSurfaceRequest = UUID()
     @State private var dockVisibilityID = UUID()
+    /// The shown surface itself shows the running work with its Stop; a surface that keeps its result leaves both to the dock.
+    @State private var surfaceShowsWork = false
     var production = false
 
     var body: some View {
@@ -84,8 +87,7 @@ struct ProjectCockpitView: View {
             hostDecisionPending: hostDecisionPending,
             // Paid runs and generation batches, paused ones too, keep their progress in the dock.
             shownPhaseWorking: ((showsReviewInputs && editor.pendingInputReview != nil)
-                || (editor.phaseWork(for: shownPhase) != nil
-                    && ProductionCenterContent.showsWorkingState(tab: editor.cockpitTab, showsPackSurface: selectedSurface != nil)))
+                || (editor.phaseWork(for: shownPhase) != nil && surfaceShowsWork))
                 && editor.agentService.currentSpendRun == nil && editor.generationBatchCoordinator.activeBatchID == nil && paused == nil)
         let headerPhase = center == .startProduction ? nil : shownPhase
 
@@ -101,7 +103,11 @@ struct ProjectCockpitView: View {
         let dockHeights = ProductionDockHeights.resolve(contentHeight: contentHeight, scale: interfaceScale, owner: dockOwner,
             writesNote: noteOpen && (!hostDecisionPending
                 || (dockOwner == .gateApproval && editor.agentService.pendingGateApproval?.isRewind == false)),
-            hostDecisionPending: hostDecisionPending, showsPlaceholder: showsPhasePlaceholder,
+            hostDecisionPending: hostDecisionPending,
+            // The first check of a phase without a document ends in its Start question, so the dock takes that height at once.
+            showsPlaceholder: showsPhasePlaceholder || (shownPhase.map { editor.expectsPhaseStart($0) } == true
+                && ProductionCenterContent.replacesSurface(phase: shownPhase, status: .notStarted, tab: editor.cockpitTab,
+                                                           showsPackSurface: selectedSurface != nil)),
             reviewsImages: reviewsImages, viewsImage: viewsImageInReview)
         let dockLeads = ProductionCenterContent.dockLeadsContent(dockOwner)
         VStack(spacing: AppTheme.Spacing.none) {
@@ -119,6 +125,10 @@ struct ProjectCockpitView: View {
                     } else if let headerPhase, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
                        let version = try? PhaseArtifactVersion.current(phase: headerPhase, dataRoot: root) {
                         ValueChip("v\(version)", systemImage: "doc.text", label: "Version")
+                    }
+                    if let shotCount, shotCount > 0, headerPhase == "shot_planning" || headerPhase == "shotlist" {
+                        ValueChip(ProductionPlanPresentation.count(shotCount, "shot"), systemImage: "film", label: String(localized: "Planned"))
+                            .reviewAcceptanceProbe("production.shot-count", text: String(shotCount))
                     }
                     if let headerPhase, let status = headerStatus(headerPhase), status.showsHeaderChip {
                         // A narrow header keeps the state as its glyph; VoiceOver reads the same words.
@@ -221,6 +231,8 @@ struct ProjectCockpitView: View {
         }
         .onChange(of: editor.engineStateRevision) { _, _ in Task { await resolvePackSurface() } }
         .onPreferenceChange(TreatmentDocumentVersionKey.self) { treatmentVersion = $0 }
+        .onPreferenceChange(ProductionShotCountKey.self) { shotCount = $0 }
+        .onPreferenceChange(PhaseWorkShownKey.self) { surfaceShowsWork = $0 }
     }
 
     private var shownPhase: String? { editor.shownProductionPhase }
@@ -272,7 +284,7 @@ struct ProjectCockpitView: View {
             : status == .unreadable ? "\(label) can't be read" : "\(label) has not started",
             message: message, systemImage: status == .unreadable ? "exclamationmark.triangle" : status == .paused ? status.symbol : "doc") {
                 if status == .upcoming, let current {
-                    Button("Go to \(PhaseDisplay.label(current))") { editor.revealReviewSurface(for: current) }
+                    Button("Go to \(PhaseDisplay.label(current))", systemImage: "arrow.right") { editor.revealReviewSurface(for: current) }
                         .buttonStyle(.capsule(.secondary, size: .regular))
                         .reviewAcceptanceProbe("production.phase.go-current")
                 }
@@ -388,18 +400,15 @@ extension ProductionCenterContent {
         default: return false
         }
     }
-
-    /// Whether the center surface itself shows a running phase's progress and Stop; the others leave both to the dock.
-    static func showsWorkingState(tab: CockpitTab, showsPackSurface: Bool) -> Bool {
-        guard !showsPackSurface else { return false }
-        return switch tab {
-        case .pipeline, .story, .productionDesign, .treatment, .script, .storyboard, .shotPlanning, .bible, .shotlist: true
-        case .renderReview, .review, .project: false
-        }
-    }
 }
 
 extension EditorViewModel {
+    /// The running check of the current phase will end in its Start question.
+    func expectsPhaseStart(_ phase: String) -> Bool {
+        phase == projectState?.nextPhaseName && phaseApprovalReadiness.expectsStart(of: phase)
+            && !generationBatchCoordinator.hasResults(phase: phase, projectID: projectId)
+    }
+
     /// The selected phase while its own surface is shown in Production; a tab opened from elsewhere names itself.
     var shownProductionPhase: String? {
         guard let phase = productionSelectedPhase else { return nil }

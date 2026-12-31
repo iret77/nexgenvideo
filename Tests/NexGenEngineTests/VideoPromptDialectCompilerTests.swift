@@ -113,10 +113,34 @@ struct VideoPromptDialectCompilerTests {
         let generic = "FIRST FRAME: Ari faces away from Bea.\nACTION: Ari turns toward Bea.\n"
             + "OPTICS / CAMERA: medium two-shot static camera.\nLIGHTING / COLOR: soft window light.\n"
             + "STYLE: restrained live action.\nENDING STATE: Ari faces Bea.\nPOSITIVE LOCKS: Wardrobe remains unchanged."
-        for (family, expected) in [(VideoPromptDialectFamilyV1.seedance, seedance), (.generic, generic)] {
-            #expect(try PromptGenerator.buildVideoPrompt(
-                ir: ir(references: []), dialect: dialect(family), projection: .unsteered(.current)
-            ) == expected)
+        let h3 = "integrated_multimodal_description: [Shot 1] STYLE: restrained live action. "
+            + "OPTICS / CAMERA: medium two-shot static camera. FIRST FRAME: Ari faces away from Bea. ACTION: Ari turns toward Bea. "
+            + "LIGHTING / COLOR: soft window light. ENDING STATE: Ari faces Bea. POSITIVE LOCKS: Wardrobe remains unchanged."
+            + "\n\noverall_soundscape: N/A\n\nnon_diegetic_music: N/A"
+        for (family, expected) in [(VideoPromptDialectFamilyV1.seedance, seedance), (.generic, generic), (.h3, h3)] {
+            for revision in [ProductionKnowledgeRevisionV1.v3_6_0, .current] {
+                #expect(try PromptGenerator.buildVideoPrompt(
+                    ir: ir(references: []), dialect: dialect(family), projection: .unsteered(revision)
+                ) == expected)
+            }
+        }
+    }
+
+    @Test("camera-first and style-first texts keep every block at its place")
+    func openingBlockByteFixtures() throws {
+        let references = [reference(plan: 0, image: 1, asset: "ari", entity: "ari", view: "front")]
+        let ari = "ACTIVE REFERENCES: Reference image 1 defines <ari / front> identity, wardrobe state, and visible design.\n"
+        let shot = "OPTICS / CAMERA: medium two-shot static camera.\nFIRST FRAME: Ari faces away from Bea.\n"
+            + "ACTION: Ari turns toward Bea.\nLIGHTING / COLOR: soft window light.\n"
+        let style = "STYLE: restrained live action.\n"
+        let end = "ENDING STATE: Ari faces Bea.\nPOSITIVE LOCKS: Wardrobe remains unchanged."
+        for (family, expected) in [(VideoPromptDialectFamilyV1.cameraFirst, ari + shot + style + end),
+                                   (.styleFirst, style + ari + shot + end)] {
+            for revision in [ProductionKnowledgeRevisionV1.v3_6_0, .current] {
+                #expect(try PromptGenerator.buildVideoPrompt(
+                    ir: ir(references: references), dialect: dialect(family), projection: .unsteered(revision)
+                ) == expected)
+            }
         }
     }
 

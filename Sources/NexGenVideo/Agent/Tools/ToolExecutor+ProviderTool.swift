@@ -107,12 +107,15 @@ extension ToolExecutor {
                             throw error
                         }
                         let ledgerRequestID = UUID().uuidString
+                        var approved = authorization
+                        approved.approvedAt = GenerationController.approvedAt
+                        approved.startedAutomatically = GenerationController.startedAutomatically
                         do {
-                            let texts = try await approvedClient.callTool(
-                                name: match.name,
-                                arguments: arguments,
-                                inputSchema: inputSchema
-                            )
+                            let texts = try await PaidSend.$approval.withValue({ [approved] in
+                                try editor.generationService.requireApprovalSinceRefusal(genInput: nil, authorization: approved, editor: editor)
+                            }) {
+                                try await approvedClient.callTool(name: match.name, arguments: arguments, inputSchema: inputSchema)
+                            }
                             await approvedClient.disconnect()
                             let outcome = Self.providerToolOutcome(payloads: texts, tools: currentTools)
                             // The receipt carries the provider's own job id when it returned one, so it stays queryable.
@@ -146,6 +149,10 @@ extension ToolExecutor {
                                 "\(match.name) (\(provider.displayName)):\n\(body)\n\nIf this returned media URLs, import them with import_media before using them on the timeline."
                             )
                         } catch let error as MCPProviderClient.ClientError where error.isToolChanged {
+                            await approvedClient.disconnect()
+                            release(editor)
+                            throw ToolError(error.localizedDescription)
+                        } catch let error as PaidSend.Withheld {
                             await approvedClient.disconnect()
                             release(editor)
                             throw ToolError(error.localizedDescription)

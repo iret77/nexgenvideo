@@ -62,6 +62,13 @@ class SectionSelectionTests(unittest.TestCase):
         for name in CORE:
             self.assertIn(f'"{name}"', dialogs)
 
+    def test_every_source_flow_saves_its_film_in_the_dialog_helper(self):
+        dialogs = (ci.ROOT / 'scripts/file-dialog-ui/Tests/FileDialogTests.swift').read_text()
+        for case in ('"animatedstill", "framecontinuation", "nativeextension"', '"aienhanced"'):
+            with self.subTest(case=case):
+                steps = dialogs.split(f'case {case}:', 1)[1].split('case "', 1)[0].rsplit('return [', 1)[1]
+                self.assertTrue(steps.strip().endswith('.save(directory.appendingPathComponent("owner-v2-film.mp4"))]'))
+
 
 class SectionResultTests(unittest.TestCase):
     """Two deliberately broken sections are reported in the same result while every other section ran and passed."""

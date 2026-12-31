@@ -161,6 +161,82 @@ struct DesignScriptSummaryTests {
         let blocks = expanded.filter { $0.key.hasPrefix("production-design.document.block.") }.map(\.value)
         #expect(blocks.contains { $0.contains("Keep the horizon low.") })
         #expect(!blocks.isEmpty && !blocks.contains { $0.contains("DIRECTOR") || $0.contains("ASSUMED") })
+        #expect(expanded["production-design.document.lead"] == "Sun-bleached flat colour.")
+        #expect(!blocks.contains { $0.contains("Sun-bleached") }, "The document repeats its lead")
+    }
+
+    @Test func aColorKeyNamesASectionOnlyWhenItIsUnambiguous() {
+        let verse: [AnalysisSurfaceData.Section] = [.init(index: 0, start: 0, end: 10, label: "Verse 1", source: nil)]
+        #expect(ProductionDesignSummary.colorScriptKeys(["verse_1"], sections: verse) == [0: "verse_1"])
+        #expect(ProductionDesignSummary.colorScriptKeys(["verse_1", "Verse 1"], sections: verse) == [0: "Verse 1"])
+        #expect(ProductionDesignSummary.colorScriptKeys(["verse_1", "verse-1"], sections: verse).isEmpty)
+        let spelled = verse + [.init(index: 1, start: 10, end: 20, label: "Verse-1", source: nil)]
+        #expect(ProductionDesignSummary.colorScriptKeys(["verse_1"], sections: spelled).isEmpty)
+        let numbered: [AnalysisSurfaceData.Section] = [.init(index: 0, start: 0, end: 10, label: "Verse", source: nil),
+            .init(index: 1, start: 10, end: 20, label: "Verse", source: nil), .init(index: 2, start: 20, end: 30, label: "Verse 1", source: nil)]
+        #expect(ProductionDesignSummary.colorScriptKeys(["Verse 1", "Verse 2"], sections: numbered) == [1: "Verse 2", 2: "Verse 1"])
+    }
+
+    @Test func aColorEntryOfSeveralLinesKeepsItsStructureInTheDocument() throws {
+        func summary(_ entry: String, notes: String? = nil) throws -> ProductionDesignSummary {
+            ProductionDesignSummary.make(design: try ProductionDesign(project: "demo", generated: "2026-01-01T00:00:00Z", generator: "test",
+                visualMedium: .animation2d, visualMediumNotes: "Flat colour. Thick outlines.",
+                colorScript: ["verse 1": entry, "outro": "Night."], notes: notes), sections: sections)
+        }
+        let lines = try summary("- Amber walls\n- Teal shadows")
+        #expect(lines.document.contains("### Verse 1\n\n- Amber walls\n- Teal shadows"))
+        #expect(lines.colorBlock == nil)
+        let facts = try summary("Amber walls.", notes: "### Color script\n\n**Red:** One door.")
+        let block = try #require(facts.colorBlock)
+        #expect(ArtifactDocumentBlock.parse(facts.document)[block].kind
+            == .facts([.init(label: "Verse 1", value: "Amber walls."), .init(label: "Outro", value: "Night.")]))
+    }
+
+    @Test func aSentenceEndsAfterItsClosingQuoteAndNotAfterAnOrdinal() {
+        #expect(TreatmentDisplayText.sentence("“Stop!” he shouts. Then silence.") == "“Stop!” he shouts.")
+        #expect(TreatmentDisplayText.sentence("He says “Stop.” The band halts.") == "He says “Stop.”")
+        #expect(TreatmentDisplayText.sentence("1. April 1984 begins. Later it rains.") == "1. April 1984 begins.")
+        #expect(TreatmentDisplayText.inline("*Amber* glow, 2 * 3 * 4") == "Amber glow, 2 * 3 * 4")
+        #expect(TreatmentDisplayText.inline("1. April 1984") == "1. April 1984")
+    }
+
+    @Test func aSceneCoversEverySectionItsPassageRunsThrough() {
+        let excerpt = "The street is empty.\n\n## Verse 1 (0:14–0:42)\n\nMara walks in."
+        #expect(ScriptSceneSpan.label(excerpts: [excerpt], treatmentBody: treatment, sections: sections) == "Intro – Verse 1 · 0:00–0:42")
+        let measured: [AnalysisSurfaceData.Section] = [.init(index: 0, start: 0, end: 14.5, label: "Intro", source: nil)]
+        func matched(_ header: String) -> [Int] {
+            ScriptSceneSpan.sections(for: .init(id: "s", title: "S", adaptation: header, events: []), excerpts: [], treatmentBody: nil,
+                                     sections: measured).map(\.index)
+        }
+        #expect(matched("Intro, 0:00–0:15. Street.") == [0])
+        #expect(matched("Intro, 0:00–0:14. Street.").isEmpty)
+        #expect(matched("Intro, 0:00–999999999999999999:00. Street.").isEmpty)
+    }
+
+    @Test func aBoldFactInTheFunctionBecomesItsOwnPart() {
+        let parsed = ScriptAdaptation.parse("Function: The band waits. **Mood:** Calm. Pace: Slow.")
+        #expect(parsed.function == "The band waits.")
+        #expect(parsed.parts == [.init(label: "Mood", value: "Calm."), .init(label: "Pace", value: "Slow.")])
+    }
+
+    @Test func anActionReportsWhatItsRowShows() {
+        #expect(ScriptSceneBody.shownText(.init(id: "e", action: "**The circle** (ASSUMED) stops.", dialogue: "Wait.", treatmentBeatIDs: []))
+            == "**The circle** stops.\nWait.")
+    }
+
+    @Test func aLongSummaryStaysOneLine() {
+        func height(_ summary: String) -> CGFloat {
+            let script = ScriptV1(header: PlanningArtifactHeaderV1(projectID: "demo", revision: 1, origin: .agentProposal, inputs: []),
+                summary: summary, scenes: [])
+            let host = NSHostingView(rootView: ScriptSummaryView(review: .init(script: script, treatmentExcerpts: [:], sourceExcerpts: [:]),
+                    editable: false, editingGuidance: "", expandedScenes: .constant([]), fullScriptExpanded: .constant(false)) { _ in }
+                .frame(width: 420).fixedSize(horizontal: false, vertical: true))
+            host.layoutSubtreeIfNeeded()
+            return host.fittingSize.height
+        }
+        let short = height("A town waits.")
+        #expect(short > 0)
+        #expect(abs(height("A town waits " + String(repeating: "for the band and the coach ", count: 12) + "at noon.") - short) < 0.5)
     }
 
     @Test func theFullDesignUsesTheWidthBelowBothColumns() async throws {
@@ -288,13 +364,14 @@ struct DesignScriptSummaryTests {
         #expect(expanded["script.scene.setting.blue"] == "Rooftop, dusk.")
         #expect(expanded["script.scene.function.blue"] == "The square holds still.")
         #expect(expanded["script.document.range.blue"] == "Bridge · 1:04–1:30", "An unmeasured header range shows as text")
-        #expect(expanded["script.document.lead"] == "Two compositions of light. The second one holds still.")
+        #expect(expanded["script.document.lead"] == "Two compositions of light.")
+        #expect(expanded["script.document.opening"] == "The second one holds still.")
         #expect(expanded["script.document.scene.red"] == "Red circle")
         #expect(expanded["script.document.event.event-red-2"] == "The circle stops.")
     }
 
     @Test func aTimedHeadingKeepsItsTimeProbeOnTheShownRange() {
-        let report = TreatmentReviewData(findings: [], sections: [.init(blockID: 1, label: "0:00–0:14 · Intro")])
+        let report = TreatmentReviewData(sections: [.init(blockID: 1, label: "0:00–0:14 · Intro")])
         let measured = probes(MarkdownDocumentView(text: treatment, report: report, sections: sections, probePrefix: "doc"))
         #expect(measured["doc.time.1"] == "0:00.00 – 0:14.00", "The probe reports the rendered measured range")
         #expect(measured["doc.block.1"] == "## Intro (0:00–0:14)")

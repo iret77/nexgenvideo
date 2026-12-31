@@ -7,6 +7,7 @@ from pathlib import Path
 import struct
 import zlib
 
+from native_approval_evidence import film_approved
 from production_frames_owner_evidence import read, visible_group
 from export_owner_evidence import film_delivery_evidence
 
@@ -144,9 +145,12 @@ def validate(directory):
     clicks = Counter(row.get("id") for row in interactions if row.get("kind") == "pointer")
     required_clicks = ["production.plan.edit." + shot, "production.technical.apply",
                        "frames.use." + result["candidateID"], "production.input.image.open." + result["candidateID"],
-                       "frames.audit.accept." + shot + ".start", "pipeline.overview.approve.frames",
+                       "frames.audit.accept." + shot + ".start",
                        "render-review.record-native", "production.assembly.build", "sequence.build", "export.start"]
     require(all(clicks[value] >= 1 for value in required_clicks), "Actual native still decisions were bypassed")
+    require(film_approved(interactions, lambda phase: read(directory, "approved-" + phase))
+            and read(directory, "approved-frames") == read(directory, "actual-frames.yaml"),
+            "The native approvals are not the film's phases in order, each for its used document")
     require(any(row.get("kind") == "visible-group" and visible_group(row) for row in interactions),
             "No actual bounded native controls were observed")
     motion = result["motion"]

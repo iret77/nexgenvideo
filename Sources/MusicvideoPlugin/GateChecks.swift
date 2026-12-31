@@ -1550,6 +1550,15 @@ enum MusicvideoGateChecks {
                     + "must use their canonical Production Design paths without duplicates."
             )
         }
+        // The lookup also accepts the project folder, where no staged image ever lands.
+        if !design.lightingAnchor.isEmpty,
+           (try? ProjectLocalFile.resolve(design.lightingAnchor, dataRoot: dataRoot))?.path
+            != dataRoot.appendingPathComponent(design.lightingAnchor).standardizedFileURL.path {
+            throw GateBlocked(
+                "Can't approve \"production_design\": the lighting anchor \(design.lightingAnchor) is not a regular "
+                    + "file in this production's output folder. Stage it again and bind the staged path."
+            )
+        }
         try requireProjectImages(
             paths,
             phase: "production_design",

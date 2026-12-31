@@ -49,11 +49,21 @@ struct ArtifactDocumentBlock: Identifiable, Equatable {
         return Fact(label: label.hasSuffix(":") ? String(label.dropLast()) : label, value: value)
     }
 
-    static func passage(_ excerpt: String, in blocks: [Self]) -> Int? {
-        guard !excerpt.isEmpty else { return nil }
-        let first = excerpt.components(separatedBy: "\n").first(where: { !$0.isEmpty }) ?? excerpt
-        let matches = blocks.filter { $0.source.contains(first) }
-        return matches.count == 1 ? matches.first?.id : nil
+    /// The blocks a verbatim excerpt spans, or nil when it is missing or occurs more than once.
+    static func passage(_ excerpt: String, in blocks: [Self]) -> ClosedRange<Int>? {
+        let parts = parse(excerpt).map { $0.source.trimmingCharacters(in: .whitespaces) }
+        guard let first = parts.first, let last = parts.last, blocks.count >= parts.count else { return nil }
+        let starts = (0...(blocks.count - parts.count)).filter { start in
+            guard parts.count > 1 else { return blocks[start].source.contains(first) }
+            let end = start + parts.count - 1
+            return blocks[start].source.trimmingCharacters(in: .whitespaces).hasSuffix(first)
+                && blocks[end].source.trimmingCharacters(in: .whitespaces).hasPrefix(last)
+                && (1..<(parts.count - 1)).allSatisfy {
+                    blocks[start + $0].source.trimmingCharacters(in: .whitespaces) == parts[$0]
+                }
+        }
+        guard starts.count == 1, let start = starts.first else { return nil }
+        return start...(start + parts.count - 1)
     }
 }
 
@@ -62,6 +72,8 @@ struct ArtifactDocumentView: View {
     var report: TreatmentReviewData? = nil
     var probePrefix = "artifact.document"
     var stripsInternalMarkers = false
+    /// One colour for all of the text, for excerpts that stay in the background.
+    var textColor: Color? = nil
     @State private var messageID = UUID()
 
     private func shown(_ value: String) -> String {
@@ -77,11 +89,12 @@ struct ArtifactDocumentView: View {
                         ValueChip(section.label, systemImage: "clock", label: String(localized: "Song section"))
                             .reviewAcceptanceProbe(probePrefix + ".time.\(block.id)", text: section.label)
                     }
-                    switch block.kind {
-                    case .markdown:
+                    if let textColor {
+                        MarkdownText(text: shown(block.source), color: textColor)
+                    } else if case .facts(let facts) = block.kind {
+                        AgentBlocksView(blocks: [.keyValue(title: nil, rows: facts.map { (shown($0.label), shown($0.value)) })], messageID: messageID, embedded: true)
+                    } else {
                         MarkdownText(text: shown(block.source))
-                    case .facts(let facts):
-                        AgentBlocksView(blocks: [.keyValue(title: nil, rows: facts.map { ($0.label, shown($0.value)) })], messageID: messageID, embedded: true)
                     }
                 }
                 .id(block.id)
@@ -91,6 +104,12 @@ struct ArtifactDocumentView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
     }
+}
+
+/// The planned shots of the shown Shot Planning or Shot List, for the workspace header.
+struct ProductionShotCountKey: PreferenceKey {
+    static let defaultValue: Int? = nil
+    static func reduce(value: inout Int?, nextValue: () -> Int?) { value = nextValue() ?? value }
 }
 
 struct TreatmentDocumentVersionKey: PreferenceKey {

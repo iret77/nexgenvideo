@@ -54,6 +54,24 @@ struct FrameAuditToolTests {
         for key in standardAuditCheckKeys { #expect(checks[key]?["expected"] as? String == expected[key], "\(key)") }
     }
 
+    @Test("recording a frame leaves its phase change to the writer")
+    func recordingWritesOnePhaseChange() async throws {
+        let fixture = try await ProductionFramesFixture.make()
+        defer { fixture.context.document.close() }
+        let image = try await fixture.generateNextImage(width: 320)
+        var phases: [String] = []
+        let executor = ToolExecutor(editor: fixture.editor, phaseMutationRecorder: { _, phase, _, _, _, _, _ in phases.append(phase) })
+        let revision = fixture.editor.engineStateRevision
+        let lineageURL = fixture.root.appendingPathComponent(PipelineLayout.lineageFile)
+        let before = try? Data(contentsOf: lineageURL)
+        let recorded = await executor.execute(name: "record_render",
+            args: ["phase": "frames", "shot_id": image.shotID, "output": image.asset.id])
+        #expect(!recorded.isError, "\(ToolHarness.textOf(recorded))")
+        #expect(phases.isEmpty)
+        #expect(try Data(contentsOf: lineageURL) != before)
+        #expect(fixture.editor.engineStateRevision > revision)
+    }
+
     @Test("the same picture in two files keeps two audits, and a repeat rests on the one of the frame recorded from its result")
     func samePictureInTwoFiles() async throws {
         let fixture = try await ProductionFramesFixture.make()
@@ -86,7 +104,7 @@ struct FrameAuditToolTests {
         #expect(asks())
     }
 
-    @Test("every started repeat raises the attempt counter, audited or not, and a saved audit outlives an unreadable plan")
+    @Test("every audited correction raises the attempt counter, and a saved audit outlives an unreadable plan")
     func attemptsAndSavedAudit() async throws {
         let fixture = try await ProductionFramesFixture.make()
         defer { fixture.context.document.close() }
@@ -115,12 +133,18 @@ struct FrameAuditToolTests {
             #expect(first["verdict"] as? String == "RERENDER")
             #expect(first["auto_rerender_attempt"] as? Int == 0)
         }
-        _ = try render("second", width: 480, minute: 2)
+        let second = try render("second", width: 480, minute: 2)
+        #expect(try await audit(second)["auto_rerender_attempt"] as? Int == 1)
+        // An unaudited result is no correction round, and the first picture keeps its count after later runs.
+        _ = try render("unaudited", width: 400, minute: 2.5)
+        #expect(try await audit(image)["auto_rerender_attempt"] as? Int == 0)
         let newest = try render("third", width: 640, minute: 3)
         let third = try await audit(newest)
         #expect(third["auto_rerender_attempt"] as? Int == 2)
         #expect(third["verdict"] as? String == "USER_DECIDES")
         #expect(try await saved(image)["auto_rerender_attempt"] as? Int == 0)
+        // Going back to the first picture is one more round.
+        #expect(try await audit(render("fourth", width: 320, minute: 4))["auto_rerender_attempt"] as? Int == 3)
 
         let plan = fixture.root.appendingPathComponent(ProductionPlanProjectionV1.versionPath(projection.header.revision))
         try Data("unreadable plan".utf8).write(to: plan)

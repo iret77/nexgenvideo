@@ -2,6 +2,20 @@ import AppKit
 import NexGenEngine
 import SwiftUI
 
+/// A compared frame decodes and hashes its bytes in its own body, so a closed section costs nothing.
+private struct ColorReferenceFrame: View {
+    let data: Data
+    let title: String
+    let id: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+            Text(title).interfaceFont(size: AppTheme.Typography.metadata)
+            if let image = NSImage(data: data) { Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: AppTheme.Layout.previewMinHeight) }
+        }.reviewAcceptanceProbe("color.reference.frame." + id, text: FileDigest.sha256(of: data))
+    }
+}
+
 struct ColorReferenceComparisonView: View {
     let clipID: String
     @Environment(EditorViewModel.self) private var editor
@@ -31,8 +45,8 @@ struct ColorReferenceComparisonView: View {
                     .reviewAcceptanceProbe("color.reference.measure", state: available && referenceID != nil)
                 if comparison.busy { ProgressView("Checking color and source bytes…") }
                 if let snapshot = comparison.snapshot {
-                    frame(snapshot.images[0], title: "Measured graded clip", id: "clip")
-                    frame(snapshot.images[1], title: "Raw reference · " + snapshot.referenceName, id: "reference")
+                    ColorReferenceFrame(data: snapshot.images[0], title: "Measured graded clip", id: "clip")
+                    ColorReferenceFrame(data: snapshot.images[1], title: "Raw reference · " + snapshot.referenceName, id: "reference")
                     measurements(snapshot.measurements)
                         .reviewAcceptanceProbe("color.reference.comparison", text: snapshot.id.uuidString)
                     Text("Measured values describe these frames. They do not certify a creative match.")
@@ -74,13 +88,6 @@ struct ColorReferenceComparisonView: View {
             if !streaming { comparison.agentFinished(editor: editor) }
         }
         .onDisappear { comparison.discard() }
-    }
-
-    private func frame(_ data: Data, title: String, id: String) -> some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-            Text(title).interfaceFont(size: AppTheme.Typography.metadata)
-            if let image = NSImage(data: data) { Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: AppTheme.Layout.previewMinHeight) }
-        }.reviewAcceptanceProbe("color.reference.frame." + id, text: FileDigest.sha256(of: data))
     }
 
     private func measurements(_ values: ColorReferenceMeasurements) -> some View {

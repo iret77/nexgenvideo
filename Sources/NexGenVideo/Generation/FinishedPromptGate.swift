@@ -50,7 +50,8 @@ enum FinishedPromptGate {
         guard let recipe else { return .agent(text: nil) }
         var texts = [recipe.intent, recipe.setting, recipe.lighting, recipe.style]
         texts += (recipe.steering ?? []).compactMap(\.camera)
-        return .agent(text: texts.filter { !$0.isEmpty }.joined(separator: "\n"))
+        // Compared in the form the compiler gives it, so spacing never changes the verdict.
+        return .agent(text: texts.map(PromptComposer.normalize).filter { !$0.isEmpty }.joined(separator: "\n"))
     }
 
     /// `content` is what the plan says is on the object; the agent reads the prompt against it.
@@ -88,12 +89,14 @@ enum FinishedPromptGate {
         return review
     }
 
-    /// Refuses the prompt with a message for the agent; reading tasks do not refuse.
-    static func require(_ prompt: String, modality: PromptComposer.Modality, modelID: String, source: Source) throws {
+    /// Refuses the prompt with a message for the agent; reading tasks do not refuse and are returned.
+    @discardableResult
+    static func require(_ prompt: String, modality: PromptComposer.Modality, modelID: String, source: Source) throws -> [String] {
         let review = Self.review(prompt, modality: modality, modelID: modelID, source: source)
         guard review.refusals.isEmpty else {
             throw GenerationRequestError.gate("The prompt was not sent and nothing was spent.\n" + review.summary)
         }
+        return review.readingTasks
     }
 
     /// A prompt the user sends: only a painted view is refused, because it always spends money on the wrong picture.

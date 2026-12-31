@@ -82,6 +82,7 @@ enum SettingsOwnerAcceptance {
               env["NGV_WORKSPACE_UI_ACCEPTANCE"] == "1" else {
             FileHandle.standardError.write(Data("SETTINGS_OWNER_FAIL invalid isolated acceptance configuration\n".utf8)); exit(1)
         }
+        NativeAcceptanceStallGuard.ownProcess()
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         let menu = NSMenu()
@@ -141,7 +142,7 @@ enum SettingsOwnerAcceptance {
         let store = ModelCapabilityResearchStore(fileURL: storeURL)
         let researchRuns = ResearchRunCounter()
         let cancelledRunWait = Duration.seconds(ModelCapabilityResearchController.maximumResearchDurationSeconds)
-        let research = ModelCapabilityResearchController(store: store, locateExecutable: { URL(fileURLWithPath: "/native-acceptance/fake-claude") },
+        let research = ModelCapabilityResearchController(store: store, backend: { .claudeCode }, locateExecutable: { URL(fileURLWithPath: "/native-acceptance/fake-claude") },
             probe: { .init(executableURL: $0, version: "2.0.0", verifiedFlags: ClaudeCapabilityResearchProbe.requiredFlags) },
             research: { request, _ in
                 // The first run stays in progress until the native Cancel ends it.
@@ -452,15 +453,32 @@ enum SettingsOwnerAcceptance {
                 && probe("project.settings.preferredModel.fallback." + task.rawValue, in: window) == nil
                 && preferences.setup(for: task)?.modelIDs.contains(modelID) == false
         }
+        guard let title = probe("project.settings.preferredModel.title." + task.rawValue, in: window), title.bounds.width > 0 else {
+            throw GateBlocked("The rendered Project Settings text cannot be measured.")
+        }
+        // The text's drawn width gives its font size; a control's height only follows its minimum.
+        let measuredScale = renderedTextScale(of: task.sectionTitle, width: title.bounds.width)
+        guard abs(measuredScale - driver.interfaceScale()) < 0.05 else {
+            throw GateBlocked("Project Settings renders at scale \(measuredScale), not at the requested \(driver.interfaceScale()).")
+        }
         try driver.capture("project-preferred-model", target: window)
         // The validator holds this capture to the inspector viewport at this backing scale, not to the Settings window's size.
         try driver.record("project settings capture", fields: ["screenshot": driver.screenshots.last ?? "",
             "viewport": [host.bounds.width, host.bounds.height], "backingScale": window.backingScaleFactor,
-            "interfaceScale": driver.interfaceScale()])
+            "interfaceScale": driver.interfaceScale(), "measuredScale": measuredScale])
         editor.setPreferredModel(nil, for: task)
         try await driver.wait("cleared preference leaves the model outside generation") {
             !preferences.isEnabled(modelID) && !live()
         }
+    }
+
+    /// The interface scale whose regular interface font draws this one-line text at the measured width.
+    private static func renderedTextScale(of text: String, width: CGFloat) -> Double {
+        func difference(_ scale: Double) -> CGFloat {
+            let font = NSFont.systemFont(ofSize: AppTheme.Typography.ui * CGFloat(scale))
+            return abs((text as NSString).size(withAttributes: [.font: font]).width - width)
+        }
+        return stride(from: 0.5, through: 3, by: 0.01).min { difference($0) < difference($1) } ?? 0
     }
 
     private static func researchLifecycle(local: LocalState, catalog: ModelCatalog, research: ModelCapabilityResearchController,

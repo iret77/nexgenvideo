@@ -25,6 +25,12 @@ enum ProductionPlanningAcceptanceFixture {
         }
     }
 
+    /// Repins a fixture project; a new project always starts on the current knowledge.
+    nonisolated static func pin(_ revision: ProductionKnowledgeRevisionV1, dataRoot: URL) throws {
+        try? FileManager.default.removeItem(at: ProductionKnowledgePinStoreV1.url(dataRoot: dataRoot))
+        try ProductionKnowledgePinStoreV1.pinNewProject(dataRoot: dataRoot, revision: revision)
+    }
+
     static let projectName = "Light and shadow"
     static let timebase = RationalTimebaseV1(ticksPerSecond: 600, fpsNumerator: 30)
     static let actions = ["A red circle crosses a pale wall.", "A blue square fills the blank frame."]
@@ -54,7 +60,8 @@ enum ProductionPlanningAcceptanceFixture {
                            beforeTreatmentApproval: (@MainActor (Context) async throws -> Void)? = nil,
                            stopBeforeTreatment: Bool = false,
                            directorStyle: String? = nil,
-                           finalResolution: VideoResolution = .res1080p) async throws -> Context {
+                           finalResolution: VideoResolution = .res1080p,
+                           knowledge: ProductionKnowledgeRevisionV1? = nil) async throws -> Context {
         diagnosticStage("makeScript.enter")
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("Production planning \(UUID().uuidString).ngv")
@@ -82,6 +89,7 @@ enum ProductionPlanningAcceptanceFixture {
             diagnosticStage("startup.workflow-state.before")
             try startWorkflowWithoutVerificationModal(dataRoot: root)
             diagnosticStage("startup.workflow-state.after")
+            if let knowledge { try pin(knowledge, dataRoot: root) }
         } catch {
             diagnosticStage("startup.failed", error: error)
             throw error
@@ -292,7 +300,9 @@ enum ProductionPlanningAcceptanceFixture {
             "summary": "Light and shadow in two independent compositions.", "scenes": try object(scenes)], in: context)
     }
 
-    static func writeStoryboard(in context: Context) async throws -> StoryboardBundleSnapshot {
+    /// `shows` names what the moments of one shot show, by the shot's place; the abstract compositions show nothing recurring.
+    static func writeStoryboard(in context: Context, momentsPerShot: Int = 1,
+                                shows: (Int) -> [ContinuityRowV1.Appearance] = { _ in [] }) async throws -> StoryboardBundleSnapshot {
         let script = try PlanningWriterIO.script(dataRoot: context.dataRoot)
         let steps = script.scenes.flatMap { scene in
             scene.events.map { StoryboardV2.StoryStep(id: "step-\($0.id)", sceneID: scene.id,
@@ -320,11 +330,17 @@ enum ProductionPlanningAcceptanceFixture {
                 durationTicks: project.mode == .multicam ? duration : (index == 0 ? half : duration - half),
                 cameraID: project.mode == .multicam ? "camera-\(index + 1)" : nil,
                 framing: .init(scale: "wide", composition: "Shape centered against an uncluttered pale background.", cameraView: "frontal"),
-                moments: [.init(id: "moment-\(index + 1)", offsetTicks: 0, intent: step.action)])
+                moments: (0..<momentsPerShot).map { position in
+                    .init(id: "moment-\(index + 1)" + (position == 0 ? "" : "-\(position + 1)"),
+                          offsetTicks: Int64(position) * frameTicks, intent: step.action)
+                })
+        }
+        let rows = shots.enumerated().flatMap { index, shot in
+            shot.moments.map { ContinuityRowV1(targetID: $0.id, shows: shows(index)) }
         }
         let proposal = PipelineStoryboardBundleWriter.Proposal(summary: script.summary, steps: steps, bindings: bindings,
             timebase: clock, mode: project.mode, rangeStartTicks: start, rangeDurationTicks: duration, audio: nil, shots: shots,
-            continuity: shots.flatMap(\.moments).map { .init(targetID: $0.id, shows: []) })
+            continuity: rows, scriptNames: rows.allSatisfy(\.shows.isEmpty) ? nil : scriptNames)
         try await run("write_storyboard_bundle", args: ["origin": "agentProposal", "proposal": try object(proposal)], in: context)
         return try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false)
     }
@@ -385,8 +401,10 @@ enum ProductionPlanningAcceptanceFixture {
     /// `withPerformer` shows one Bible character in the first shot and blocks it at the approved Design image.
     static func makePromotion(withLookObligation: Bool = false, withPerformer: Bool = false, attachingSketches: Bool = true,
                               agentService: AgentService? = nil, presentation: Presentation = .nativeWindow,
-                              finalResolution: VideoResolution = .res1080p) async throws -> Context {
-        let context = try await makeScript(agentService: agentService, presentation: presentation, finalResolution: finalResolution)
+                              finalResolution: VideoResolution = .res1080p,
+                              knowledge: ProductionKnowledgeRevisionV1? = nil) async throws -> Context {
+        let context = try await makeScript(agentService: agentService, presentation: presentation, finalResolution: finalResolution,
+                                           knowledge: knowledge)
         var ready = false
         defer { if !ready { context.document.close() } }
         try await approve("script", in: context)
@@ -456,7 +474,7 @@ enum ProductionPlanningAcceptanceFixture {
                 coreInputs: .init(), referenceDemands: demands, selectedModelID: nil, selectedOffering: nil)
         }
         let proposal = PipelineProductionPlanWriter.Proposal(expectedDraftFingerprint: preparation.draft.sha256,
-            expectedAssetGraphFingerprint: preparation.graph.sha256, shots: shots)
+            expectedAssetGraphFingerprint: preparation.graph.sha256, shots: shots, sceneContinuity: try sceneContinuity(in: context))
         try await run("write_shotlist", args: ["origin": "agentProposal", "proposal": try object(proposal)], in: context)
         ready = true
         return context
@@ -551,7 +569,36 @@ enum ProductionPlanningAcceptanceFixture {
                 coreInputs: nil, referenceDemands: [], selectedModelID: nil, selectedOffering: nil)
         }
         return PipelineProductionPlanWriter.Proposal(expectedDraftFingerprint: prepared.draft.sha256,
-            expectedAssetGraphFingerprint: prepared.graph.sha256, shots: shots, musicvideoPlan: musicvideoPlan)
+            expectedAssetGraphFingerprint: prepared.graph.sha256, shots: shots, musicvideoPlan: musicvideoPlan,
+            sceneContinuity: try sceneContinuity(in: context))
+    }
+
+    /// A complete continuity plan in which every cut changes the camera angle; nil where the pinned knowledge has none
+    /// or every shot is imported.
+    static func sceneContinuity(in context: Context) throws -> SceneContinuityDraftV1? {
+        guard try ProductionKnowledgePinStoreV1.revision(dataRoot: context.dataRoot).appliesEvidenceDoctrine else { return nil }
+        let board = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot)
+        let intents = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: context.dataRoot, storyboard: board).shots
+        guard intents.contains(where: { $0.sourceMode != .imported }) else { return nil }
+        let steps = Dictionary(uniqueKeysWithValues: board.storyboard.steps.map { ($0.id, $0) })
+        var order: [String] = []
+        var lines: [String: [SceneShotContinuityV1]] = [:]
+        for (index, planned) in board.timing.shots.enumerated() {
+            guard let scene = steps[planned.primaryStepID]?.sceneID else { throw GateBlocked("The fixture lost a canonical story step.") }
+            if lines[scene] == nil { order.append(scene) }
+            lines[scene, default: []].append(.init(shotID: planned.id, framingSize: .wide,
+                cameraPosition: "Mark \(index + 1) in front of the pale wall, looking toward it.", background: "The pale wall."))
+        }
+        let scenes = order.map { scene in
+            SceneContinuityV1(sceneID: scene, groundPlan: "A pale wall closes the room. The shape moves along it, the camera marks lie in front of it.",
+                timeAndLight: "Midday, soft light from the left.", shots: lines[scene] ?? [])
+        }
+        let boundaries = zip(intents, intents.dropFirst()).map { outgoing, incoming -> SceneBoundaryV1 in
+            let continues = incoming.chainKind != .none && incoming.predecessorShotID == outgoing.shotID
+            return .init(outgoingShotID: outgoing.shotID, incomingShotID: incoming.shotID, kind: continues ? .continuation : .cut,
+                changesCameraAngle: !continues, handover: "The shape keeps its colour and direction and starts its next move.")
+        }
+        return .init(scenes: scenes, boundaries: boundaries)
     }
 
     static func prepareImportedSanity(in context: Context) async throws {
@@ -578,9 +625,10 @@ enum ProductionPlanningAcceptanceFixture {
 
     static func makeImportedAssembly(agentService: AgentService? = nil,
         presentation: Presentation = .nativeWindow,
+        knowledge: ProductionKnowledgeRevisionV1? = nil,
         beforeRenderReview: (@MainActor (Context) async throws -> Void)? = nil) async throws -> Context {
         diagnosticStage("makeImportedAssembly.enter")
-        let context = try await makeScript(agentService: agentService, presentation: presentation)
+        let context = try await makeScript(agentService: agentService, presentation: presentation, knowledge: knowledge)
         diagnosticStage("makeImportedAssembly.script-returned")
         var ready = false
         defer {

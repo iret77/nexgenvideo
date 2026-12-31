@@ -56,6 +56,15 @@ struct AgentSurfaceState: Equatable {
     let dockOwner: DockOwner
     let statusOwner: StatusOwner
 
+    /// Whether the owner takes the place above the result. A decision dock has no other place, so the agent's setup shows there too.
+    func dockLeads(inDecisionDock: Bool) -> Bool {
+        switch dockOwner {
+        case .composer: false
+        case .backendRecovery: inDecisionDock
+        case .spendApproval, .gateApproval, .dialog, .repairRecovery, .storyChoice, .handover: true
+        }
+    }
+
     static func resolve(_ input: Input) -> AgentSurfaceState {
         let waitsForStory = input.hasHostFollowUp && input.awaitsStoryChoice && !input.isStreaming && !input.hasTurnFailure
         let dockOwner: DockOwner
@@ -69,7 +78,7 @@ struct AgentSurfaceState: Equatable {
             dockOwner = .repairRecovery
         } else if waitsForStory {
             dockOwner = .storyChoice
-        } else if input.hasHostFollowUp {
+        } else if input.hasHostFollowUp, input.isStreaming || !input.needsBackendRecovery {
             dockOwner = .handover
         } else if input.needsBackendRecovery {
             dockOwner = .backendRecovery
@@ -100,7 +109,7 @@ struct AgentSurfaceState: Equatable {
             statusOwner = .turnFailure
         } else if waitsForStory {
             statusOwner = .storyChoice
-        } else if input.hasHostFollowUp {
+        } else if dockOwner == .handover {
             statusOwner = .hostFollowUp
         } else if input.isCheckingBackend {
             statusOwner = .backendChecking

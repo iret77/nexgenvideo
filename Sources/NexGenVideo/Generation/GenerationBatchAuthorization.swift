@@ -1,6 +1,16 @@
 import Foundation
 import NexGenEngine
 
+extension GenerationBatchStore.Snapshot {
+    /// Why a queued item stays unsent: a refusal newer than this batch's approval binds its shot, asset or request.
+    func refusalHold(itemID: String, home: URL) throws -> String? {
+        guard let item = batch.payload.items.first(where: { $0.id == itemID }) else { return nil }
+        if let refused = batch.refusedItem(holding: itemID, journal: journal) { return ProviderRefusalLog.holdReason(refused.purpose) }
+        return try ProviderRefusalLog.holdReason(for: item.refusalScope, approvedAt: journal.approvedAt,
+            isAutomatic: journal.startedAutomatically == true, home: home)
+    }
+}
+
 struct GenerationBatchAuthorization: Sendable, Equatable {
     let batchID: String
     let itemID: String
@@ -39,6 +49,9 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
         }
         try authorization.projectMutationScope?.requireCurrent(editor: editor)
         let snapshot = try current(package: package, editor: editor, bible: bible)
+        if let home = editor.workingRoot, let reason = try snapshot.refusalHold(itemID: itemID, home: home) {
+            throw GenerationRequestError.gate(reason)
+        }
         if let ceiling = package.payload.estimate {
             if let quote = authorization.estimate, quote.eurAmount > ceiling.eurAmount {
                 throw GenerationRequestError.gate("The batch submission exceeds its reviewed price.")
@@ -68,11 +81,13 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
     }
 
     @MainActor
-    func recordProviderRequest(transactionID: String, requestID: String, resumable: Bool, editor: EditorViewModel) throws {
+    func recordProviderRequest(transactionID: String, requestID: String, resumable: Bool, jobIDs: [String] = [],
+                               editor: EditorViewModel) throws {
         guard let home = editor.workingRoot else { throw GenerationRequestError.storage("The batch project is closed.") }
         let snapshot = try GenerationBatchStore.load(id: batchID, home: home)
         _ = try GenerationBatchStore.update(snapshot, editor: editor) {
-            try $0.recordProviderRequest(itemID: itemID, transactionID: transactionID, requestID: requestID, resumable: resumable)
+            try $0.recordProviderRequest(itemID: itemID, transactionID: transactionID, requestID: requestID, resumable: resumable,
+                jobIDs: jobIDs)
         }
     }
 
@@ -92,10 +107,11 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
 
     /// The provider ended this job without a result.
     @MainActor
-    func recordFailure(detail: String, editor: EditorViewModel) throws {
+    func recordFailure(detail: String, refused: Bool = false, editor: EditorViewModel) throws {
         let blank = detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         try GenerationBatchStore.recordFailure(self,
-            detail: blank ? "The provider ended this job without a result." : detail, editor: editor)
+            detail: blank ? "The provider ended this job without a result." : detail,
+            refusal: refused ? .refused : nil, editor: editor)
     }
 
     @MainActor
@@ -131,6 +147,9 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
                 throw GenerationRequestError.storage("A completed batch output changed while its receipt was verified.")
             }
         }
+        let refused = execution.transactionID.map { editor.generationService.refusedTransactions.contains($0) } ?? false
+        // The provider may still run and bill the other jobs of a partly refused request.
+        let isOpen = execution.transactionID.map { GenerationService.isOpen($0, in: editor.generationLog) } ?? false
         let updated = try GenerationBatchStore.updateExecution(snapshot, itemID: itemID, editor: editor) { journal in
             if [.running, .blocked].contains(execution.state), !ready.isEmpty,
                ready.count + undelivered == item.package.payload.outputCount,
@@ -144,8 +163,10 @@ struct GenerationBatchAuthorization: Sendable, Equatable {
                     }
                     return nil
                 }.first
-                try journal.stop(itemID: itemID, state: .blocked,
-                    detail: failure ?? "The provider job has not produced every requested output. Reconcile the recorded request before retrying.")
+                // Only a refused job whose end is confirmed is over; one whose end is open stays blocked.
+                try journal.stop(itemID: itemID, state: refused && !isOpen ? .failed : .blocked,
+                    detail: failure ?? "The provider job has not produced every requested output. Reconcile the recorded request before retrying.",
+                    refusal: refused ? .refused : nil)
             }
         }
         if GenerationBatchCoordinator.completedItemIDs(updated.journal).contains(itemID) {

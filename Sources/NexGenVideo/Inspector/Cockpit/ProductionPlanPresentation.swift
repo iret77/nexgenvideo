@@ -8,8 +8,127 @@ enum ProductionPlanPresentation {
         let storyboard: StoryboardBundleSnapshot
         let inventory: PipelineProductionPlanReadStore.Inventory
         let names: ProductionReferenceNames
+        let continuity: Continuity
+
+        /// Marked shots stop every change of the plan until they are repaired.
+        var needsRepair: Bool { !inventory.problems.isEmpty }
 
         func number(_ id: String) -> Int? { projection.shots.firstIndex { $0.id == id }.map { $0 + 1 } }
+    }
+
+    /// The scene continuity plan as the director reads it; empty for projects without one.
+    struct Continuity: Sendable, Equatable {
+        struct Scene: Sendable, Equatable {
+            let id: String
+            let title: String
+            let groundPlan: String?
+            let timeAndLight: String?
+            /// The director's words when the plan of this scene was skipped.
+            let waiver: String?
+        }
+
+        /// What happens between a shot and the one before it.
+        struct Cut: Sendable, Equatable {
+            let title: String
+            let change: String?
+            let handover: String
+            let directed: String?
+        }
+
+        struct Line: Sendable, Equatable {
+            let view: String
+            let background: String
+            let extras: [String]
+            let fixedSides: [String]
+        }
+
+        var scenes: [String: Scene] = [:]
+        var sceneIDByShot: [String: String] = [:]
+        /// Keyed by the incoming shot.
+        var cuts: [String: Cut] = [:]
+        var lines: [String: Line] = [:]
+
+        func scene(of shotID: String) -> Scene? { sceneIDByShot[shotID].flatMap { scenes[$0] } }
+
+        /// What approving the Shot List also approves, in film order: skipped scene plans and directed jump cuts.
+        struct Exception: Identifiable, Sendable, Equatable {
+            let id: String
+            let title: String
+            let detail: String
+        }
+
+        func exceptions(_ shotIDs: [String]) -> [Exception] {
+            var seen = Set<String>()
+            return shotIDs.enumerated().flatMap { index, shotID -> [Exception] in
+                var result: [Exception] = []
+                if let scene = self.scene(of: shotID), let waiver = scene.waiver, seen.insert(scene.id).inserted {
+                    result.append(.init(id: "scene." + scene.id, title: scene.title + " · " + String(localized: "Scene plan skipped by the director"), detail: waiver))
+                }
+                if let cut = cuts[shotID], let directed = cut.directed {
+                    result.append(.init(id: "cut." + shotID, title: String(localized: "Before shot \(index + 1)") + " · " + cut.title, detail: directed))
+                }
+                return result
+            }
+        }
+    }
+
+    static func continuity(projection: ProductionPlanProjectionV1, plan: SceneContinuityPlanV1?, waivers: [String: ScenePlanWaiverV1],
+                           sceneTitles: [String: String], bible: Bible?) -> Continuity {
+        guard plan != nil || !waivers.isEmpty else { return .init() }
+        var result = Continuity()
+        for binding in projection.editorialBindings {
+            let id = binding.sceneID, title = sceneTitles[id] ?? id
+            result.sceneIDByShot[binding.shotID] = id
+            guard result.scenes[id] == nil else { continue }
+            if let scene = plan?.scenes.first(where: { $0.sceneID == id }) {
+                result.scenes[id] = .init(id: id, title: title, groundPlan: scene.groundPlan, timeAndLight: scene.timeAndLight, waiver: nil)
+            } else if let waiver = waivers[id] {
+                result.scenes[id] = .init(id: id, title: title, groundPlan: nil, timeAndLight: nil, waiver: waiver.directorWords)
+            }
+        }
+        guard let plan else { return result }
+        for line in plan.scenes.flatMap(\.shots) {
+            result.lines[line.shotID] = .init(view: sizeLabel(line.framingSize) + " · " + line.cameraPosition, background: line.background,
+                extras: line.extras.map { "\($0.count) · \($0.place) · \($0.activity)" },
+                fixedSides: line.fixedSides.map { fixed in
+                    let name = bible?.name(of: fixed.subjectID) ?? fixed.subjectID
+                    let side = fixed.side == .left ? String(localized: "own left side") : String(localized: "own right side")
+                    return "\(name): \(fixed.detail) · \(side)"
+                })
+        }
+        for boundary in plan.boundaries { result.cuts[boundary.incomingShotID] = cut(boundary, plan: plan) }
+        return result
+    }
+
+    static func cut(_ boundary: SceneBoundaryV1, plan: SceneContinuityPlanV1) -> Continuity.Cut {
+        let title = switch boundary.kind {
+        case .cut: String(localized: "Cut")
+        case .ellipsis: String(localized: "Cut with a time jump")
+        case .continuation: String(localized: "Continues without a cut")
+        }
+        var changes: [String] = []
+        if boundary.kind != .continuation {
+            if let outgoing = plan.line(for: boundary.outgoingShotID)?.framingSize, let incoming = plan.line(for: boundary.incomingShotID)?.framingSize {
+                changes.append(outgoing == incoming ? String(localized: "Same shot size (\(sizeLabel(incoming)))")
+                    : String(localized: "\(sizeLabel(outgoing)) to \(sizeLabel(incoming))"))
+            }
+            changes.append(boundary.changesCameraAngle ? String(localized: "New camera angle") : String(localized: "Same camera angle"))
+        }
+        return .init(title: title, change: changes.isEmpty ? nil : changes.joined(separator: " · "), handover: boundary.handover,
+            directed: boundary.directedException.map { String(localized: "Jump cut. Approving this Shot List allows it, with this reason: \($0)") })
+    }
+
+    static func sizeLabel(_ size: SceneFramingSizeV1) -> String {
+        switch size {
+        case .extremeWide: String(localized: "Extreme wide")
+        case .wide: String(localized: "Wide")
+        case .full: String(localized: "Full")
+        case .medium: String(localized: "Medium")
+        case .mediumCloseUp: String(localized: "Medium close-up")
+        case .closeUp: String(localized: "Close-up")
+        case .extremeCloseUp: String(localized: "Extreme close-up")
+        case .insert: String(localized: "Insert")
+        }
     }
 
     static func projectionIfPresent(dataRoot: URL) throws -> ProductionPlanProjectionV1? {
@@ -23,15 +142,49 @@ enum ProductionPlanPresentation {
         return try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
     }
 
+    /// The current Shot List. A missing file or stale model marks its shots; a problem of the whole plan is thrown.
     static func load(dataRoot: URL) throws -> Snapshot? {
+        do { return try loadCurrent(dataRoot: dataRoot) }
+        catch {
+            guard let shown = try? loadWithProblems(dataRoot: dataRoot) else { throw error }
+            return shown
+        }
+    }
+
+    /// Nil when no single shot explains why the plan cannot be used.
+    private static func loadWithProblems(dataRoot: URL) throws -> Snapshot? {
+        let board = try PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false)
+        let plan = try ProductionPlanDisplayReadV1.read(dataRoot: dataRoot, storyboard: board)
+        let inventory = try PipelineProductionPlanReadStore.shownInventory(plan, dataRoot: dataRoot)
+        guard !inventory.problems.isEmpty else { return nil }
+        return try snapshot(plan.projection, draft: plan.draft, board: board, inventory: inventory, dataRoot: dataRoot)
+    }
+
+    private static func loadCurrent(dataRoot: URL) throws -> Snapshot? {
         guard let projection = try projectionIfPresent(dataRoot: dataRoot) else { return nil }
         let board = try PlanningWriterIO.storyboard(dataRoot: dataRoot)
         let draft = try ProductionPlanningStoreV1.readShotPlanning(dataRoot: dataRoot, storyboard: board)
         try ProductionPlanProjectionValidatorV1.validate(projection, storyboard: board, draft: draft)
         let inventory = try PipelineProductionPlanReadStore.inventory(dataRoot: dataRoot)
         guard inventory.projection == projection else { throw ToolError("The Shot List changed. Reload it before reviewing.") }
+        return try snapshot(projection, draft: draft, board: board, inventory: inventory, dataRoot: dataRoot)
+    }
+
+    private static func snapshot(_ projection: ProductionPlanProjectionV1, draft: ShotPlanningDraftV1, board: StoryboardBundleSnapshot,
+                                 inventory: PipelineProductionPlanReadStore.Inventory, dataRoot: URL) throws -> Snapshot {
+        let plan = try SceneContinuityPlanStoreV1.loadIfPresent(dataRoot: dataRoot)
+        let waivers = try SceneContinuityPlanStoreV1.waivers(dataRoot: dataRoot)?.inForce ?? [:]
+        let titles = Dictionary(try PlanningWriterIO.script(dataRoot: dataRoot).scenes.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
         return Snapshot(projection: projection, draft: draft, storyboard: board, inventory: inventory,
-                        names: try ProductionReferenceNames.bible(dataRoot: dataRoot))
+            names: try ProductionReferenceNames.bible(dataRoot: dataRoot),
+            continuity: continuity(projection: projection, plan: plan, waivers: waivers, sceneTitles: titles, bible: try loadBible(dataRoot: dataRoot)))
+    }
+
+    static let costNote = String(localized: "Generation cost is not quoted in this plan. Each prepared generation request shows its estimate or an explicit unknown price before you approve generation.")
+
+    /// What a shot's full length is: imported footage was not generated.
+    static func nativeLengthLabel(_ mode: ExecutionSourceModeV1) -> String {
+        mode == .imported ? String(localized: "Source length") : String(localized: "Generated duration")
     }
 
     static func sourceLabel(_ mode: ExecutionSourceModeV1) -> String {
@@ -131,10 +284,26 @@ extension ProductionPlanPresentation {
 
     static func duration(_ seconds: Double) -> String { FilmTileView.duration(seconds) ?? "0 s" }
 
-    /// A length something has to match or reach: hundredths show as soon as it does not last whole seconds.
+    /// The planned model by name. A loaded catalog without it says so; before that, an unknown model stays unnamed instead of showing its id.
+    static func modelName(_ id: String, displayName: String, catalogLoaded: Bool) -> String? {
+        guard displayName == id else { return displayName }
+        return catalogLoaded ? String(localized: "Model no longer available") : nil
+    }
+
+    /// A length something has to match: hundredths show as soon as it does not last whole seconds.
     static func exactDuration(_ seconds: Double) -> String {
-        let value = seconds.isFinite ? (seconds * 100).rounded() / 100 : 0
-        return "\(value.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX")))) s"
+        hundredths(seconds.isFinite ? (seconds * 100).rounded() / 100 : 0)
+    }
+
+    /// A length something has to reach, never shown lower than what is checked.
+    static func minimumDuration(_ seconds: Double) -> String {
+        hundredths(seconds.isFinite ? (seconds * 100 - 1e-6).rounded(.up) / 100 : 0)
+    }
+
+    static func count(_ number: Int, _ noun: String) -> String { "\(number) \(noun)\(number == 1 ? "" : "s")" }
+
+    private static func hundredths(_ value: Double) -> String {
+        "\(value.formatted(.number.precision(.fractionLength(0...2)).locale(Locale(identifier: "en_US_POSIX")))) s"
     }
 
     /// Every shot in film order; a filter leaves shots out but never renumbers the others.
@@ -264,9 +433,10 @@ extension ProductionPlanPresentation {
 /// Whether a shot's production settings can be edited now, and why not.
 @MainActor
 enum ProductionPlanEditing {
-    static func unavailableReason(_ editor: EditorViewModel, home: URL?, loading: Bool, failed: Bool) -> String? {
+    static func unavailableReason(_ editor: EditorViewModel, home: URL?, loading: Bool, failed: Bool, marked: Bool) -> String? {
         if loading { return "Loading the Shot List before production settings can be edited." }
         if failed { return "Reload the Shot List before editing production settings." }
+        if marked { return "Repair the marked shots before editing production settings." }
         guard home == editor.workingRoot, let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else {
             return "Open this production project and load its Shot List before editing settings."
         }

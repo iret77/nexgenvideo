@@ -142,11 +142,13 @@ enum ProductionV2PreRenderAcceptance {
         }
         for shot in snapshot.shots {
             guard driver.state("render-review.inspected." + shot.shotID, in: window) == false else { throw GateBlocked("A shot was already inspected before native input.") }
-            // Everything bound to the shot counts, also what was prepared from its original footage.
-            var boundPaths = Set<String>()
-            let visibleRefs = ((shot.sourceInput.map { [$0] } ?? []) + shot.review.conditioning.filter {
-                ["png", "jpg", "jpeg", "webp", "mov", "mp4"].contains(URL(fileURLWithPath: $0.path).pathExtension.lowercased())
-            }).filter { boundPaths.insert($0.path).inserted }
+            // Everything bound to the shot counts, also what was prepared from its original footage or a still is animated from.
+            let animatedStill = projection.shots.first { $0.id == shot.shotID }.flatMap { ShotDeliveryModeResolverV1.resolve($0) } == .timelineAnimatedStill
+            let visibleRefs = RenderReviewPresentation.inputs(of: shot, animatedStill: animatedStill, names: [:]).used
+                .filter { $0.medium != .audio }.map(\.reference)
+            guard !animatedStill || shot.review.evidence.contains(where: { $0.role == "host.render-review-input" && visibleRefs.contains($0) }) else {
+                throw GateBlocked("An animated still shows no start frame among its inputs.")
+            }
             if let predecessor = shot.review.predecessor {
                 guard let previous = snapshot.shots.firstIndex(where: { $0.shotID == predecessor.predecessorShotID }),
                       let current = snapshot.shots.firstIndex(where: { $0.shotID == shot.shotID }), previous < current else {

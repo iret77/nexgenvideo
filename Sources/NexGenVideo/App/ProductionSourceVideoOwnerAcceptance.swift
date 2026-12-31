@@ -35,7 +35,7 @@ enum ProductionSourceVideoOwnerAcceptance {
             }
             try await driver.wait("source-recipe recording context") { !editor.agentService.isStreaming && editor.agentService.currentSessionId != nil }
             try await driver.click("editor.workspace.production", in: window, enabled: false)
-            let source = try await ProductionSourceModeFixture.makeMovingVideo()
+            let source = try await ProductionSourceModeFixture.makeMovingVideo(destination: output.appendingPathComponent("Source modes moving video.mov"))
             defer { try? FileManager.default.removeItem(at: source) }
             _ = try await ProductionV2PlanningAcceptance.run(context: context, sourceVideo: source, driver: driver,
                 generatedFirstShot: kind != .aiEnhanced, sketchGeneration: generation.first,
@@ -84,7 +84,7 @@ enum ProductionSourceVideoOwnerAcceptance {
                     rangePlacement: .endingAtSourceEnd, nextUnrenderedShotID: draft.shots[1].shotID)
                 selected.append(["shotID": draft.shots[0].shotID, "takeID": take, "rangeID": range.id])
                 guard let home = editor.workingRoot else { throw GateBlocked("The selected predecessor has no working copy.") }
-                let predecessor = try await TakeReview.capture(takeID: take, home: home)
+                let predecessor = try await TakeReview.capture(takeID: take, home: home, editor: editor)
                 let local = try ProjectLocalFile.requireHash(predecessor.take.output.sha256,
                     at: predecessor.take.output.path, dataRoot: root)
                 negative = try await rejectChangedBytes(local: local, shotID: draft.shots[1].shotID,
@@ -217,6 +217,9 @@ enum ProductionSourceVideoOwnerAcceptance {
         try FileManager.default.createDirectory(at: evidence, withIntermediateDirectories: true)
         let paths = [ProductionPlanProjectionV1.versionPath(projection.header.revision), ShotPlanningDraftV1.currentPath,
             StoryboardTimingV1.currentPath, RenderReviewV1.currentPath, ProductionPlanAssemblyProofV1.relativePath]
+        for (phase, path) in ProductionV2PlanningAcceptance.approvedDocuments(revision: projection.header.revision) {
+            try Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: dataRoot)).write(to: output.appendingPathComponent("approved-" + phase))
+        }
         var files: [String: String] = [:]
         for (index, path) in paths.enumerated() {
             let bytes = try Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: dataRoot))

@@ -226,6 +226,7 @@ enum ExampleAudioAnalysisSelfTest {
     static func runIfRequested() {
         let environment = ProcessInfo.processInfo.environment
         guard environment["NGV_EXAMPLE_ANALYSIS_PACK"] != nil else { return }
+        NativeAcceptanceStallGuard.ownProcess()
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
         BundledFonts.register()

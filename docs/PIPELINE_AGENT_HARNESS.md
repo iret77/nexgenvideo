@@ -52,7 +52,7 @@ Paths are relative to the pipeline data root; `N` identifies the immutable revis
 | Storyboard | `PipelineStoryboardBundleWriter` / `write_storyboard_bundle` | `storyboard/vN.v2.yaml` and `current.v2.yaml`; versioned/current causality, timing and identity JSON alongside it |
 | Shot Planning | `PipelineShotPlanningWriter` / `write_shot_planning_draft` | `shot-planning/vN.v1.json`, `shot-planning/current.v1.json` |
 | Bible | `write_bible` | `bible/bible.yaml`, generated-asset proof, and referenced files |
-| Shot List | `PipelineProductionPlanWriter` / `write_shotlist` | `shotlist/vN.v5.yaml`, `shot-planning/promotion-vN.v1.json`, `shot-planning/promotion-current.v1.json` |
+| Shot List | `PipelineProductionPlanWriter` / `write_shotlist` | `shotlist/vN.v5.yaml`, `shot-planning/promotion-vN.v1.json`, `shot-planning/promotion-current.v1.json`; from production knowledge 3.8.2 `shotlist/scene-continuity-vN.v1.json`, with the director's waivers in `shotlist/scene-plan-waivers.v1.json` |
 | Sanity | `run_sanity` | `sanity/report.json` |
 | Frames | `run_phase`, `crop_to_aspect`, `record_render`, `save_frame_audit` | role-aware Frames manifest, exact images, exact audits |
 | Render Review | `PipelineRenderReviewWriter` / host page review started by `get_render_review_inputs` | `render-review/vN.v1.json`, `render-review/current.v1.json`, exact bound receipts under `render-review/receipts/` |
@@ -98,7 +98,9 @@ Every generated still that is not a frame gets one recorded look in `image-verdi
 text. A generated Production Design reference or lighting anchor, every generated image a Bible binds and a
 generated sketch need a current match before they are bound or assigned. `GeneratedImageGate` decides this
 for the writers and approvals of both phases; it recognizes a generated image by its generation receipt or
-staging record, not by its path. Images the user confirmed or chose and spatial geometry need none. While
+staging record, not by its path. A look at a Bible image also holds only for the description of its state or
+variant: the write that binds the image binds its look to that description, and once the description changes,
+the approval asks for a new look at that entity's images. Images the user confirmed or chose and spatial geometry need none. While
 Frames is open, a generated frame gets its look with `save_frame_audit`.
 
 The same gate covers the free references of an agent's image or video order, single or batch: before the
@@ -183,6 +185,8 @@ Brief; without a choice, compilation opens the native model choice. An agent-sup
 - Every media path referenced by the Shot List is part of its exact-byte lineage. Replacing an
   AI-enhancement source or explicit reference at the same path invalidates Shot List and every
   downstream phase.
+- The Shot List view still opens when single shots have a missing file or an outdated model and marks
+  those shots; gates, writers and renders stay strict.
 - Every generated or AI-enhanced Shot List shot carries its action, states, camera, blocking and
   acceptance as `ExecutionShotV1` in the production plan (`shotlist/vN.v5.yaml`); imported shots omit
   the generation requirement. Active core production profiles determine which conditional fields and

@@ -78,6 +78,9 @@ struct ModelCapabilityResearchPane: View {
                 if let review = research.review {
                     reviewCard(review)
                 }
+                if !targets.isEmpty, let reason = research.unavailableReason {
+                    SettingsNotice(text: reason, systemImage: "lock.slash", tone: .neutral)
+                }
                 ForEach(targets) { target in
                     researchTargetCard(target)
                 }
@@ -189,7 +192,10 @@ struct ModelCapabilityResearchPane: View {
             .buttonStyle(.capsule(.prominent, size: .regular))
             .disabled(research.phase == .checking
                 || research.phase == .researching
-                || research.phase == .saving)
+                || research.phase == .saving
+                || research.unavailableReason != nil)
+            .help(research.unavailableReason ?? "")
+            .accessibilityHint(research.unavailableReason ?? "")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

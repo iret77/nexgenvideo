@@ -1,5 +1,6 @@
 import Foundation
 import NexGenEngine
+import os
 import Testing
 @testable import NexGenVideo
 
@@ -192,6 +193,50 @@ struct ModelCapabilityResearchTests {
         }
     }
 
+    @Test("an API-key agent says why research is unavailable instead of starting Claude Code")
+    @MainActor
+    func researchNeedsClaudeCode() async throws {
+        let (request, _) = try decodedFixture("image-gemini-2.5")
+        let target = ModelCapabilityResearchTargetV1(id: "target", modelDisplayName: "Nano Banana", request: request,
+            fallback: fallbackProfile(identity: request.binding.identity, integers: [CapabilityFieldIDV1.imageReferences: 1],
+                origin: .inherited, observedAt: "2026-08-01"),
+            usesSyntheticIdentity: false)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("model-capability-research-\(UUID().uuidString).json")
+        func controller(_ backend: AgentBackend) -> ModelCapabilityResearchController {
+            ModelCapabilityResearchController(store: .init(fileURL: file), backend: { backend }, locateExecutable: { nil })
+        }
+        let withKey = controller(.anthropicAPI)
+        withKey.startResearch(target)
+        #expect(withKey.unavailableReason != nil)
+        #expect(withKey.phase == .idle)
+
+        let withClaudeCode = controller(.claudeCode)
+        withClaudeCode.startResearch(target)
+        #expect(withClaudeCode.unavailableReason == nil)
+        #expect(withClaudeCode.phase == .checking)
+        withClaudeCode.cancelResearch(reset: true)
+
+        // The user switches to an API key while the program is still being checked.
+        let selected = OSAllocatedUnfairLock(initialState: AgentBackend.claudeCode)
+        let researched = OSAllocatedUnfairLock(initialState: false)
+        let switched = ModelCapabilityResearchController(store: .init(fileURL: file), backend: { selected.withLock { $0 } },
+            locateExecutable: { URL(fileURLWithPath: "/fixture/claude") },
+            probe: { url in
+                selected.withLock { $0 = .anthropicAPI }
+                return ClaudeCapabilityResearchProbeV1(executableURL: url, version: "fixture", verifiedFlags: [])
+            },
+            research: { _, _ in
+                researched.withLock { $0 = true }
+                throw CancellationError()
+            })
+        switched.startResearch(target)
+        #expect(switched.phase == .checking)
+        for _ in 0..<500 where switched.phase != .idle { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(switched.phase == .idle)
+        let didResearch = researched.withLock { $0 }
+        #expect(!didResearch)
+    }
+
     @Test("review is inert until accept; restart, disable, and delete are deterministic")
     func acceptanceAndStoreLifecycle() async throws {
         let (request, candidate) = try decodedFixture("image-gemini-2.5")
@@ -310,7 +355,11 @@ struct ModelCapabilityResearchTests {
                 try ModelCapabilityResearchStoreCodec.decode(data)
             }
         }
-        try expectRefused { root, _ in root["schema"] = "model-capability-research-store/v0" }
+        // V0 records had no status.
+        try expectRefused { root, record in
+            root["schema"] = "model-capability-research-store/v0"
+            record.removeObject(forKey: "status")
+        }
         try expectRefused { root, _ in root["unknown"] = true }
         try expectRefused { _, record in record["unknown"] = true }
         try expectRefused { _, record in record.removeObject(forKey: "status") }

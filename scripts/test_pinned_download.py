@@ -114,6 +114,31 @@ class PinnedDownloadTests(unittest.TestCase):
                 reuse.download(self.artifact, self.root / "timeout")
             self.assertEqual(response.call_count, 3)
 
+    def test_a_stall_limit_ends_only_transfers_without_progress(self):
+        def fetch(responses, name):
+            with patch.object(transfer, "PROGRESS_BYTES", 4), patch.object(transfer.time, "monotonic", side_effect=range(0, 10**6, 1000)):
+                return transfer.download_file(responses.pop, self.root / name, len(self.data), self.artifact["digest"], 1000, stall_seconds=60)
+        def serve(*starts):
+            timeouts = []
+            def pop(offset, timeout):
+                timeouts.append(timeout)
+                stop = next((start for start in starts if start > offset), len(self.data))
+                body = self.data[offset:stop]
+                headers = {"Content-Range": f"bytes {offset}-{len(self.data) - 1}/{len(self.data)}", "Content-Length": str(len(self.data) - offset)}
+                return Response(body, 206 if offset else 200, headers if offset else {}, TimeoutError() if stop < len(self.data) else None)
+            return type("Server", (), {"pop": staticmethod(pop), "timeouts": timeouts})
+        progressing = serve(4, 8, 12, 16, 20)
+        self.assertEqual(fetch(progressing, "slow").read_bytes(), self.data)
+        self.assertEqual(progressing.timeouts, [60] * 6)
+        with self.assertRaisesRegex(ValueError, "TimeoutError"):
+            fetch(serve(4, 5, 6, 7), "stalled")
+        # A server without ranges breaks off after 4 and after 8 bytes in turn and never delivers more.
+        lengths = iter((4, 8) * 20)
+        restarting = lambda offset, timeout: Response(self.data[:next(lengths)], failure=TimeoutError())
+        with self.assertRaisesRegex(ValueError, "TimeoutError"):
+            fetch(type("Server", (), {"pop": staticmethod(restarting)}), "restarted")
+        self.assertEqual(len(list(lengths)), 36)
+
     def test_retry_exhausting_deadline_stops_before_another_request(self):
         with patch.object(transfer.time, "monotonic", side_effect=[0, 0, 1501]), \
                 patch.object(reuse, "source_response", side_effect=ConnectionResetError()) as response:

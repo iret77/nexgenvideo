@@ -16,6 +16,8 @@ public enum SanityFindingCodeV1: String, Codable, Sendable, CaseIterable {
     case jumpCutSameFraming = "JUMP_CUT_SAME_FRAMING"
     case noEstablishingAtSectionStart = "NO_ESTABLISHING_AT_SECTION_START"
     case patternDrift = "PATTERN_DRIFT"
+    case cutWithoutChange = "CUT_WITHOUT_CHANGE"
+    case repeatedCoverage = "REPEATED_COVERAGE"
     // Coverage and mode
     case uncoveredGap = "UNCOVERED_GAP"
     case uncoveredTail = "UNCOVERED_TAIL"
@@ -38,6 +40,7 @@ public enum SanityFindingCodeV1: String, Codable, Sendable, CaseIterable {
     case continuityLocksMissing = "CONTINUITY_LOCKS_MISSING"
     // The bound model
     case productionRouteMissing = "PRODUCTION_ROUTE_MISSING"
+    case sceneVideoModelsMixed = "SCENE_VIDEO_MODELS_MIXED"
     case ratioNotSupported = "RATIO_NOT_SUPPORTED"
     case shotUnderModelMinimum = "SHOT_UNDER_SEEDANCE_MIN"
     case longTakeRiskUndeclared = "LONG_TAKE_RISK_UNDECLARED"
@@ -85,6 +88,8 @@ public enum SanityFindingCodeV1: String, Codable, Sendable, CaseIterable {
         case .jumpCutSameFraming: (.warn, "the cut will jump: same place, same size, same angle.")
         case .noEstablishingAtSectionStart: (.info, "a new place starts without a wide shot.")
         case .patternDrift: (.warn, "shot sizes or lengths differ from the chosen director pattern.")
+        case .cutWithoutChange: (.error, "the cut changes neither the shot size nor the camera angle.")
+        case .repeatedCoverage: (.error, "the same view of the same action again.")
         case .uncoveredGap: (.warn, "part of the timeline has no picture.")
         case .uncoveredTail: (.warn, "the end of the timeline has no picture.")
         case .shotOverlap: (.warn, "overlap in time.")
@@ -104,6 +109,7 @@ public enum SanityFindingCodeV1: String, Codable, Sendable, CaseIterable {
         case .noBlockingAtT0: (.warn, "the plan does not say what people do at the first moment.")
         case .continuityLocksMissing: (.warn, "nothing says what must stay the same.")
         case .productionRouteMissing: (.error, "no model is chosen.")
+        case .sceneVideoModelsMixed: (.warn, "the shots of one scene use different video models.")
         case .ratioNotSupported: (.error, "the video would not have the picture format of the Brief.")
         case .shotUnderModelMinimum: (.info, "shorter than the chosen model can make; the rest is cut off.")
         case .longTakeRiskUndeclared: (.error, "longer than the chosen model can make.")

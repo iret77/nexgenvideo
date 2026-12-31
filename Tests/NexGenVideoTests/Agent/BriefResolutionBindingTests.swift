@@ -15,6 +15,32 @@ struct BriefResolutionBindingTests {
         #expect(BriefResolutionBinding.resolution(width: 3840, height: 2160) == nil)
     }
 
+    @Test func projectSettingsOfferOnlyResolutionsTheProductionCanDeliver() {
+        func offered(production: Bool = true, approved: Bool = false, model: [String]? = nil, _ width: Int = 1280, _ height: Int = 720) -> [QualityPreset] {
+            QualityPreset.offered(production: production, briefApproved: approved, modelResolutions: model, width: width, height: height)
+        }
+        #expect(offered() == [.hd720, .fullHD])
+        #expect(offered(model: ["480p", "720p"]) == [.hd720])
+        #expect(offered(model: ["480p", "720p"], 1920, 1080) == [.hd720, .fullHD])
+        #expect(offered(3840, 2160) == [.hd720, .fullHD, .fourK])
+        #expect(offered(approved: true, model: ["720p"]) == [.hd720, .twoK, .fourK])
+        #expect(offered(model: ["480p"]) == [.hd720, .fullHD])
+        #expect(offered(production: false, model: ["720p"]) == QualityPreset.allCases)
+    }
+
+    @Test func aNewAspectRatioKeepsTheChosenResolution() {
+        for aspect in AspectPreset.allCases {
+            for quality in [QualityPreset.hd720, .fullHD, .fourK] {
+                let current = quality.resolution(currentWidth: 1920, currentHeight: 1080)
+                let next = aspect.resolution(currentWidth: current.width, currentHeight: current.height)
+                #expect(quality.matches(width: next.width, height: next.height), "\(aspect) \(quality) \(next)")
+                #expect(AspectPreset.allCases.filter { $0.matches(width: next.width, height: next.height) } == [aspect])
+            }
+        }
+        let portrait = AspectPreset.nineSixteen.resolution(currentWidth: 1280, currentHeight: 720)
+        #expect(portrait.width == 720 && portrait.height == 1280)
+    }
+
     @Test func writeBriefTakesTheProjectResolution() throws {
         let omitted = try BriefResolutionBinding.bind(["mission": "demo"], width: 1280, height: 720)
         #expect(omitted["final_resolution"] as? String == "720p")
@@ -55,6 +81,26 @@ struct BriefResolutionBindingTests {
             declaredProductionContract: editor.declaredProductionContract, editor: editor,
             executionCoordinator: editor.pipelinePhaseRunCoordinator)
         #expect(readiness.approval.blocker == block)
+    }
+
+    @Test func aBriefWhoseImageModelRecordCannotBeSavedIsNotWritten() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("brief-record-\(UUID().uuidString)", isDirectory: true)
+        let harness = ToolHarness()
+        let editor = harness.editor
+        let root = try editor.openCoreBrief(at: home)
+        defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: home) }
+        editor.timeline.width = 1280
+        editor.timeline.height = 720
+        let folder = root.appendingPathComponent("brief")
+        if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
+        try Data("not a folder".utf8).write(to: folder)
+        let briefURL = root.appendingPathComponent(PipelineLayout.briefFile)
+        let before = try? Data(contentsOf: briefURL)
+        let result = await harness.runRaw("write_brief", args: ["project_dir": root.path, "mission": "single_release",
+            "target_platform": "YouTube", "aspect_ratio": "16:9", "project_mode": "section", "concept_type": "narrative",
+            "visual_medium": "live_action_realistic", "figures": "artist_only", "lyrics_integration": "literal"])
+        #expect(result.isError)
+        #expect((try? Data(contentsOf: briefURL)) == before)
     }
 
     @Test func aPlannedVideoOrdersTheResolutionOfTheBriefAndRefusesAnother() throws {

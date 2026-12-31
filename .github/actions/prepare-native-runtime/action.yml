@@ -1,12 +1,6 @@
 name: Prepare exact native acceptance runtime
 description: Verify the immutable shared app, pack and corresponding-source identity on macrunner.
 inputs:
-  artifact-id:
-    description: Immutable runtime artifact ID
-    required: true
-  run-id:
-    description: Runtime producer run ID
-    required: true
   identity-artifact-id:
     description: Validated runtime identity artifact
     required: true
@@ -26,17 +20,16 @@ runs:
     - uses: actions/download-artifact@v4
       with:
         merge-multiple: true
-        artifact-ids: ${{ inputs.artifact-id }}
-        run-id: ${{ inputs.run-id }}
-        github-token: ${{ github.token }}
-        path: ${{ runner.temp }}/native-runtime
-    - uses: actions/download-artifact@v4
-      with:
-        merge-multiple: true
         artifact-ids: ${{ inputs.identity-artifact-id }}
         run-id: ${{ github.run_id }}
         github-token: ${{ github.token }}
         path: ${{ runner.temp }}/native-identity
+    - name: Download the exact app bytes
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        NGV_NATIVE_IDENTITY_SHA: ${{ inputs.identity-sha }}
+      run: python3 scripts/workspace_native_ci.py download-app "$RUNNER_TEMP/native-runtime" "$RUNNER_TEMP/native-identity/identity.json" "$NGV_NATIVE_IDENTITY_SHA"
     - name: Verify same artifact bytes and source commit
       id: runtime
       shell: bash

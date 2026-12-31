@@ -55,22 +55,7 @@ struct FilmTileView: View {
                             .padding(AppTheme.Spacing.sm)
                     }
                 }
-            HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
-                Text(title)
-                    .interfaceFont(size: AppTheme.Typography.ui)
-                    .foregroundStyle(selected ? AppTheme.Text.primaryColor : AppTheme.Text.secondaryColor)
-                    .truncationMode(.tail)
-                Spacer(minLength: AppTheme.Spacing.none)
-                if let time {
-                    Text(time)
-                        .interfaceFont(size: AppTheme.Typography.metadata)
-                        .foregroundStyle(AppTheme.Text.mutedColor)
-                        .monospacedDigit()
-                        .layoutPriority(1)
-                }
-            }
-            .lineLimit(1)
-            .padding(.horizontal, AppTheme.Spacing.xs)
+            FilmTileLine(title: title, time: time, selected: selected)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -80,6 +65,32 @@ struct FilmTileView: View {
         guard seconds.isFinite, seconds >= 0 else { return nil }
         let text = String(format: seconds > 0 && seconds < 0.1 ? "%.2f" : "%.1f", locale: Locale(identifier: "en_US_POSIX"), seconds)
         return (text.hasSuffix(".0") ? String(text.dropLast(2)) : text) + " s"
+    }
+}
+
+/// The line below a film tile's picture.
+struct FilmTileLine: View {
+    let title: String
+    var time: String?
+    var selected = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
+            Text(title)
+                .interfaceFont(size: AppTheme.Typography.ui)
+                .foregroundStyle(selected ? AppTheme.Text.primaryColor : AppTheme.Text.secondaryColor)
+                .truncationMode(.tail)
+            Spacer(minLength: AppTheme.Spacing.none)
+            if let time {
+                Text(time)
+                    .interfaceFont(size: AppTheme.Typography.metadata)
+                    .foregroundStyle(AppTheme.Text.mutedColor)
+                    .monospacedDigit()
+                    .layoutPriority(1)
+            }
+        }
+        .lineLimit(1)
+        .padding(.horizontal, AppTheme.Spacing.xs)
     }
 }
 

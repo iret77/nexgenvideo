@@ -7,6 +7,18 @@ import Testing
 @MainActor
 @Suite("Phase spend approval", .serialized)
 struct PhaseSpendApprovalTests {
+    @Test("a saved image whose chat preview fails is no failed run")
+    func missingPreviewIsNoFailure() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("no-preview-\(UUID().uuidString).png")
+        try Data("not an image".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let result = try await ToolExecutor.completedGenerationResult(
+            text: "Saved.", asset: MediaAsset(url: file, type: .image, name: "Harbour"))
+        #expect(!result.isError)
+        guard case .text(let text)? = result.content.first, result.content.count == 1 else { Issue.record("Expected only text"); return }
+        #expect(text.hasPrefix("Saved.") && text.contains("'Harbour'"))
+    }
+
     private struct Fixture {
         let editor: EditorViewModel
         let dataRoot: URL

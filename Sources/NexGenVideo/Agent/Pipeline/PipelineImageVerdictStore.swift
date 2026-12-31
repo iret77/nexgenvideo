@@ -85,6 +85,8 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
     var recommendation: Recommendation? = nil
     /// Lettering of the request whose place is not in view.
     var hiddenLettering: [String]? = nil
+    /// The Bible's description of the entity's state or variant; nil until the Bible binds the image.
+    var descriptionSHA256: String? = nil
 
     var matches: Bool {
         mismatch == nil && Check.allCases.allSatisfy { check in
@@ -95,6 +97,11 @@ struct ImageVerdictV1: Codable, Equatable, Sendable {
     }
     /// The picture itself is wrong for its entity, whatever view it is used as.
     var faultsImage: Bool { checks.contains { $0.value == .mismatch && $0.key != Check.view.rawValue } }
+
+    func rests(onFactsOf other: Self) -> Bool {
+        expected == other.expected && approvedSHA256 == other.approvedSHA256
+            && (descriptionSHA256 == nil || other.descriptionSHA256 == nil || descriptionSHA256 == other.descriptionSHA256)
+    }
 
     func judges(_ sha256: String, _ kind: Kind, _ entityID: String) -> Bool {
         self.sha256 == sha256 && subject.kind == kind && subject.entityID == entityID
@@ -129,8 +136,7 @@ struct ImageVerdictDocument: Codable, Equatable, Sendable {
         var verdict = new
         let sameImage = verdicts.filter { $0.judges(verdict.sha256, verdict.subject.kind, verdict.subject.entityID) }
         let answered = sameImage.first {
-            $0.answered && ($0.faultsImage || $0.subject.view == verdict.subject.view)
-                && $0.expected == verdict.expected && $0.approvedSHA256 == verdict.approvedSHA256
+            $0.answered && ($0.faultsImage || $0.subject.view == verdict.subject.view) && $0.rests(onFactsOf: verdict)
         }
         if let answered {
             guard !verdict.matches, verdict.faultsImage || !answered.faultsImage else {
@@ -140,8 +146,7 @@ struct ImageVerdictDocument: Codable, Equatable, Sendable {
             verdict.answered = true
         }
         if verdict.matches, let declined = sameImage.first(where: {
-            $0.recommendation?.answered == true && $0.subject.view == verdict.subject.view
-                && $0.expected == verdict.expected && $0.approvedSHA256 == verdict.approvedSHA256
+            $0.recommendation?.answered == true && $0.subject.view == verdict.subject.view && $0.rests(onFactsOf: verdict)
         }) {
             verdict.recommendation = declined.recommendation
         }
@@ -159,6 +164,8 @@ struct ImageVerdictReview {
     let draft: ShotPlanningDraftV1?
     /// SHA-256 of each Storyboard moment's intent; read only when a sketch was judged.
     var moments: [String: String] = [:]
+    /// SHA-256 of each state or variant description in the Bible.
+    var descriptions: [String: String] = [:]
     let dataRoot: URL
 
     static func load(dataRoot: URL) throws -> Self {
@@ -170,7 +177,10 @@ struct ImageVerdictReview {
            let board = try? PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false) {
             for moment in board.timing.shots.flatMap(\.moments) { moments[moment.id] = FileDigest.sha256(of: Data(moment.intent.utf8)) }
         }
-        return .init(document: document, draft: draft, moments: moments, dataRoot: dataRoot)
+        let isDescribed = document.verdicts.contains { $0.descriptionSHA256 != nil }
+        // An unreadable Bible is reported by the check that reads it and must not stop its repair.
+        let descriptions = isDescribed ? (try? ImageVerdictDescriptions.saved(dataRoot: dataRoot))?.digests ?? [:] : [:]
+        return .init(document: document, draft: draft, moments: moments, descriptions: descriptions, dataRoot: dataRoot)
     }
 
     /// The approved obligations an image of this entity can serve.
@@ -196,12 +206,18 @@ struct ImageVerdictReview {
             || (request.referenceShotID != nil && request.referenceShotID != verdict.referenceShotID) { return false }
         if verdict.subject.kind == .sketch { return moments[verdict.subject.entityID] == verdict.approvedSHA256 }
         if verdict.subject.kind == .image { return true }
+        if isRedescribed(verdict) { return false }
         let serving = obligations(for: .init(kind: verdict.subject.kind, entityID: verdict.subject.entityID, name: name ?? verdict.subject.name))
         guard let shotID = verdict.referenceShotID, let id = verdict.obligationID else {
             return verdict.subject.kind == .look || serving.isEmpty
         }
         guard let obligation = serving.first(where: { $0.shotID == shotID && $0.obligation.id == id })?.obligation else { return false }
         return try StoryImageRequestCheck.digest(obligation) == verdict.approvedSHA256
+    }
+
+    private func isRedescribed(_ verdict: ImageVerdictV1) -> Bool {
+        guard let judged = verdict.descriptionSHA256, let current = descriptions[verdict.subject.entityID] else { return false }
+        return judged != current
     }
 
     /// The verdict that decides about one image: a fault of the picture itself, then a match, then a mismatching view.
@@ -217,8 +233,10 @@ struct ImageVerdictReview {
         if let verdict = try deciding(own, view: view, name: name) {
             return verdict.matches ? nil : " does not match: " + (verdict.mismatch ?? "its checks are incomplete")
         }
-        return own.contains { view == nil || $0.subject.view == view }
-            ? " was checked against an earlier request or obligation" : " has no recorded visual check"
+        let earlier = own.filter { view == nil || $0.subject.view == view }
+        guard !earlier.isEmpty else { return " has no recorded visual check" }
+        return earlier.contains(where: isRedescribed) ? " was checked against an earlier description of its state in the Bible"
+            : " was checked against an earlier request or obligation"
     }
 
     /// An assigned sketch becomes a reference for later sketches.
@@ -254,8 +272,10 @@ struct GeneratedImageGate {
     private let staged: [String: String]
     private let dataRoot: URL
 
-    private init(dataRoot: URL) throws {
-        review = try ImageVerdictReview.load(dataRoot: dataRoot)
+    private init(dataRoot: URL, comparesDescriptions: Bool = true) throws {
+        var review = try ImageVerdictReview.load(dataRoot: dataRoot)
+        if !comparesDescriptions { review.descriptions = [:] }
+        self.review = review
         var mediaIDs = try GenerationOutputReceipt.images(home: FrameInventory.projectHome(of: dataRoot))
         var staged: [String: String] = [:]
         for scope in ["production_design", "bible"] {
@@ -270,9 +290,10 @@ struct GeneratedImageGate {
     }
 
     /// Refuses the step that binds these images while one that was generated here has no current matching look.
-    static func require(_ uses: [Use], as target: Target, dataRoot: URL) throws {
+    /// A Bible write does not compare descriptions: only a saved one can be judged. The approval does.
+    static func require(_ uses: [Use], as target: Target, dataRoot: URL, comparesDescriptions: Bool = true) throws {
         guard !uses.isEmpty else { return }
-        let refusals = try Self(dataRoot: dataRoot).refusals(uses)
+        let refusals = try Self(dataRoot: dataRoot, comparesDescriptions: comparesDescriptions).refusals(uses)
         guard refusals.isEmpty else { throw blocked(refusals, as: target) }
     }
 

@@ -31,7 +31,8 @@ class ScreenshotEvidenceTests(unittest.TestCase):
         sizes[self.project] = project_pixels
         for name, (width, height) in sizes.items():
             (self.output / name).write_bytes(png(width, height))
-        evidence = {"screenshot": self.project, "viewport": [440, 650], "backingScale": backing, "interfaceScale": self.scale}
+        evidence = {"screenshot": self.project, "viewport": [440, 650], "backingScale": backing, "interfaceScale": self.scale,
+                    "measuredScale": self.scale}
         evidence.update(record or {})
         if interactions is None:
             interactions = [{"kind": "verified-state", "label": "project settings capture", "evidence": evidence}]
@@ -47,7 +48,8 @@ class ScreenshotEvidenceTests(unittest.TestCase):
                 self.check(project_pixels=pixels, backing=backing)
 
     def test_project_settings_without_their_exact_record_fail(self):
-        for record in ({"viewport": [960, 640]}, {"interfaceScale": 1.0}, {"backingScale": 0}, {"backingScale": None},
+        for record in ({"viewport": [960, 640]}, {"interfaceScale": 1.0}, {"measuredScale": 1.0}, {"measuredScale": None},
+                       {"backingScale": 0}, {"backingScale": None},
                        {"backingScale": float("nan")}, {"screenshot": self.window[0]}):
             with self.subTest(record=record), self.assertRaises(AssertionError):
                 self.check(record=record)

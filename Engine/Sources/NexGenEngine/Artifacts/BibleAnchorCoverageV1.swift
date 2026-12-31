@@ -7,6 +7,7 @@ public enum BibleAnchorCoverageV1 {
         let name: String
         let names: [[String]]
         let anchored: Bool
+        var isState = false
     }
 
     public enum Kind: String, Sendable, Equatable {
@@ -39,7 +40,7 @@ public enum BibleAnchorCoverageV1 {
 
         public var errorDescription: String? {
             "The Bible needs an anchored entry for: " + gaps.map(\.line).joined(separator: "; ")
-                + ". Add the entity with a sheet or reference image under an ID or name that Shot Planning uses."
+                + ". Add the entity with a sheet or reference image under an ID or name that Shot Planning uses. A state declared in entity_states needs its own sheet."
         }
     }
 
@@ -48,8 +49,23 @@ public enum BibleAnchorCoverageV1 {
         gaps(bible: bible, draft: draft).map(\.line)
     }
 
+    public static func missing(bible: Bible?, draft: ShotPlanningDraftV1, states: [BibleEntityStateV1]) -> [String] {
+        gaps(bible: bible, draft: draft, states: states).map(\.line)
+    }
+
     /// The missing anchors in shot order and without repeats.
     public static func gaps(bible: Bible?, draft: ShotPlanningDraftV1) -> [Gap] {
+        gaps(bible: bible, draft: draft, states: [])
+    }
+
+    /// A declared state counts only with its own sheet, as continuity requires it before a generation.
+    public static func gaps(bible: Bible?, draft: ShotPlanningDraftV1, states: [BibleEntityStateV1]) -> [Gap] {
+        let declared = Set(states.map(\.stateID))
+        func entity(_ id: String, _ name: String, _ sheets: [String: String], _ references: [String]) -> Entity {
+            var value = Self.entity(id, name, sheets, declared.contains(id) ? [] : references)
+            value.isState = declared.contains(id)
+            return value
+        }
         let people = (bible?.characters ?? []).map { entity($0.id, $0.name, $0.sheets, $0.referenceImages) }
             + (bible?.ensembles ?? []).map { entity($0.id, $0.name, $0.sheets, $0.referenceImages) }
         let props = (bible?.props ?? []).map { entity($0.id, $0.name, $0.sheets, $0.referenceImages) }
@@ -67,14 +83,19 @@ public enum BibleAnchorCoverageV1 {
             }
             let matches = named(obligation.subject, in: candidates)
             guard !matches.contains(where: \.anchored) else { continue }
-            let gap = Gap(subject: obligation.subject, name: matches.first?.name ?? obligation.subject, kind: kind, isInBible: !matches.isEmpty)
+            let gap = Gap(subject: obligation.subject, name: matches.first?.name ?? obligation.subject,
+                          kind: matches.first?.isState == true ? .state : kind, isInBible: !matches.isEmpty)
             if seen.insert(gap.line).inserted { result.append(gap) }
         }
         return result
     }
 
     public static func requireCovered(bible: Bible, draft: ShotPlanningDraftV1) throws {
-        let open = gaps(bible: bible, draft: draft)
+        try requireCovered(bible: bible, draft: draft, states: [])
+    }
+
+    public static func requireCovered(bible: Bible, draft: ShotPlanningDraftV1, states: [BibleEntityStateV1]) throws {
+        let open = gaps(bible: bible, draft: draft, states: states)
         guard open.isEmpty else { throw Missing(gaps: open) }
     }
 

@@ -2,9 +2,11 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path, PurePosixPath
 import shutil
 import stat
+import subprocess
 import tempfile
 import zipfile
 
@@ -42,23 +44,45 @@ def extract(archive, destination):
                 target.chmod(mode)
 
 
+RELEASE_JOURNEY = ('.github/workflows/release.yml', 'external-user-acceptance / Normal app at 1 text size')
+SIGNED_JOURNEY = ('.github/workflows/diagnostic-acceptance.yml', 'signed-journey / Normal app at 1 text size')
+
+
+def journey_origin(args, run):
+    """The journey ran in the image's own release run, or as a signed check of that image in a later run."""
+    if args.journey_run_id == args.run_id:
+        require(run.get('head_sha') == args.source_sha, 'Journey belongs to another product run')
+        return RELEASE_JOURNEY
+    require(re.fullmatch('[a-f0-9]{64}', args.app_tree_sha256 or ''),
+            'A journey from another run needs the app tree of the image it checked')
+    ancestry = ['git', '-C', journey.REPOSITORY, 'merge-base', '--is-ancestor']
+    require(re.fullmatch('[a-f0-9]{40}', run.get('head_sha', '')) and run.get('event') == 'workflow_dispatch'
+            and run.get('status') == 'completed'
+            and all(subprocess.run([*ancestry, older, newer], stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                   timeout=30).returncode == 0
+                    for older, newer in ((args.source_sha, run['head_sha']), (run['head_sha'], 'HEAD'))),
+            'The signed journey used checks outside the history of this image')
+    return SIGNED_JOURNEY
+
+
 def prepare(args):
     require(os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('GITHUB_REPOSITORY') == 'iret77/nexgenvideo',
             'Prepare original journey fixtures only in this repository CI')
-    run = test_bundle.api('/actions/runs/' + str(args.run_id))
+    run = test_bundle.api('/actions/runs/' + str(args.journey_run_id))
     job = test_bundle.api('/actions/jobs/' + str(args.job_id))
     artifact = test_bundle.api('/actions/artifacts/' + str(args.artifact_id))
-    require(run.get('head_sha') == args.source_sha and run.get('run_attempt') == 1
-            and run.get('path') == '.github/workflows/release.yml' and run.get('actor', {}).get('login') == 'iret77'
+    workflow, name = journey_origin(args, run)
+    revision = run['head_sha']
+    require(run.get('id') == args.journey_run_id and run.get('run_attempt') == 1 and run.get('path') == workflow and run.get('actor', {}).get('login') == 'iret77'
             and run.get('repository', {}).get('full_name') == 'iret77/nexgenvideo', 'Journey belongs to another product run')
-    require(job.get('run_id') == args.run_id and job.get('head_sha') == args.source_sha and job.get('run_attempt') == 1
-            and job.get('name') == 'external-user-acceptance / Normal app at 1 text size'
+    require(job.get('run_id') == args.journey_run_id and job.get('head_sha') == revision and job.get('run_attempt') == 1
+            and job.get('name') == name
             and job.get('labels') == ['macrunner'] and job.get('status') == 'completed' and job.get('conclusion') == 'success',
             'Only the completed actual normal DMG journey can supply a project')
     require(artifact.get('id') == args.artifact_id and artifact.get('name') == 'external-gui-dmg-1-1'
             and artifact.get('expired') is False and artifact.get('digest') == 'sha256:' + args.artifact_sha256
-            and artifact.get('workflow_run', {}).get('id') == args.run_id
-            and artifact.get('workflow_run', {}).get('head_sha') == args.source_sha, 'Original journey artifact differs')
+            and artifact.get('workflow_run', {}).get('id') == args.journey_run_id
+            and artifact.get('workflow_run', {}).get('head_sha') == revision, 'Original journey artifact differs')
     work = Path(tempfile.mkdtemp(prefix='ngv-passed-journey-'))
     archive = work / 'original.zip'
     test_bundle.download(artifact, archive)
@@ -66,16 +90,18 @@ def prepare(args):
     evidence = work / 'evidence'
     extract(archive, evidence)
     validator = work / 'original-validator'
-    journey.command(['git', '-C', journey.REPOSITORY, 'worktree', 'add', '--detach', validator, args.source_sha], work / 'validator.log')
+    journey.command(['git', '-C', journey.REPOSITORY, 'worktree', 'add', '--detach', validator, revision], work / 'validator.log')
     journey.command(['python3', validator / 'scripts/external-gui/acceptance.py', 'validate', '--source-sha', args.source_sha,
                      '--evidence', evidence, '--scale', '1', '--dmg-sha256', args.dmg_sha256], work / 'validator.log', timeout=180,
-                    env=dict(os.environ, GITHUB_SHA=args.source_sha))
+                    env=dict(os.environ, GITHUB_SHA=revision))
     result = journey.read_json(evidence / 'result.json')
     identity = journey.read_json(evidence / 'identity.json')
     require(result.get('completed') is True and result.get('dmgSHA256') == args.dmg_sha256
             and identity.get('app', {}).get('NGVSourceCommit') == args.source_sha
-            and identity.get('runID') == str(args.run_id) and identity.get('runAttempt') == '1',
+            and identity.get('runID') == str(args.journey_run_id) and identity.get('runAttempt') == '1',
             'Completed journey result lost its original execution binding')
+    require(not args.app_tree_sha256 or identity['app'].get('treeSHA256') == args.app_tree_sha256,
+            'The journey exercised another app than the image contains')
     source_sha = result['export']['sourceSHA256']
     original = evidence / 'External GUI.ngv'
     require(original.is_dir() and not original.is_symlink(), 'Completed journey did not retain its real project')
@@ -88,7 +114,7 @@ def prepare(args):
             and videos[0].get('width') == 320 and videos[0].get('height') == 180
             and abs(float(probe['format']['duration']) - 4) < .000001, 'Actual source media does not prove the fixed endpoint oracle')
     fixture = {'schema': 'nexgenvideo/transport-fixture/1', 'sourceSHA': args.source_sha, 'dmgSHA256': args.dmg_sha256,
-               'journeyRunID': args.run_id, 'journeyJobID': args.job_id, 'journeyArtifactID': args.artifact_id,
+               'imageRunID': args.run_id, 'journeyRunID': args.journey_run_id, 'journeySourceSHA': revision, 'journeyJobID': args.job_id, 'journeyArtifactID': args.artifact_id,
                'journeyArtifactSHA256': args.artifact_sha256, 'journeyResultSHA256': journey.sha256(evidence / 'result.json'),
                'journeyIdentitySHA256': journey.sha256(evidence / 'identity.json'),
                'appTreeSHA256': identity['app']['treeSHA256'], 'projectFiles': project_files(original),
@@ -108,13 +134,17 @@ def prepare(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('--run-id', required=True, type=int)
+    parser.add_argument('--journey-run-id', type=int, help='Defaults to the run of the image')
+    parser.add_argument('--app-tree-sha256', default='', help='App tree of the image, required for a journey from another run')
     parser.add_argument('--job-id', required=True, type=int)
     parser.add_argument('--artifact-id', required=True, type=int)
     parser.add_argument('--artifact-sha256', required=True)
     parser.add_argument('--source-sha', required=True)
     parser.add_argument('--dmg-sha256', required=True)
     parser.add_argument('--output', required=True)
-    prepare(parser.parse_args())
+    args = parser.parse_args()
+    args.journey_run_id = args.journey_run_id or args.run_id
+    prepare(args)
 
 
 if __name__ == '__main__':

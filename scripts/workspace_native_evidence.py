@@ -8,7 +8,7 @@ LEGACY_CASES = {"workspace", "cards", "analysis", "provenance", "musicvideo", "h
 
 
 def validate_case(case, rows, output, scale):
-    if case not in checks.ALL_CASES or scale not in checks.SCALES:
+    if case not in checks.ALL_CASES or scale not in checks.case_scales(case):
         return False, []
     completed = [row for row in rows if row.get("event") == "completed"]
     expected = 3 if case == "generationrecovery" else 1
@@ -42,11 +42,10 @@ def validate_case(case, rows, output, scale):
                 "sanitynegative": "sanity_negative_evidence", "animatedstill": "animated_still_evidence",
                 "frames": "frames_owner_evidence", "manualvideomodes": "manual_video_modes_evidence",
                 "sourceoperations": "source_operations_evidence", "mediabrowser": "media_browser_owner_evidence",
-                "appnle": "app_nle_owner_evidence", "filmreview": "filmreview_evidence",
-                "corefilmreview": "corefilmreview_evidence",
+                "appnle": "app_nle_owner_evidence",
                 "genericnle": "generic_nle_evidence", "medialibrary": "media_library_evidence",
                 "animationaudio": "animation_audio_evidence", "manualgeneration": "manual_generation_evidence",
-                "performance": "performance_evidence", "performanceroles": "performance_role_evidence", "textcaptions": "text_captions_evidence",
+                "performanceroles": "performance_role_evidence", "textcaptions": "text_captions_evidence",
                 "generationrecovery": "generation_recovery_evidence",
             }
             valid, images = getattr(checks, names[case])(rows, output, scale)

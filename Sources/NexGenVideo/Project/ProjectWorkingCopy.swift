@@ -98,13 +98,35 @@ enum ProjectWorkingCopy {
            let supported = SemanticVersion(HostProductionContractBinding.current.version), saved > supported {
             throw PersistError.newerProject
         }
-        if let saved = MediaManifest.savedVersion(in: project), saved > MediaManifest.currentVersion {
+        if ProjectFileFormat.required.contains(where: { ProjectFileFormat.isNewer($0, at: project.appendingPathComponent($0)) }) {
             throw PersistError.newerProject
         }
         guard let dataRoot = DataRootResolver.dataRoot(of: project) else { return }
         if SchemaVersions.anyAhead(SchemaVersions.checkProjectVersions(dataRoot: dataRoot)) || SchemaVersions.planIsAhead(dataRoot: dataRoot) {
             throw PersistError.newerProject
         }
+        if let pinned = savedKnowledgeRevision(dataRoot: dataRoot),
+           !ProductionKnowledgeRevisionV1.allCases.contains(where: { SemanticVersion($0.rawValue) == pinned }) {
+            throw PersistError.newerProject
+        }
+    }
+
+    /// Read as plain text: a revision this app doesn't bundle can't be decoded, and a missing or damaged pin doesn't block opening.
+    private static func savedKnowledgeRevision(dataRoot: URL) -> SemanticVersion? {
+        struct SavedPin: Decodable { let revision: String }
+        guard let data = try? Data(contentsOf: dataRoot.appendingPathComponent(ProductionKnowledgePinV1.filename)),
+              let pin = try? JSONDecoder().decode(SavedPin.self, from: data) else { return nil }
+        return SemanticVersion(pin.revision)
+    }
+
+    static func holdsNewerFiles(_ project: URL) -> Bool {
+        do { try requireSupportedVersion(project) } catch PersistError.newerProject { return true } catch {}
+        return false
+    }
+
+    /// A newer app may have written into the open working copy since it was opened.
+    static func requireSavable(key: String) throws {
+        if holdsNewerFiles(home(key)) { throw PersistError.newerProjectFiles }
     }
 
     private static func requireCompatibleRecovery(_ existing: URL, packageURL: URL, key: String) throws {
@@ -269,7 +291,6 @@ enum ProjectWorkingCopy {
         guard isComplete(root, fm: fm) else {
             throw PersistError.noWorkingCopy(key: key)
         }
-        try markDirty(key: key)
         var change = WorkingCopyCommit.Change(files: [
             (Project.timelineFilename, snapshot.timeline),
             (Project.manifestFilename, snapshot.manifest),
@@ -279,8 +300,9 @@ enum ProjectWorkingCopy {
         if let editorState = snapshot.editorState { change.files.append((ProjectEditorState.filename, editorState)) }
         if let preferences = snapshot.modelPreferences {
             change.files.append((ProjectModelPreferences.filename, try preferences.encoded()))
+            if let replaced = preferences.replaced { change.replaceable.append(replaced) }
         }
-        try WorkingCopyCommit.perform(change, in: root)
+        try commit(key: key, change: change)
         // Separate, so a chat that can't be written never costs the edit.
         let chats = WorkingCopyCommit.Change(folders: [(ChatSessionStore.dirName, { directory in
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -294,6 +316,9 @@ enum ProjectWorkingCopy {
     /// Writes the named files and folders of the open working copy together, or none of them.
     static func commit(key: String, change: WorkingCopyCommit.Change) throws {
         guard isComplete(home(key), fm: .default) else { throw PersistError.noWorkingCopy(key: key) }
+        // `WorkingCopyCommit` decides; checked first so a refused write doesn't mark the copy as changed.
+        if change.files.contains(where: { ProjectFileFormat.required.contains($0.name)
+            && ProjectFileFormat.isNewer($0.name, at: home(key).appendingPathComponent($0.name)) }) { throw PersistError.newerProjectFiles }
         try markDirty(key: key)
         try WorkingCopyCommit.perform(change, in: home(key))
     }
@@ -722,6 +747,8 @@ enum ProjectWorkingCopy {
         )
         do {
             try fm.copyItem(at: source, to: staging)
+            // The copy is what gets saved, so nothing written meanwhile is missed.
+            if holdsNewerFiles(staging) { throw PersistError.newerProjectFiles }
             try sanitizePackageStaging(staging, fm: fm)
             if mintNewIdentity {
                 let oldKey = ProjectIdentity.existingKey(for: staging)
@@ -737,6 +764,8 @@ enum ProjectWorkingCopy {
                 fm: fm,
                 validateBeforeCommit: {
                     try validateSourceBeforeCommit(source)
+                    // A newer app saved this project meanwhile; replacing another project is the user's choice in Save As.
+                    if !mintNewIdentity, holdsNewerFiles(packageURL) { throw PersistError.newerProjectFiles }
                 }
             )
         } catch {
@@ -756,6 +785,7 @@ enum ProjectWorkingCopy {
         case readViewCloneUnavailable(package: String, detail: String)
         case symbolicLink(path: String)
         case newerProject
+        case newerProjectFiles
         case changedWhileSetAside
         case unsavedWorkInTrash(name: String)
 
@@ -788,6 +818,8 @@ enum ProjectWorkingCopy {
                     + "NexGenVideo projects must be self-contained."
             case .newerProject:
                 return "This project can't be opened in this version of NexGenVideo."
+            case .newerProjectFiles:
+                return "The project can't be saved in this version of NexGenVideo. The last save is unchanged."
             case .changedWhileSetAside:
                 return "The project changed while its unsaved work was moved to the Trash. Your latest changes are kept. Try again."
             case .unsavedWorkInTrash:
@@ -795,10 +827,16 @@ enum ProjectWorkingCopy {
             }
         }
 
+        var message: String {
+            [errorDescription, recoverySuggestion].compactMap { $0 }.joined(separator: " ")
+        }
+
         var recoverySuggestion: String? {
             switch self {
             case .newerProject:
                 return "It was saved by a newer version. Update NexGenVideo, then open the project again."
+            case .newerProjectFiles:
+                return "A newer version changed its files. Update NexGenVideo, then open the project again."
             case .unsavedWorkInTrash(let name):
                 return "Its last change was interrupted and is damaged. It is kept as “\(name)”. "
                     + "Open the project again to continue from the last save."

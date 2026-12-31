@@ -159,6 +159,11 @@ struct GenerationOutcome: Sendable {
 /// SUBMIT (existing provider submission) → FEEDBACK (placeholder placed + selected, uniform outcome).
 @MainActor
 enum GenerationController {
+    /// When the user approved the agent run that executes in this task; nil for a run that started without a card.
+    @TaskLocal static var approvedAt: Date?
+    /// True while a phase approval runs this task without a card of its own.
+    @TaskLocal static var startedAutomatically = false
+
     @MainActor
     final class PreparedGeneration {
         let request: GenerationRequest
@@ -361,7 +366,7 @@ enum GenerationController {
                 capabilitySnapshot: input.productionRouting?.route.capabilitySnapshot), estimate: estimate,
             pricingFailure: pricingFailure)
         // No package is made for a project whose knowledge pin is missing or unknown.
-        _ = try PromptComposer.knowledgeRevision(projectDir: generation.home)
+        let knowledgeRevision = try PromptComposer.knowledgeRevision(projectDir: generation.home)
         // Skill 3.6.0 rule 11: every executed prompt carries its Render Slate, whose Lint row the
         // package recounts from the prompt bytes.
         payload.renderSlate = try GenerationPackageV1.renderSlate(
@@ -369,7 +374,8 @@ enum GenerationController {
             modelName: ModelRegistry.displayName(for: generation.target.modelId),
             facts: generation.renderSlateFacts,
             canonDraft: try GenerationPackageV1.canonIsDraft(home: generation.home, shotID: payload.binding.shotId),
-            authorship: generation.request.origin == .agentTool ? .agent : .director)
+            authorship: generation.request.origin == .agentTool ? .agent : .director,
+            revision: knowledgeRevision)
         payload.imageRequestSHA256 = try generation.storyRequest.map { FileDigest.sha256(of: try PlanningWriterIO.json($0)) }
         return try GenerationPackageV1(payload: payload)
     }
@@ -384,10 +390,11 @@ enum GenerationController {
         onFailure: (@MainActor () -> Void)? = nil,
         quoteLoader: GenerationBudgetGuard.QuoteLoader = LiveGenerationPricing.quote
     ) async -> Result<GenerationOutcome, GenerationRequestError> {
+        let approvedAt = Date()
         switch await prepare(request, editor: editor, preflight: preflight) {
         case .failure(let error): return .failure(error)
         case .success(let generation):
-            return await submitPrepared(generation, editor: editor, musicProgress: musicProgress,
+            return await submitPrepared(generation, editor: editor, approvedAt: approvedAt, musicProgress: musicProgress,
                 onSuccess: onSuccess, onFailure: onFailure, quoteLoader: quoteLoader)
         }
     }
@@ -584,6 +591,8 @@ enum GenerationController {
     static func submitPrepared(
         _ generation: PreparedGeneration,
         editor: EditorViewModel,
+        approvedAt: Date? = Date(),
+        startedAutomatically: Bool = false,
         musicProgress: MusicProgress? = nil,
         onSuccess: (@MainActor (MediaAsset?) -> Void)? = nil,
         onFailure: (@MainActor () -> Void)? = nil,
@@ -656,10 +665,13 @@ enum GenerationController {
                 let package = try generation.reviewedPackage ?? makePackage(generation, estimate: priced.estimate,
                     projectTitle: editor.projectURL?.deletingPathExtension().lastPathComponent)
                 try package?.persist(editor: editor)
-                authorization = GenerationAuthorization(transactionId: priced.transactionId, target: priced.target, estimate: priced.estimate,
+                var released = GenerationAuthorization(transactionId: priced.transactionId, target: priced.target, estimate: priced.estimate,
                     projectMutationScope: priced.projectMutationScope, takeRepairPlanID: generation.repairPlanID,
                     compileRecipe: generation.recipe, referenceSnapshot: referenceSnapshot, generationPackage: package,
                     batchItem: generation.batchItem)
+                released.approvedAt = approvedAt
+                released.startedAutomatically = startedAutomatically
+                authorization = released
             } catch {
                 try? editor.recordSpendEvent(authorization: priced, kind: .released, note: error.localizedDescription)
                 throw error

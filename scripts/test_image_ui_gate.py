@@ -88,6 +88,17 @@ class ImageGateTests(unittest.TestCase):
     def evaluate(self, runs, candidate=None):
         return gate.evaluate(runs, candidate or self.repository.head(), self.github, self.repository.root, SECTIONS)
 
+    def test_a_running_run_does_not_hide_what_completed_runs_already_decide(self):
+        self.add(1, self.first, dict(dict.fromkeys(SECTIONS, True), **{'frames.sketches-100': False}))
+        self.add(3, self.first, {'frames.sketches-100': False})
+        for pending, faulty in ((4, False), (2, True)):
+            with self.subTest(pending=pending):
+                self.add(pending, self.first, {}, status='in_progress')
+                faults = gate.settled_faults([1, 3, pending], [pending], self.first, self.github, self.repository.root, SECTIONS)
+                self.assertEqual(any('frames.sketches-100' in line for line in faults), faulty, faults)
+        self.github.runs[3]['repository'] = {'full_name': 'someone/else'}
+        self.assertTrue(gate.settled_faults([3, 4], [4], self.first, self.github, self.repository.root, SECTIONS))
+
     def states(self, report):
         return {item['section']: item['state'] for item in report['sections']}
 

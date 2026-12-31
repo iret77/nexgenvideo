@@ -410,7 +410,7 @@ Component IDs are `python-build-standalone`, `wheel:<lock name>`,
 `python-build-input:<lock name>`, and `bpy-native:<candidate-family name>`. The remaining closure
 keys are `wheelBinaryCorrespondence`, `noticeCoverage`, and nonempty `noticeFiles` entries (`path`,
 `sha256`), plus `publicSourceAsset` (`filename`, `manifestFilename`, `sha256`, `size`,
-`manifestSHA256`, the fixed original `releaseTag`, and the exact original Actions `producer`
+`manifestSHA256`, the historical `releaseTag` label of the original descriptor, and the exact original Actions `producer`
 identity). Evidence paths live under `Runtime/bpy/compliance/`.
 
 The deterministic source builder additionally preserves every dependency in the exact Blender 5.2.2

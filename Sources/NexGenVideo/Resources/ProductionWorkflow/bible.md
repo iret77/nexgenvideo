@@ -12,9 +12,9 @@ After a reference image that was rejected or never checked, the next request for
 
 Stage generated or confirmed images with copy_project_file, then bind exactly the path it returns in `to` in write_bible; it can differ from the path you requested. When copy_project_file or write_bible refuses, tell the user its stated reason and the alternative it names; never retry a refused target with the same inputs.
 
-Every character, ensemble, location, recurring prop and state that Shot Planning requires needs its own Bible entity with an approved sheet or reference image. Give the entity the ID or name that the Shot Planning obligation uses. The host blocks approval and names each entry without an anchor. Until this approval, no Storyboard sketch, frame or video can be generated.
+Every character, ensemble, location, recurring prop and state that Shot Planning requires needs its own Bible entity with an approved sheet or reference image; a state declared in entity_states needs its own sheet. Give the entity the ID or name that the Shot Planning obligation uses. The host blocks approval and names each entry without an anchor. Until this approval, no Storyboard sketch, frame or video can be generated.
 
-Declare every state of a recurring prop in entity_states with its description, condition and, when it belongs to the state, its holder. The initial state is the prop itself; every other state is its own Bible entity with an identity_variants entry and its own sheet. Create a sheet for every entity and state the approved continuity rows show. The host refuses Bible approval while one of them, its sheet or its holder is missing.
+Declare every state of a recurring prop in entity_states with its description, condition and, when it belongs to the state, its holder. The initial state is the prop itself and always declared; every other state is its own Bible entity with an identity_variants entry and its own sheet. Create a sheet for every entity and state the approved continuity rows show. The host refuses Bible approval while one of them, its sheet or its holder is missing.
 
 ## Assets and sheets
 

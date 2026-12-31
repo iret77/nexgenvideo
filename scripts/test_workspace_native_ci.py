@@ -10,11 +10,11 @@ import sys
 import tarfile
 import tempfile
 import unittest
-import urllib.error
 import zipfile
 from unittest.mock import patch
 
 import workspace_native_ci as ci
+from test_pinned_download import Response
 from workspace_native_case import validate_processes
 from workspace_native_evidence import validate_case
 from workspace_ui_acceptance import ALL_CASES, LONG_CASES
@@ -443,8 +443,27 @@ class NativeQualificationTests(unittest.TestCase):
         narrow = ci.selection('all', 'frames', '1.5')
         self.assertEqual(narrow['matrix']['include'], [{'id': 'frames-150', 'case': 'frames', 'scale': 1.5}])
         self.assertFalse(narrow['batch']); self.assertFalse(narrow['fullWorkspaceRequested'])
+        with patch('workspace_native_evidence.legacy_case', return_value=(True, [])):
+            from workspace_native_evidence import validate_case
+            for scale, accepted in ((1.0, True), (1.25, False)):
+                self.assertEqual(validate_case('hoststates', [{'event': 'completed', 'case': 'hoststates', 'scale': scale}],
+                                               Path('.'), scale)[0], accepted)
         for args in [('unknown', '', 'all'), ('filmreview', 'frames', '1'), ('all', '', '1.1')]:
             with self.subTest(args=args), self.assertRaises(ValueError): ci.selection(*args)
+
+    def test_selection_errors_name_the_rejected_entry_and_its_scales(self):
+        for args, message in [
+                (('all', 'mediabrowser,hoststates', '1.25'), 'hoststates runs at 1, 1.5'),
+                (('all', 'mediabrowser,embeddedtools', '1'), 'embeddedtools runs at 1.5'),
+                (('all', 'mediabrowser,decisions-125'), "'mediabrowser'; expected only case-scale"),
+                (('all', 'mediabrowser,unknown'), "'unknown'; expected only case names"),
+                (('all', 'frames,frames'), 'Repeated native selection: frames')]:
+            with self.subTest(args=args), self.assertRaises(ValueError) as raised:
+                ci.selection(*args)
+            self.assertIn(message, str(raised.exception))
+        for scale, expected in (('1.5', ['mediabrowser-150', 'embeddedtools-150']),
+                                ('all', ['mediabrowser-100', 'mediabrowser-125', 'mediabrowser-150', 'embeddedtools-150'])):
+            self.assertEqual([row['id'] for row in ci.selection('all', 'mediabrowser,embeddedtools', scale)['matrix']['include']], expected)
 
     def test_selected_cases_share_the_runtime_without_claiming_full_coverage(self):
         subset = ci.selection('all', 'mediabrowser, frames,generationbatch')
@@ -497,6 +516,9 @@ class NativeQualificationTests(unittest.TestCase):
                     self.assertEqual(row['dialog'], any(item['case'] in ci.DIALOG_CASES for item in lane['entries']))
                     self.assertEqual(row['bible'], any(item['case'] in ci.BIBLE_CASES for item in lane['entries']))
                 self.assertEqual(plan['lanes'], ci.assign_lanes(json.loads(json.dumps(plan))))
+        batched = next(lane['entries'] for lane in ci.native_plan('all')['lanes']
+                       if any(row['id'] == 'generationbatch' for row in lane['entries']))
+        self.assertGreater(len(batched), 1); self.assertEqual(batched[-1]['id'], 'generationbatch')
         plan = ci.native_plan('all', 'hoststates,mediabrowser')
         first, second = plan['lanes']
         self.assertEqual([row['id'] for row in first['entries']][:1], ['hoststates-150'])
@@ -510,49 +532,12 @@ class NativeQualificationTests(unittest.TestCase):
         scenarios = re.search(r"scenario = case if case in \{([^}]*)\}", driver).group(1)
         self.assertEqual(set(re.findall(r"'(\w+)'", scenarios)), set(ci.DIALOG_CASES))
         self.assertEqual(ci.entry_ceiling('performance', 'film'),
-                         ci.inner_limit('performance', 'film') + ci.ENTRY_GRACE_SECONDS + ci.MODEL_LIMIT_SECONDS)
-        self.assertEqual(ci.entry_ceiling('hoststates'), ci.inner_limit('hoststates') + ci.ENTRY_GRACE_SECONDS)
-
-    def worst_case(self):
-        cases = sorted(case for case in ci.MEASURED_SECONDS if case != 'generationbatch')
-        return ci.selection('all', ','.join(cases))['matrix']['include']
-
-    def test_a_selection_within_the_budget_stays_one_run(self):
-        entries = ci.selection('all', 'frames-150,hoststates-150,performanceroles-150')['matrix']['include']
-        runs = ci.split_runs(entries)
-        self.assertEqual(len(runs), 1)
-        self.assertEqual(sorted(runs[0]['entries']), ['frames-150', 'hoststates-150', 'performanceroles-150'])
-        self.assertEqual(runs[0]['expectedSeconds'], ci.run_seconds(entries))
-        self.assertLessEqual(runs[0]['expectedSeconds'], ci.RUN_BUDGET_SECONDS)
-        # Chain, lane overhead and the longest lane: hoststates-150 alone against frames-150 and performanceroles-150.
-        self.assertEqual(runs[0]['expectedSeconds'], ci.CHAIN_SECONDS + ci.LANE_OVERHEAD_SECONDS
-                         + 866 + ci.ENTRY_OVERHEAD_SECONDS)
-
-    def test_the_layout_worst_case_splits_into_runs_within_the_budget_with_150_first(self):
-        entries = self.worst_case()
-        self.assertTrue({1.0, 1.5} <= {row['scale'] for row in entries if row['case'] in LONG_CASES})
-        self.assertGreater(ci.run_seconds(entries, True), ci.RUN_BUDGET_SECONDS)
-        runs = ci.split_runs(entries, True)
-        self.assertGreater(len(runs), 1)
-        self.assertEqual([run['run'] for run in runs], list(range(1, len(runs) + 1)))
-        by_id = {row['id']: row for row in entries}
-        for run in runs:
-            rows = [by_id[name] for name in run['entries'] if name != 'generationbatch']
-            self.assertEqual(run['expectedSeconds'], ci.run_seconds(rows, 'generationbatch' in run['entries']))
-            self.assertLessEqual(run['expectedSeconds'], ci.RUN_BUDGET_SECONDS)
-        flat = [name for run in runs for name in run['entries']]
-        self.assertEqual(sorted(flat), sorted(list(by_id) + ['generationbatch']))
-        self.assertIn('generationbatch', runs[0]['entries'])
-        scales = [by_id[name]['scale'] for name in flat if name != 'generationbatch']
-        self.assertEqual(scales, sorted(scales, key=lambda scale: scale != 1.5))
-        self.assertTrue(all(by_id[name]['scale'] == 1.5 for name in runs[0]['entries'] if name != 'generationbatch'))
-        logic = [row for row in entries if row['case'] not in LONG_CASES or row['scale'] == 1.5]
-        self.assertTrue(all(run['expectedSeconds'] <= ci.RUN_BUDGET_SECONDS for run in ci.split_runs(logic, True)))
-
-    def test_an_entry_over_the_budget_on_its_own_fails_the_split(self):
-        entries = ci.selection('all', 'frames-150,hoststates-150')['matrix']['include']
-        with patch.dict(ci.ENTRY_SECONDS, {'hoststates-150': ci.RUN_BUDGET_SECONDS}), self.assertRaises(ValueError):
-            ci.split_runs(entries)
+                         ci.inner_limit('performance', 'film') + ci.ENTRY_GRACE_SECONDS + ci.ENTRY_OVERHEAD_SECONDS + ci.MODEL_LIMIT_SECONDS)
+        self.assertGreaterEqual(ci.entry_ceiling('hoststates'), ci.inner_limit('hoststates') + ci.ENTRY_GRACE_SECONDS
+                                + 2 * (ci.SWEEP_LIST_SECONDS + ci.SWEEP_TERM_SECONDS + ci.SWEEP_KILL_SECONDS + ci.STOP_SECONDS)
+                                + ci.ARCHIVE_SECONDS)
+        self.assertEqual(ci.entry_ceiling('generationbatch'), ci.inner_limit('generationbatch') + ci.ENTRY_GRACE_SECONDS
+                         + ci.ENTRY_OVERHEAD_SECONDS + ci.PREFERENCE_SECONDS)
 
     def test_artifact_identity_rejects_other_source_repository_and_workflow(self):
         run = {'id': 77, 'repository': {'full_name': 'iret77/nexgenvideo'}, 'head_sha': 'a' * 40,
@@ -720,29 +705,29 @@ class NativeQualificationTests(unittest.TestCase):
              patch.object(ci, 'outputs'), self.assertRaisesRegex(ValueError, 'does not bind'):
             ci.prepare(runtime, self.identity_file)
 
-    def test_runtime_transfer_requires_server_digest_before_extracting(self):
+    def test_runtime_and_app_transfers_are_bound_to_the_frozen_identity_before_extracting(self):
+        import retained_app_test_products as retained
         payload = self.runtime_zip()
-        with patch.dict(os.environ, {'GH_TOKEN': 'fixture-token'}), patch.object(ci.urllib.request, 'build_opener') as opener:
-            opener.return_value.open.return_value = io.BytesIO(payload + b'changed')
-            destination = self.root / 'runtime'
-            with self.assertRaisesRegex(ValueError, 'digest'):
-                ci.download_runtime(self.identity_file, destination)
-            self.assertEqual(list(destination.iterdir()), [])
-
-    def test_signed_artifact_redirect_never_receives_github_credentials(self):
-        payload = self.runtime_zip()
-        location = 'https://artifact.example.invalid/bytes?signature=fixture'
-        redirect = urllib.error.HTTPError('https://api.github.com/artifact', 302, 'redirect',
-                                         {'Location': location}, io.BytesIO())
-        with patch.dict(os.environ, {'GH_TOKEN': 'fixture-token'}), \
-             patch.object(ci.urllib.request, 'build_opener') as opener, \
-             patch.object(ci.urllib.request, 'urlopen', return_value=io.BytesIO(payload)) as blob:
-            opener.return_value.open.side_effect = redirect
-            ci.download_runtime(self.identity_file, self.root / 'runtime')
-            request = opener.return_value.open.call_args.args[0]
-            self.assertEqual(request.get_header('Authorization'), 'Bearer fixture-token')
-            blob.assert_called_once_with(location, timeout=120)
-        self.assertEqual((self.root / 'runtime/workspace-ui.tar.gz').read_bytes(), b'workspace-ui.tar.gz')
+        identity_sha = ci.sha(self.identity_file)
+        artifact = {'id': self.identity['runtimeArtifactID'], 'digest': self.identity['runtimeArtifactDigest'], 'size_in_bytes': len(payload)}
+        downloads = {'runtime': lambda target: ci.download_runtime(self.identity_file, target),
+                     'app': lambda target: ci.download_app(target, self.identity_file, identity_sha)}
+        for name, download in downloads.items():
+            for sent, listed, reason in ((payload, artifact, None), (payload[:-1] + b'x', artifact, 'digest mismatch'),
+                                         (payload, artifact | {'digest': 'sha256:' + 'f' * 64}, 'another digest')):
+                with self.subTest(name, reason=reason), tempfile.TemporaryDirectory() as directory, \
+                        patch.object(retained, 'api', return_value=listed), \
+                        patch.object(retained, 'artifact_response', side_effect=lambda *_: Response(sent)):
+                    target = Path(directory) / 'runtime'
+                    if reason:
+                        with self.assertRaisesRegex(ValueError, reason): download(target)
+                        self.assertEqual(list(target.iterdir()), [])
+                    else:
+                        download(target)
+                        self.assertEqual((target / 'workspace-ui.tar.gz').read_bytes(), b'workspace-ui.tar.gz')
+        with patch.object(ci, 'download_artifact') as download, self.assertRaisesRegex(ValueError, 'identity changed'):
+            ci.download_app(self.root / 'runtime', self.identity_file, 'f' * 64)
+        download.assert_not_called()
 
     def test_runtime_receipt_rejects_changed_source_archive_and_invalid_tree(self):
         payload = self.runtime_zip()
@@ -823,6 +808,19 @@ class NativeQualificationTests(unittest.TestCase):
         self.assertEqual({row['path'] for row in manifest['files']}, {*names, 'case-result.json'})
         for name in names: self.assertEqual((restored / name).read_bytes(), name.encode())
         self.assertFalse(json.loads((restored / 'case-result.json').read_text())['completed'])
+
+    def test_archive_stops_when_its_reserved_time_is_used_up(self):
+        evidence = self.root / 'evidence'; evidence.mkdir()
+        (evidence / 'film.mp4').write_bytes(b'0' * (3 * 1024 * 1024))
+        clock = [0.0]
+
+        def slow():
+            clock[0] += ci.ARCHIVE_SECONDS / 3
+            return clock[0]
+
+        with patch('time.monotonic', side_effect=slow), self.assertRaisesRegex(TimeoutError, 'evidence archive exceeded'):
+            ci.archive_evidence(evidence, self.identity_file, 'frames', 1.5, self.root / 'publication')
+        self.assertFalse((self.root / 'publication/evidence-manifest.json').exists())
 
     def test_symlink_and_private_environment_refuse_publication(self):
         evidence = self.root / 'evidence'; evidence.mkdir()
@@ -1052,7 +1050,7 @@ class NativeQualificationTests(unittest.TestCase):
                 patch.object(ci, 'api', side_effect=lambda path: {'jobs': [copy if '/attempts/2/' in path else ran]}):
             self.assertEqual(ci.latest_lane_jobs({1})[1], (1, ran))
         for field, value in (('runner_id', 3937), ('runner_name', 'runner-b'), ('started_at', '2026-12-16T01:44:00Z'),
-                             ('completed_at', '2026-12-16T01:59:00Z'), ('conclusion', 'failure'), ('head_sha', 'e' * 40)):
+                             ('completed_at', '2026-12-16T01:59:00Z'), ('conclusion', 'failure')):
             rerun = {**copy, field: value}
             with self.subTest(field=field), patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '2'}), \
                     patch.object(ci, 'api', side_effect=lambda path: {'jobs': [rerun if '/attempts/2/' in path else ran]}):
@@ -1060,6 +1058,10 @@ class NativeQualificationTests(unittest.TestCase):
         unstarted = {**ran, 'started_at': None, 'completed_at': None, 'conclusion': None}
         with patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '2'}), patch.object(ci, 'api', side_effect=lambda path: {
                 'jobs': [{**unstarted, 'id': 100, 'run_attempt': 2} if '/attempts/2/' in path else unstarted]}):
+            self.assertEqual(ci.latest_lane_jobs({1})[1][0], 2)
+        unassigned = {**ran, 'runner_id': None}
+        with patch.dict(os.environ, {'GITHUB_RUN_ATTEMPT': '2'}), patch.object(ci, 'api', side_effect=lambda path: {
+                'jobs': [{**unassigned, 'id': 100, 'run_attempt': 2} if '/attempts/2/' in path else unassigned]}):
             self.assertEqual(ci.latest_lane_jobs({1})[1][0], 2)
 
     def test_the_recorded_failed_only_rerun_keeps_lane_origins(self):
@@ -1414,7 +1416,7 @@ class NativeLaneRunnerTests(unittest.TestCase):
 
     def test_lane_runs_every_entry_isolated_and_archives_each_after_failures(self):
         self.assertEqual([row['id'] for row in self.lane(1)['entries']], ['performanceroles-150', 'medialibrary-100', 'medialibrary-125'])
-        self.assertEqual([row['id'] for row in self.lane(2)['entries']], ['performanceroles-100', 'generationbatch', 'medialibrary-150'])
+        self.assertEqual([row['id'] for row in self.lane(2)['entries']], ['performanceroles-100', 'medialibrary-150', 'generationbatch'])
         launched = []
         code, run, leftovers, models, killpg = self.run_lane(2, launched, {'performanceroles-100': 1, 'medialibrary-150': 'hang'})
         self.assertEqual(code, 1)
@@ -1425,7 +1427,7 @@ class NativeLaneRunnerTests(unittest.TestCase):
         self.assertEqual({row['id']: row['exitCode'] for row in record['entries']},
                          {'performanceroles-100': 1, 'generationbatch': 0, 'medialibrary-150': 124})
         import signal
-        killpg.assert_called_once_with(4002, signal.SIGTERM)
+        killpg.assert_called_once_with(4001, signal.SIGTERM)
         homes = [item['env']['HOME'] for item in launched]
         temporaries = [item['env']['TMPDIR'] for item in launched]
         self.assertEqual(len(set(homes)), 3); self.assertEqual(len(set(temporaries)), 3)
@@ -1441,13 +1443,13 @@ class NativeLaneRunnerTests(unittest.TestCase):
             self.assertEqual((restored['case'], restored['scale'], restored['attempt']), (row['case'], row['scale'], 2))
         commands = {row['id']: item['command'] for item, row in zip(launched, record['entries'])}
         self.assertEqual(commands['generationbatch'][1:], [str(ci.ROOT / 'scripts/workspace_native_case.py'),
-                         str(self.executable), str(launched[1]['evidence'])])
+                         str(self.executable), str(launched[2]['evidence'])])
         self.assertEqual(commands['performanceroles-100'][0], str(self.root / 'bible/bin/python'))
         self.assertEqual(commands['performanceroles-100'][4:], ['--case', 'performanceroles', '--scale', '1.0'])
         self.assertEqual(commands['medialibrary-150'][0], sys.executable)
         run.assert_called_once()
         self.assertEqual(run.call_args.args[0], ['defaults', 'write', '-g', 'AppleKeyboardUIMode', '-int', '2'])
-        self.assertEqual(run.call_args.kwargs['env']['HOME'], homes[1])
+        self.assertEqual(run.call_args.kwargs['env']['HOME'], homes[2])
         models.assert_called_once()
         self.assertEqual(str(models.call_args.args[1]), homes[0])
         self.assertEqual([call.args[1] for call in leftovers.call_args_list], ['before', 'after'] * 3)
@@ -1455,6 +1457,20 @@ class NativeLaneRunnerTests(unittest.TestCase):
         summary = self.summary.read_text()
         for row in record['entries']:
             self.assertIn('| ' + row['id'] + ' |', summary)
+
+    def test_an_entry_without_its_directories_fails_alone(self):
+        launched, create = [], Path.mkdir
+
+        def mkdir(path, *args, **kwargs):
+            if path.parent.name == 'performanceroles-100' and path.name == 'home':
+                raise OSError('No space left on device')
+            return create(path, *args, **kwargs)
+        with patch.object(Path, 'mkdir', mkdir):
+            code = self.run_lane(2, launched, {})[0]
+        record = json.loads((self.runner / 'native-lane-publication/lane-result.json').read_text())
+        self.assertEqual(code, 1); self.assertEqual(len(launched), 2)
+        self.assertEqual([row['exitCode'] for row in record['entries']], [1, 0, 0])
+        self.assertIn('No space left', record['entries'][0]['error'])
 
     def test_lane_refuses_entries_or_plan_other_than_the_frozen_identity(self):
         for listed in ('medialibrary-150', 'medialibrary-125,performanceroles-150,medialibrary-150', ''):
@@ -1478,15 +1494,49 @@ class NativeLaneRunnerTests(unittest.TestCase):
                    'malformed line\n')
         with patch.object(ci.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, listing, '')):
             self.assertEqual([pid for pid, _ in ci.lane_processes([root])], [501, 502])
-        with patch.object(ci, 'lane_processes', side_effect=[[(7, 'app')], [(7, 'app')], []]), \
-             patch('time.monotonic', side_effect=[0, 5, 11]), patch('time.sleep'), patch.object(ci.os, 'kill') as kill:
+        with patch.object(ci, 'lane_processes', side_effect=[[(7, 'app')], [(7, 'app')], [(7, 'app')], []]), \
+             patch('time.monotonic', side_effect=[0, 5, 6, 11, 11, 11, 12, 12]), patch('time.sleep'), patch.object(ci.os, 'kill') as kill:
             records = ci.stop_leftovers([root], 'after')
         import signal
         self.assertEqual([call.args for call in kill.call_args_list], [(7, signal.SIGTERM), (7, signal.SIGKILL)])
         self.assertEqual(records, [{'pid': 7, 'command': 'app', 'phase': 'after', 'signal': 'KILL'}])
-        with patch.object(ci, 'lane_processes', side_effect=[[(8, 'app')], [], [(8, 'app')]]), \
-             patch('time.sleep'), patch.object(ci.os, 'kill'), self.assertRaisesRegex(RuntimeError, 'survived'):
+        with patch.object(ci, 'lane_processes', return_value=[(8, 'app')]), \
+             patch('time.monotonic', side_effect=[0, 11, 11, 11, 12, 12, 17]), patch('time.sleep'), patch.object(ci.os, 'kill'), self.assertRaisesRegex(RuntimeError, 'survived'):
             ci.stop_leftovers([root], 'before')
+
+    def test_slow_process_queries_stay_inside_the_time_reserved_for_a_sweep(self):
+        root, clock, answered = str(self.executable.parents[2]), [0.0], [False]
+
+        def query(command, timeout, **_):
+            # The first listing needs almost its whole limit; every later one hangs until its own limit.
+            if not answered[0]:
+                answered[0] = True; clock[0] += timeout
+                return subprocess.CompletedProcess(command, 0, f'501 1 {self.executable}\n', '')
+            clock[0] += timeout
+            raise subprocess.TimeoutExpired(command, timeout)
+
+        with patch.object(ci.subprocess, 'run', side_effect=query), patch('time.monotonic', side_effect=lambda: clock[0]), \
+             patch('time.sleep', side_effect=lambda seconds: clock.__setitem__(0, clock[0] + seconds)), \
+             patch.object(ci.os, 'kill') as kill, self.assertRaises(subprocess.TimeoutExpired):
+            ci.stop_leftovers([root], 'after')
+        import signal
+        self.assertEqual([call.args for call in kill.call_args_list], [(501, signal.SIGTERM), (501, signal.SIGKILL)])
+        self.assertLessEqual(clock[0], ci.SWEEP_SECONDS)
+
+    def test_fallback_copy_of_the_models_has_the_remaining_time_only(self):
+        cache, home = self.root / 'cache', self.root / 'home'
+        (cache / 'Library').mkdir(parents=True); home.mkdir()
+        clock, limits = [0.0], []
+
+        def command(arguments, timeout, **_):
+            limits.append(timeout); clock[0] += 400
+            if len(limits) == 1:
+                raise subprocess.CalledProcessError(1, arguments)
+            return subprocess.CompletedProcess(arguments, 0)
+
+        with patch.object(ci.subprocess, 'run', side_effect=command), patch('time.monotonic', side_effect=lambda: clock[0]):
+            ci.provide_models(cache, home, 1200)
+        self.assertEqual(limits, [1200, 800, 400])
 
 
 class BuildSourceAcquisitionTests(unittest.TestCase):
@@ -1558,6 +1608,24 @@ class NativeIdleWatchdogTests(unittest.TestCase):
                   "for index in range(6):\n"
                   "    (pathlib.Path(sys.argv[1]) / 'progress.json').write_text(str(index)); time.sleep(0.8)\n")
         self.assertEqual(self.run_native(script, idle=2), 0)
+
+    def test_a_killed_case_completes_its_progress_document_from_the_journal(self):
+        from workspace_native_case import rebuild_progress
+        lines = [{'stage': 'old', 'uptime': 5, 'from': 0, 'interactions': ['a'], 'screenshots': ['1.png'], 'screenshotUptimes': [[5]]},
+                 {'stage': 'open', 'uptime': 7, 'from': 1, 'interactions': ['b'], 'screenshots': ['2.png'], 'screenshotUptimes': [[7]]},
+                 {'stage': 'save', 'uptime': 8, 'from': 1, 'interactions': ['b2', 'c'], 'diagnostic': 'key=1'}]
+        base = {'stage': 'old', 'persistedUptime': 5, 'interactions': ['a'], 'screenshots': ['1.png'],
+                'screenshotUptimes': [[5]], 'latestField': {}, 'diagnostic': 'key=0', 'failure': None}
+        for stored in (None, base):
+            with self.subTest(stored=bool(stored)), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / 'scale-100'; output.mkdir()
+                if stored:
+                    (output / 'visual.json').write_text(json.dumps(stored))
+                (output / 'visual.journal.jsonl').write_text(''.join(json.dumps(line) + '\n' for line in lines) + '{"stage": "cu')
+                rebuild_progress(Path(directory))
+                value = json.loads((output / 'visual.json').read_text())
+                self.assertEqual((value['stage'], value['interactions'], value['screenshots'], value['diagnostic']),
+                                 ('save', ['a', 'b2', 'c'], ['1.png', '2.png'], 'key=1'))
 
     def test_incomplete_case_names_its_newest_evidence_writes(self):
         from workspace_native_case import latest_writes

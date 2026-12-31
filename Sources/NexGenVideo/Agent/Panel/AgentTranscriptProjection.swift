@@ -40,6 +40,20 @@ struct AgentTaskActivityPresentation: Equatable {
     let title: String
     let expectedResult: String?
 
+    /// The headline of a running turn: the task as the user knows it. A task that only names its phase
+    /// reads as the work on that phase's document instead.
+    static func runningTitle(task: AgentTurnActivity?, hasDocument: (String) -> Bool) -> String {
+        guard let task, let phase = task.phase, namesOnlyPhase(task.title, phase: phase) else { return Self(task: task).title }
+        return PhaseWorkActivity(phase: phase, source: .agent, step: nil, startedAt: nil, canStop: true)
+            .title(hasResult: hasDocument(phase))
+    }
+
+    private static func namesOnlyPhase(_ task: String, phase: String) -> Bool {
+        if task == String(localized: "Continue production") { return true }
+        let words = task.split(separator: " ", maxSplits: 1)
+        return words.count == 2 && words[1].localizedCaseInsensitiveCompare(PhaseDisplay.label(phase)) == .orderedSame
+    }
+
     init(task: AgentTurnActivity?) {
         let phaseLabel = task?.phase.map(PhaseDisplay.label)
         title = Self.title(task?.title ?? String(localized: "Project task"), phase: phaseLabel)
@@ -133,18 +147,24 @@ struct AgentLastResult {
     let title: String
     let prose: AgentMessage?
     var titleIsGeneric = false
+    /// Whether the decision this turn asked for is still open; nil when it asked for none.
+    var ownApprovalIsOpen: Bool? = nil
 
     /// One line for a collapsed row: the title, or the message's first line when the result has no title of its own.
     var headline: String {
         guard titleIsGeneric, let prose else { return title }
+        return Self.firstLine(of: prose) ?? title
+    }
+
+    static func firstLine(of message: AgentMessage) -> String? {
         let marks = CharacterSet(charactersIn: "#*->").union(.whitespaces)
-        for case .text(let text) in prose.blocks {
+        for case .text(let text) in message.blocks {
             for line in text.split(whereSeparator: \.isNewline) {
                 let trimmed = line.trimmingCharacters(in: marks)
                 if !trimmed.isEmpty { return trimmed }
             }
         }
-        return title
+        return nil
     }
 }
 
@@ -164,8 +184,7 @@ enum AgentTranscriptProjection {
                 }
                 var items: [AgentTranscriptItem] = visible.blocks.isEmpty ? [] : [.assistantResult(visible)]
                 if message.isIncompleteAPIResponse, message.id != streamingID {
-                    items.append(.notice(.init(id: message.id, text: String(localized:
-                        "Response interrupted. This partial answer is not included in the agent’s context. Send a new request to continue."))))
+                    items.append(.notice(.init(id: message.id, text: interruptionNotice(message))))
                 }
                 return items
             }
@@ -175,6 +194,12 @@ enum AgentTranscriptProjection {
             }
             return []
         }
+    }
+
+    private static func interruptionNotice(_ message: AgentMessage) -> String {
+        message.blocks.isEmpty
+            ? String(localized: "Stopped before the agent answered. Send a new request to continue.")
+            : String(localized: "Response interrupted. This partial answer is not included in the agent’s context. Send a new request to continue.")
     }
 
     static func turns(messages: [AgentMessage], isStreaming: Bool) -> [AgentTranscriptTurn] {
@@ -295,7 +320,7 @@ enum AgentTranscriptProjection {
                 if message.isIncompleteAPIResponse, message.id != streamingMessageID {
                     notices.append(.notice(.init(
                         id: message.id,
-                        text: String(localized: "Response interrupted. This partial answer is not included in the agent’s context. Send a new request to continue.")
+                        text: interruptionNotice(message)
                     )))
                 }
                 let hasActivityTool = message.blocks.contains(where: isActivityTool)
@@ -439,7 +464,7 @@ enum AgentTranscriptProjection {
         )
     }
 
-    private static func beginsTurn(_ message: AgentMessage) -> Bool {
+    static func beginsTurn(_ message: AgentMessage) -> Bool {
         guard message.role == .user else { return false }
         if message.hidden {
             return message.blocks.contains {
@@ -551,7 +576,25 @@ enum AgentTranscriptProjection {
         let turns = splitIntoTurns(messages)
         return turns.enumerated().compactMap { index, turn in
             guard !(isStreaming && index == turns.count - 1) else { return nil }
-            return lastResult(messages: turn, isStreaming: false, openApprovalID: openApprovalID)
+            var result = lastResult(messages: turn, isStreaming: false, openApprovalID: openApprovalID)
+            // An answer begins the next turn, so only the last turn's question can still be open.
+            if index == turns.count - 1, result?.ownApprovalIsOpen == nil, asksQuestion(turn) { result?.ownApprovalIsOpen = true }
+            return result
+        }
+    }
+
+    /// Whether the turn put a question to the user that the host accepted.
+    private static func asksQuestion(_ turn: [AgentMessage]) -> Bool {
+        let questions: [ToolName] = [.showDialog, .proposeModel, .proposeMediaOrganization, .proposeCaptionRevision]
+        let blocks = turn.flatMap(\.blocks)
+        let answered = Set(blocks.compactMap { block -> String? in
+            guard case .toolResult(let id, _, false) = block else { return nil }
+            return id
+        })
+        return blocks.contains { block in
+            guard case .toolUse(let id, let name, _) = block else { return false }
+            let tool = ToolRunPresentation.baseName(for: name)
+            return answered.contains(id) && questions.contains { $0.rawValue == tool }
         }
     }
 
@@ -593,13 +636,15 @@ enum AgentTranscriptProjection {
                 default: false
                 }
             }
+            let requests = approvalRequests(in: turn).values
             let workOrder = turn.lazy.compactMap { AgentTurnActivity.workOrder($0.userPresentation) }.first
             return AgentLastResult(
                 message: message,
                 summary: summary,
                 title: summary?.title ?? workOrder?.title ?? String(localized: "Agent message"),
                 prose: hasProse ? prose : nil,
-                titleIsGeneric: summary == nil && workOrder == nil
+                titleIsGeneric: summary == nil && workOrder == nil,
+                ownApprovalIsOpen: requests.isEmpty ? nil : requests.contains { $0.id != nil && $0.id == openApprovalID }
             )
         }
         return nil

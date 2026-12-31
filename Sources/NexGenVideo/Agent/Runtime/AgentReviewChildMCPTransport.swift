@@ -44,9 +44,11 @@ final class AgentReviewChildMCPTransport {
     }
 
     private func register(on server: Server, origin: MCPHTTPServer.SessionOrigin) async {
-        let tools = schemas.map { Tool(name: $0.name, description: $0.description,
-            inputSchema: MCP20260728.WireValue.fromAny($0.inputSchema).mcpValue) }
-        await server.withMethodHandler(ListTools.self) { _ in .init(tools: tools) }
+        let tools = Result<[Tool], any Error> {
+            try schemas.map { Tool(name: $0.name, description: $0.description,
+                inputSchema: try MCP20260728.WireValue.fromAny($0.inputSchema).mcpValue) }
+        }
+        await server.withMethodHandler(ListTools.self) { _ in .init(tools: try tools.get()) }
         await server.withMethodHandler(CallTool.self) { [weak self] params in
             guard let self else { return ToolResult.error("The review context ended.").toMCPResult() }
             let arguments = ToolArgsBridge.argsFromMCP(params.arguments ?? [:])
@@ -77,9 +79,14 @@ final class AgentReviewChildMCPTransport {
             guard request.params["cursor"] == nil else {
                 return .error(status: 400, code: -32602, message: "The review tool list has no additional page.")
             }
-            return .result(["tools": .array(schemas.map { .object([
-                "name": .string($0.name), "description": .string($0.description),
-                "inputSchema": .fromAny($0.inputSchema)]) }), "ttlMs": .int(0), "cacheScope": .string("private")])
+            do {
+                let tools = try schemas.map { schema in MCP20260728.WireValue.object([
+                    "name": .string(schema.name), "description": .string(schema.description),
+                    "inputSchema": try .fromAny(schema.inputSchema)]) }
+                return .result(["tools": .array(tools), "ttlMs": .int(0), "cacheScope": .string("private")])
+            } catch {
+                return .error(status: 500, code: -32603, message: error.localizedDescription)
+            }
         case "tools/call":
             guard let name = request.params["name"]?.stringValue,
                   request.params["inputResponses"] == nil, request.params["requestState"] == nil,

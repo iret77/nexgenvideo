@@ -55,6 +55,20 @@ struct AgentResultSummaryTests {
         #expect(Set(kinds) == Set(AgentResultSummary.FactKind.allCases.map(\.rawValue)))
     }
 
+    @Test("a problem states its consequence; a stored pending state without one stays neutral")
+    func attentionNeedsAConsequence() throws {
+        let pending = Self.fact(["kind": "note", "label": "Models", "value": "Not yet chosen", "state": "attention"])
+        #expect(throws: ToolError.self) { try AgentResultSummary.parse(Self.args(["facts": [pending]])) }
+        let finding = pending.merging(["note": "Cuts follow sections"]) { _, new in new }
+        #expect(try AgentResultSummary.parse(Self.args(["facts": [finding]])).facts.first?.state == .attention)
+        func stored(_ fact: [String: Any]) throws -> AgentResultSummary.FactState? {
+            let data = try JSONSerialization.data(withJSONObject: Self.args(["facts": [fact]]))
+            return AgentResultSummary.parse(inputJSON: String(decoding: data, as: UTF8.self))?.facts.first?.state
+        }
+        #expect(try stored(pending) == .info)
+        #expect(try stored(finding) == .attention)
+    }
+
     private static func measured(_ kind: String, _ numbers: [String: Any]) -> [String: Any] {
         ["kind": kind, "label": "Song", "state": "ok"].merging(numbers) { _, new in new }
     }
@@ -300,8 +314,15 @@ struct AgentResultSummaryTests {
         for refused in [Self.args(["title": "Brief awaiting approval"]),
                         Self.args(["facts": [Self.fact(["label": "Status", "value": "Approve to continue"])]]),
                         Self.args(["facts": [Self.fact(["note": "approval pending"])]]),
-                        Self.args(["title": "Brief not yet approved"]), Self.args(["title": "Awaiting your sign-off"])] {
+                        Self.args(["title": "Brief not yet approved"]), Self.args(["title": "Brief needs to be approved"])] {
             #expect(throws: ToolError.self) { try AgentResultSummary.parse(refused) }
+        }
+        for request in ["Approval not recorded", "Awaiting approval", "Ready for approval", "Continue once approval is given",
+                        "Approval required", "Brief sign-off", "Please sign this off", "Sign the Brief off", "Brief awaiting your decision"] {
+            #expect(AgentResultSummary.requestsApproval(request), "\(request)")
+        }
+        for result in ["Approval recorded", "Approval complete", "Brief approval was saved", "Brief approved, awaiting assets", "Neon sign turned off", "Awaiting two more clips"] {
+            #expect(!AgentResultSummary.requestsApproval(result), "\(result)")
         }
         #expect(try AgentResultSummary.parse(Self.args(["title": "Brief approved"])).title == "Brief approved")
         let stored = #"{"title":"Awaiting approval","outcome":"needs_review","facts":[{"kind":"note","label":"Brief","value":"Ready","state":"ok"}]}"#

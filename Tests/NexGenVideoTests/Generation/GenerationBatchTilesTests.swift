@@ -153,6 +153,32 @@ struct GenerationBatchTilesTests {
         #expect(shown.tiles.map(\.route) == [stored.package, other].map { "Fixture image · fal.ai · " + $0.payload.target.endpoint })
     }
 
+    @Test func routesNameOnlyWhatTellsThemApart() {
+        func target(_ model: String, _ transport: ProviderTransport, endpoint: String = "shared") -> ResolvedGenerationTarget {
+            .init(modelId: model, provider: .higgsfield, endpoint: endpoint,
+                binding: .init(provider: .higgsfield, transport: transport, kind: .generation, providerRef: endpoint, billing: .perCall, modelParam: "param"))
+        }
+        func labels(_ targets: [ResolvedGenerationTarget]) -> [String?] {
+            let labels = GenerationBatchReviewProjection.routeLabels(targets) { _ in "Fixture" }
+            return targets.map { labels[GenerationBatchReviewProjection.routeID($0)] }
+        }
+        #expect(labels([target("one", .api)]) == ["Fixture"])
+        #expect(labels([target("one", .api), target("one", .mcp)]) == ["Fixture · shared · param · API", "Fixture · shared · param · MCP"])
+        #expect(labels([target("one", .api), target("two", .api), target("one", .api, endpoint: "other")])
+            == ["Fixture · shared · param · API · one", "Fixture · shared · param · API · two", "Fixture · other · param"])
+    }
+
+    @Test func theDockListsTheFirstRequestsInSectionOrder() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let items = [item(stored.package, purpose: "Prop Lantern"), item(stored.package, purpose: "Character Singer"), item(stored.package, purpose: "Character Drummer")]
+        let batch = try snapshot(items.map { ($0, .queued) }).batch
+        let projection = GenerationBatchReviewProjection(batch: batch, modelName: { _ in "Fixture image" })
+        func shown(_ limit: Int) -> [Int] { projection.leading(limit).flatMap(\.items).map(\.manifestIndex) }
+        #expect((1...3).map(shown) == [[1], [1, 2], [1, 2, 0]])
+        #expect(GenerationBatchFittingRows<EmptyView>.candidates(count: 3) == [3, 2, 1])
+    }
+
     @Test func severalOutputsAreCountedAndAMissingOneIsNotAnImage() async throws {
         let stored = try await project()
         defer { cleanup(stored) }
@@ -228,6 +254,61 @@ struct GenerationBatchTilesTests {
         try await settle(window) { !probes("generation-batch.retry-download." + value.batch.id, in: window).isEmpty }
         #expect(probes("generation-batch.resume." + value.batch.id, in: window).isEmpty)
         #expect(probes("generation-batch.waiting." + value.batch.id, in: window).isEmpty)
+    }
+
+    @Test func allBatchesShareOneReadOfTheProjectUntilItChanges() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let coordinator = stored.editor.generationBatchCoordinator
+        let lantern = item(stored.package, subject: "Red lantern")
+        let values = try [snapshot([(lantern, .complete)]), snapshot([(item(stored.package), .failed)]), snapshot([(item(stored.package), .queued)])]
+        for value in values { coordinator.record(value) }
+        func covered() throws -> [Set<String>] {
+            try values.map { try #require(GenerationBatchFacts.Request($0, editor: stored.editor)).covered }
+        }
+        let key = GenerationBatchFacts.subjectKey(.init(kind: .prop, name: "Red lantern", view: "front"))
+        let before = coordinator.projectState.reads
+        #expect(try covered().allSatisfy { !$0.contains(key) })
+        #expect(try covered().count == values.count)
+        #expect(coordinator.projectState.reads == before + 1)
+        let output = MediaAsset(entry: values[0].journal.executions[0].placeholders[0], resolvedURL: stored.home.appendingPathComponent("lantern.png"))
+        stored.editor.mediaAssets.append(output)
+        #expect(try covered().allSatisfy { $0.contains(key) })
+        #expect(coordinator.projectState.reads == before + 2)
+        output.generationStatus = .failed("The file is gone.")
+        #expect(try covered().allSatisfy { !$0.contains(key) })
+    }
+
+    @Test func allBatchesShareTheLibraryAndItsDownloadsUntilOneChanges() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        let cache = stored.editor.generationBatchCoordinator.projectState
+        let output = MediaAsset(id: "output", url: stored.home.appendingPathComponent("lantern.png"), type: .image, name: "Lantern")
+        stored.editor.mediaAssets.append(output)
+        let before = cache.reads
+        for _ in 0..<3 {
+            let state = try #require(cache.state(of: stored.editor))
+            #expect(state.library["output"] === output && state.libraryIDs.contains("output") && state.downloads.isEmpty)
+        }
+        #expect(cache.reads == before + 1)
+        output.pendingDownloadURL = URL(string: "https://output.invalid/result.png")
+        output.generationStatus = .failed("The connection was lost.")
+        #expect(cache.state(of: stored.editor)?.downloads == ["output": .failed])
+        output.generationStatus = .downloading
+        #expect(cache.state(of: stored.editor)?.downloads == ["output": .running])
+    }
+
+    @Test func aRequestNothingWorksOnIsPausedInTheInspector() async throws {
+        let stored = try await project()
+        defer { cleanup(stored) }
+        for authority in [false, true] {
+            let value = try snapshot([(item(stored.package), .running)], authority: authority)
+            stored.editor.generationBatchCoordinator.record(value)
+            let entry = try #require(value.journal.executions.first?.placeholders.first)
+            let asset = MediaAsset(entry: entry, resolvedURL: stored.home.appendingPathComponent("missing.png"))
+            stored.editor.mediaAssets.append(asset)
+            #expect(MediaInspectorState.resolve(stored.editor.mediaInspectorFacts(asset)) == .paused)
+        }
     }
 
     // MARK: Which shots need a lost result
@@ -690,7 +771,7 @@ struct GenerationBatchTilesTests {
 
     @Test func progressOnOtherRequestsIsNoNewNotice() {
         func notice(_ revision: Int, pause: GenerationBatchCoordinator.Pause? = nil, problems: Set<String>) -> GenerationBatchCoordinator.ActivityNotice {
-            .init(batchID: "batch", revision: revision, pause: pause, needsAttention: pause != nil, failed: true, problems: problems)
+            .init(batchID: "batch", revision: revision, pause: pause, needsAttention: pause != nil, failed: true, refused: false, problems: problems)
         }
         let first = notice(1, problems: ["first"])
         #expect(first.isNew(after: nil))

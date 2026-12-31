@@ -1,6 +1,8 @@
 import AppKit
 import Foundation
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 @testable import NexGenVideo
 
 @Suite("Project reference images")
@@ -28,6 +30,25 @@ struct ProjectReferenceImageTests {
         #expect(NSImage(data: replacement) == nil)
         try FileManager.default.removeItem(at: root.appendingPathComponent(path))
         #expect(throws: (any Error).self) { try ProjectReferenceImageLoader.bytes(projectHome: home, path: path) }
+    }
+
+    @Test("The viewer shows the picture upright in its full size")
+    func decodedPicture() throws {
+        let context = try #require(CGContext(data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        let picture = try #require(context.makeImage())
+        func bytes(orientation: Int) throws -> Data {
+            let data = NSMutableData()
+            let destination = try #require(CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(destination, picture, [kCGImagePropertyOrientation: orientation] as CFDictionary)
+            #expect(CGImageDestinationFinalize(destination))
+            return data as Data
+        }
+        let level = try #require(ProjectReferenceImageLoader.decode(bytes(orientation: 1))).image
+        #expect(level.width == 40 && level.height == 20)
+        let turned = try #require(ProjectReferenceImageLoader.decode(bytes(orientation: 6))).image
+        #expect(turned.width == 20 && turned.height == 40)
+        #expect(ProjectReferenceImageLoader.decode(Data("changed bytes".utf8)) == nil)
     }
 
     @Test("References cannot escape the project through paths or links")

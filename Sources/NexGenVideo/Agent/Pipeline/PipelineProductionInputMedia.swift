@@ -27,7 +27,12 @@ enum PipelineProductionInputMedia {
         let durationTimescale: Int32
         let encoder: String
         let recordedAt: String
+        /// The rate the sound was written at; receipts from before it was recorded have none.
+        var sampleRate: Int? = nil
     }
+
+    /// The rates an M4A is written at.
+    nonisolated private static let soundRates: Set<Int> = [8_000, 11_025, 12_000, 16_000, 22_050, 24_000, 32_000, 44_100, 48_000]
 
     private struct VerifiedFile: Sendable {
         let reference: CanonicalArtifactReferenceV1
@@ -116,6 +121,8 @@ enum PipelineProductionInputMedia {
         try Task.checkCancellation()
         try await revalidate?()
         try Task.checkCancellation()
+        let sampleRate = await selection.modality == .audio ? writtenRate(staged) : nil
+        try Task.checkCancellation()
         let publication: Publication = try await background {
             if let value = try cached(selection, identity: identity, receiptPath: receiptPath, dataRoot: access.dataRoot) { return .cached(value) }
             do {
@@ -130,7 +137,8 @@ enum PipelineProductionInputMedia {
                     role: selection.modality == .video ? "core.source-video" : "core.audio-timing", bytes: bytes)
                 let receipt = Receipt(schema: "production-input-media/v1", selection: selection, output: output,
                     durationValue: duration.value, durationTimescale: duration.timescale,
-                    encoder: selection.modality == .video ? "avfoundation-highest-quality-mov/v1" : "avfoundation-apple-m4a/v1", recordedAt: currentTimestamp())
+                    encoder: selection.modality == .video ? "avfoundation-highest-quality-mov/v1" : "avfoundation-apple-m4a/v1", recordedAt: currentTimestamp(),
+                    sampleRate: sampleRate)
                 let receiptBytes = try PlanningWriterIO.json(receipt)
                 let result = PlanningWriterIO.reference(receiptPath, id: identity, role: "host.materialized-input-media", bytes: receiptBytes)
                 let transaction = try ProjectWorkingCopy.preparePipelineTransaction(at: access.dataRoot) { staging in
@@ -247,7 +255,8 @@ enum PipelineProductionInputMedia {
         try Task.checkCancellation()
         let output = AVURLAsset(url: staged)
         let measured = try await output.load(.duration)
-        guard measured.isNumeric, measured.value > 0, matches(measured, range.duration, modality: modality),
+        let rate = await modality == .audio ? writtenRate(staged) : nil
+        guard measured.isNumeric, measured.value > 0, matches(measured, range.duration, modality: modality, rate: rate),
               !(try await output.loadTracks(withMediaType: type)).isEmpty else { throw changed() }
         if modality == .video { _ = try await AVAssetImageGenerator(asset: output).image(at: .zero) }
         return measured
@@ -271,19 +280,32 @@ enum PipelineProductionInputMedia {
         guard value.schema == "production-input-media/v1", value.selection == selection,
               value.durationValue > 0, value.durationTimescale > 0,
               value.encoder == (selection.modality == .video ? "avfoundation-highest-quality-mov/v1" : "avfoundation-apple-m4a/v1"),
-              value.output.role == (selection.modality == .video ? "core.source-video" : "core.audio-timing") else { throw changed() }
+              value.output.role == (selection.modality == .video ? "core.source-video" : "core.audio-timing"),
+              value.sampleRate.map({ selection.modality == .audio && soundRates.contains($0) }) ?? true else { throw changed() }
         try selection.timebase.validate()
         let measured = CMTime(value: value.durationValue, timescale: value.durationTimescale)
         let expected = CMTime(value: selection.durationTicks, timescale: Int32(selection.timebase.ticksPerSecond))
-        guard matches(measured, expected, modality: selection.modality) else { throw changed() }
+        guard matches(measured, expected, modality: selection.modality, rate: value.sampleRate) else { throw changed() }
     }
 
     /// Within one tick of the range's clock, or one sample of the written sound where that is longer: a sound ends on a sample.
-    nonisolated private static func matches(_ measured: CMTime, _ expected: CMTime, modality: AssetPhysicalModalityV1) -> Bool {
+    nonisolated private static func matches(_ measured: CMTime, _ expected: CMTime, modality: AssetPhysicalModalityV1, rate: Int?) -> Bool {
         var tolerance = CMTime(value: 1, timescale: expected.timescale)
-        // No M4A is written below 8 kHz, so no recorded clock can widen the check further.
-        if modality == .audio { tolerance = CMTimeMaximum(tolerance, CMTime(value: 1, timescale: max(8_000, measured.timescale))) }
+        if modality == .audio {
+            // Without a recorded rate the sound's own clock stands for it, if a sound can be written at that rate.
+            let clock = Int(measured.timescale)
+            let written = rate ?? (soundRates.contains(clock) ? clock : ExportAudioRates.maximumRate)
+            tolerance = CMTimeMaximum(tolerance, CMTime(value: 1, timescale: CMTimeScale(written)))
+        }
         return CMTimeCompare(CMTimeAbsoluteValue(CMTimeSubtract(measured, expected)), tolerance) <= 0
+    }
+
+    nonisolated private static func writtenRate(_ url: URL) async -> Int? {
+        guard let track = try? await AVURLAsset(url: url).loadTracks(withMediaType: .audio).first,
+              let format = try? await track.load(.formatDescriptions).first,
+              let rate = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee.mSampleRate, rate.isFinite else { return nil }
+        let whole = Int(rate)
+        return Double(whole) == rate && soundRates.contains(whole) ? whole : nil
     }
 
     nonisolated private static func changed() -> GateBlocked { GateBlocked("The exact selected source range could not be prepared. Inspect the current source and its actual duration.") }

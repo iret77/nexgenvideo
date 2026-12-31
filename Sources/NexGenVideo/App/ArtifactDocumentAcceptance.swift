@@ -147,6 +147,7 @@ enum ArtifactDocumentAcceptance {
                 "visited": notesRead.snapshot?.nodes.count ?? 0, "complete": notesComplete,
                 "staticTextsReadable": notesReadable, "notesBlockInRead": notesBlockRead, "reads": notesReads, "found": notesFound,
                 "failure": notesRead.evidence["readerFailure"] ?? notesRead.evidence["failure"] ?? NSNull()]
+            if let snapshot = notesRead.snapshot { notesFields["readSeconds"] = snapshot.finished - snapshot.started }
             if !notesFound { notesFields["reader"] = notesRead.evidence }
             try driver.record("Brief Notes heading", fields: notesFields)
             guard notesFound else {
@@ -156,7 +157,7 @@ enum ArtifactDocumentAcceptance {
             let viewport = try ProductionV2OwnerAcceptance.actualViewport(window)
             guard try Data(contentsOf: root.appendingPathComponent("treatment/v1.md")) == treatmentBytes,
                   try Data(contentsOf: root.appendingPathComponent("brief.yaml")) == briefBytes,
-                  editor.storyPanelDrafts.editedMission == "single_release",
+                  editor.storyPanelDrafts.editedMission == .listed("single_release"),
                   editor.storyPanelDrafts.editedMode == "generic" else {
                 throw GateBlocked("Reading the documents or displaying the Brief changed its stored values or drafts.")
             }

@@ -67,7 +67,7 @@ struct PipelineProductionSequenceReviewStoreTests {
     }
 
     @Test func realFilmReviewBindsExternalSourcesActualCutAndPersistedObservations() async throws {
-        let context = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession)
+        let context = try await ProductionPlanningAcceptanceFixture.makeImportedAssembly(presentation: .editorSession, knowledge: .v3_6_0)
         defer { context.document.close() }
         let editor = context.editor
         let originalTimeline = editor.timeline

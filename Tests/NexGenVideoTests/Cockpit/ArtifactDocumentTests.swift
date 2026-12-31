@@ -12,7 +12,9 @@ struct ArtifactDocumentTests {
             "- One\n- Two", "1. First\n2. Last", "> Quoted direction", "```text\n**Not:** metadata\n\n# Not a heading\n```"])
         #expect(blocks[1].kind == .facts([.init(label: "Look", value: "Bold light"), .init(label: "Tone", value: "Calm")]))
         #expect(blocks.last?.kind == .markdown)
-        #expect(ArtifactDocumentBlock.passage("Quoted direction", in: blocks) == 5)
+        #expect(ArtifactDocumentBlock.passage("Quoted direction", in: blocks) == 5...5)
+        #expect(ArtifactDocumentBlock.passage("## Scene\n\n- One\n- Two\n\n1. First", in: blocks) == 2...4)
+        #expect(ArtifactDocumentBlock.passage("## Scene\n\n1. First", in: blocks) == nil, "A gap is no verbatim excerpt")
         #expect(ArtifactDocumentBlock.passage("Same", in: ArtifactDocumentBlock.parse("Same\n\nSame")) == nil)
     }
 
@@ -54,7 +56,7 @@ struct ArtifactDocumentTests {
         func reference(_ id: String, _ path: String, _ sha256: String) -> [String: String] {
             ["id": id, "role": "core.fixture", "path": path, "sha256": sha256]
         }
-        func plan(treatmentSHA256: String) throws -> Data {
+        func plan(treatmentSHA256: String, decisions: [[String: Any]] = []) throws -> Data {
             let treatment = reference("treatment", PipelineLayout.treatmentVersionFile(1), treatmentSHA256)
             let brief = reference("brief", PipelineLayout.briefFile, String(repeating: "a", count: 64))
             let source = reference("source", StorySourceV1.currentPath, String(repeating: "a", count: 64))
@@ -62,7 +64,7 @@ struct ArtifactDocumentTests {
                 "header": ["projectID": "Document", "revision": 1, "origin": "agentProposal", "inputs": [treatment, brief, source]] as [String: Any],
                 "treatmentReference": treatment, "briefReference": brief, "storySourceReference": source,
                 "mode": "abstract", "applicationReason": "Independent compositions.", "beats": beat, "edges": [], "temporalRelations": [],
-                "elements": [], "stateChanges": [], "unresolvedDecisions": [],
+                "elements": [], "stateChanges": [], "unresolvedDecisions": decisions,
                 "changeReview": ["reviewer": "Fixture", "upstreamCause": "The Brief chooses abstract images.",
                     "downstreamConsequence": "No causal event is invented.", "affectedBeatIDs": ["arrival", "ending"], "checks": checks] as [String: Any]] as [String: Any])
         }
@@ -71,9 +73,13 @@ struct ArtifactDocumentTests {
         try plan(treatmentSHA256: FileDigest.sha256(of: Data(contentsOf: root.appendingPathComponent(PipelineLayout.treatmentVersionFile(1))))).write(to: path)
         decoded = try JSONDecoder().decode(TreatmentData.self, from: NativeCockpitReader.treatmentJSON(dataRoot: root))
         #expect(decoded.bodyMarkdown == body)
-        #expect(decoded.review?.findings.map(\.text) == ["Give the arrival a cause.", "The ending needs a visible turn."])
-        #expect(decoded.review?.findings.first?.passages.map(\.title) == ["Arrival", "Ending"])
+        #expect(decoded.review?.sceneLines == [.init(sceneID: "intro", text: "The cat arrives."), .init(sceneID: "outro", text: "The mouse leaves.")])
         #expect(decoded.review?.sections.isEmpty == true)
+        #expect(try TreatmentDocumentReader.openDecision(dataRoot: root) == nil)
+        let treatmentSHA256 = FileDigest.sha256(of: try Data(contentsOf: root.appendingPathComponent(PipelineLayout.treatmentVersionFile(1))))
+        try plan(treatmentSHA256: treatmentSHA256, decisions: [["id": "ending", "question": "Does **the mouse** return?",
+            "alternatives": ["Yes", "No"], "affectedBeatIDs": ["ending"]]]).write(to: path)
+        #expect(try TreatmentDocumentReader.openDecision(dataRoot: root) == "Does the mouse return?")
         try plan(treatmentSHA256: String(repeating: "b", count: 64)).write(to: path)
         decoded = try JSONDecoder().decode(TreatmentData.self, from: NativeCockpitReader.treatmentJSON(dataRoot: root))
         #expect(decoded.bodyMarkdown == body)

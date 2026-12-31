@@ -84,15 +84,21 @@ struct AgentResultFactRow: View {
     let columns: AgentResultFactColumns
     let stacked: Bool
     let probe: String
+    /// The note as recorded when the row words it differently.
+    var recordedNote: String? = nil
     @State private var measuredWidth: CGFloat?
 
     private var usesStackedLayout: Bool {
         stacked || measuredWidth.map { columns.stacks(width: $0) } == true
     }
 
-    /// A value without spaces (a file name, a key) keeps one line and truncates in the middle.
+    /// A file name, spaces included, or a value without spaces keeps one line and truncates in the middle.
     static func keepsValueOnOneLine(_ value: String) -> Bool {
-        !value.contains { $0.isWhitespace }
+        DecisionText.isFileName(value) || !value.contains { $0.isWhitespace }
+    }
+
+    static func help(_ fact: AgentResultSummary.Fact, recordedNote: String?) -> String {
+        [fact.label, fact.value, recordedNote ?? fact.note ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -114,7 +120,7 @@ struct AgentResultFactRow: View {
         .interfaceFont(size: AppTheme.FontSize.sm)
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { measuredWidth = $0 }
-        .help([fact.label, fact.value, fact.note ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+        .help(Self.help(fact, recordedNote: recordedNote))
         .reviewAcceptanceProbe(probe, text: fact.displayLabel)
         .accessibilityElement(children: .combine)
     }

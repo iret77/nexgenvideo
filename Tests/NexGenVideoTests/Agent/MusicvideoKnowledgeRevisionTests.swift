@@ -6,21 +6,32 @@ import Testing
 
 @Suite("Music Video phase documents per production knowledge revision")
 struct MusicvideoKnowledgeRevisionTests {
-    @Test("a 3.6.0 project reads the phase document followed by the pack's overlay")
-    func currentAppendsTheOverlay() throws {
+    @Test func aSeparateReviewCallGetsTheReviewRulesOfItsRevision() throws {
+        let contract = try CoreProductionPhaseContract.resolve()
+        let document = try contract.instructions(for: "render_review")
+        #expect(try contract.renderReviewInstructions(revision: .v3_6_0) == document)
+        let current = try contract.renderReviewInstructions(revision: .v3_8_2)
+        #expect(current.hasPrefix(document))
+        for rule in ProductionKnowledgePhaseRulesV1.rules(revision: .v3_8_2, knowledgePhase: "review") { #expect(current.contains(rule)) }
+    }
+
+    @Test("a pinned project reads the phase document followed by the pack's overlay for its revision",
+          arguments: [ProductionKnowledgeRevisionV1.v3_6_0, .v3_8_2])
+    func currentAppendsTheOverlay(revision: ProductionKnowledgeRevisionV1) throws {
         let contract = try CurrentMusicvideoFixture.load()
         var overlaid: Set<String> = []
         for phase in contract.order {
             let base = try contract.instructions(for: phase)
-            let current = try contract.instructions(for: phase, revision: .v3_6_0)
+            let current = try contract.instructions(for: phase, revision: revision)
             #expect(current.hasPrefix(base), "\(phase)")
             guard current != base else { continue }
             overlaid.insert(phase)
-            #expect(current.contains("# Production knowledge 3.6.0 for this phase"), "\(phase)")
+            #expect(current.contains("# Production knowledge \(revision.rawValue) for this phase"), "\(phase)")
         }
         #expect(overlaid == ["project_init", "brief", "treatment", "storyboard", "shotlist", "render"])
-        let shotlist = try contract.instructions(for: "shotlist", revision: .v3_6_0)
+        let shotlist = try contract.instructions(for: "shotlist", revision: revision)
         #expect(shotlist.contains("A shot runs as long as the musical beat it covers."))
+        #expect(shotlist.contains("State performance as evidence") == (revision == .v3_8_2))
     }
 
     @Test("the agent reads the common phase text and the pack's own text, and no paragraph twice")
@@ -51,12 +62,13 @@ struct MusicvideoKnowledgeRevisionTests {
         }
     }
 
-    @Test("every overlay belongs to a declared phase document")
-    func overlaysHaveNoOrphans() throws {
+    @Test("every overlay belongs to a declared phase document",
+          arguments: [ProductionKnowledgeRevisionV1.v3_6_0, .v3_8_2])
+    func overlaysHaveNoOrphans(revision: ProductionKnowledgeRevisionV1) throws {
         let contract = try CurrentMusicvideoFixture.load()
         let directory = contract.resourceRoot
             .appendingPathComponent(ResolvedPhaseContract.revisionOverlayDirectory)
-            .appendingPathComponent(ProductionKnowledgeRevisionV1.v3_6_0.rawValue)
+            .appendingPathComponent(revision.rawValue)
         let files = try FileManager.default.subpathsOfDirectory(atPath: directory.path).filter { path in
             var isDirectory: ObjCBool = false
             FileManager.default.fileExists(atPath: directory.appendingPathComponent(path).path, isDirectory: &isDirectory)
@@ -79,7 +91,7 @@ struct MusicvideoKnowledgeRevisionTests {
                 phase: "project_init", videoModel: nil)
         }
         let current = try context()
-        #expect(current.contains("# Production knowledge 3.6.0 for this phase"))
+        #expect(current.contains("# Production knowledge 3.8.2 for this phase"))
         #expect(current.contains("never ask for a genre"))
         #expect(current.contains("New-project loading map"))
         #expect(current.contains("(genre-baselines-2e86fb41eb39, sha256 "))

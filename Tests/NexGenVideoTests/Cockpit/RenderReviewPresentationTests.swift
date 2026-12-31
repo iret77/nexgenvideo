@@ -26,6 +26,13 @@ struct RenderReviewPresentationTests {
             review: .init(shotID: "opening", evidence: evidence, conditioning: conditioning))
     }
 
+    @Test func theStartHintNamesTheActionThatIsShown() {
+        #expect(Presentation.startHint(.idle, isResume: false).hasPrefix("Start below"))
+        #expect(Presentation.startHint(.awaitingApproval, isResume: false).hasPrefix("Start review above"))
+        #expect(Presentation.startHint(.awaitingApproval, isResume: true).hasPrefix("Resume review above"))
+        #expect(!Presentation.startHint(.running, isResume: false).contains("Start"))
+    }
+
     @Test func redIsExactlyWhatKeepsTheReviewFromBeingApproved() {
         func weight(_ kind: RenderReviewV1.Finding.Kind, accepted: Bool = false, origin: Presentation.Row.Origin = .recorded) -> Presentation.Row.Weight {
             Presentation.Row(finding: finding("f", kind, shots: ["opening"], accepted: accepted), origin: origin).weight
@@ -148,10 +155,12 @@ struct RenderReviewInputPictureTests {
         defer { try? FileManager.default.removeItem(at: url) }
         func request(end: Int64) throws -> VideoStill.Request {
             .init(dataRoot: url.deletingLastPathComponent(), path: url.lastPathComponent, sha256: try FileDigest.sha256(of: url),
-                startValue: 10, startTimescale: 10, endValue: end)
+                startValue: 10_000, startTimescale: 10_000, endValue: end)
         }
-        _ = try await VideoStill.load(request(end: 19))
-        await #expect(throws: (any Error).self) { _ = try await VideoStill.load(request(end: 21)) }
+        await #expect(throws: (any Error).self) { _ = try await VideoStill.load(request(end: 20_001)) }
+        _ = try await VideoStill.load(request(end: 20_000))
+        // Now the picture comes from the cache.
+        await #expect(throws: (any Error).self) { _ = try await VideoStill.load(request(end: 20_001)) }
     }
 }
 

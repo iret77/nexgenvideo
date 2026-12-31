@@ -461,7 +461,7 @@ extension PromptLinter {
 
     private static func picturesWithoutContent(_ prompt: String) -> [WordingFinding] {
         let sentences = VideoPromptLintV1.sentences(prompt)
-        var mentions: [(surface: String, index: Int, maybeBlank: Bool)] = []
+        var mentions: [(surface: String, index: Int, isOpen: Bool)] = []
         var stated = Set<String>()
         var introduced: [String: Int] = [:]
         for (index, sentence) in sentences.enumerated() {
@@ -477,14 +477,16 @@ extension PromptLinter {
                    let value = Rx.group(next, 1, in: after)?.lowercased(), !followsSurface.contains(value) { continue }
                 if Rx.search(modifiers, otherSurfaceRE) { continue }
                 let next = index + 1 < sentences.count ? sentences[index + 1] : ""
-                if Rx.search(modifiers, blankRE) || statesContent(before: before, after: after, sentence: sentence, next: next) {
+                let isShared = anotherSurfaceIsDescribed(in: after)
+                if Rx.search(modifiers, blankRE)
+                    || statesContent(before: before, after: after, sentence: sentence, next: next, isShared: isShared) {
                     stated.insert(surface)
                 } else if ["photo", "painting"].contains(surface), !Rx.search(String(after.prefix(40)), objectAfterRE),
                           !Rx.search(before, objectBeforeRE) {
                     continue
                 }
                 if indefinite.contains(article) || Rx.search(modifiers, ordinalRE) { introduced[surface, default: 0] += 1 }
-                mentions.append((surface, index, Rx.search(after, blankRE)))
+                mentions.append((surface, index, isShared || Rx.search(after, blankRE)))
             }
         }
         // Certain only when nothing in the prompt says what the surface shows. With several of them the
@@ -494,7 +496,7 @@ extension PromptLinter {
             if isStated, introduced[mention.surface, default: 0] < 2 { return nil }
             let isDescribed = isDescribedElsewhere(mention.surface, at: mention.index, in: sentences)
             return WordingFinding(check: .pictureContent, passage: sentences[mention.index], subject: mention.surface,
-                                  isCertain: !isStated && !mention.maybeBlank && !isDescribed)
+                                  isCertain: !isStated && !mention.isOpen && !isDescribed)
         }
     }
 
@@ -512,8 +514,19 @@ extension PromptLinter {
         }
     }
 
-    private static func statesContent(before: String, after: String, sentence: String, next: String) -> Bool {
-        if Rx.search(after, blankAfterRE) || Rx.search(after, ofRE) || Rx.search(after, contentRE) { return true }
+    /// "A mirror hangs beside a poster showing a red moon": another surface stands before the word that describes one.
+    private static func anotherSurfaceIsDescribed(in after: String) -> Bool {
+        guard let content = contentRE.firstMatch(in: after, range: Rx.fullRange(after)) else { return false }
+        return Rx.allMatches(after, surfaceRE).contains { match in
+            guard match.range.location < content.range.location else { return false }
+            let rest = (after as NSString).substring(from: match.range.location + match.range.length)
+            let next = nextWordRE.firstMatch(in: rest, range: Rx.fullRange(rest)).flatMap { Rx.group($0, 1, in: rest)?.lowercased() }
+            return next.map { followsSurface.contains($0) } != false && !Rx.search(Rx.group(match, 2, in: after) ?? "", otherSurfaceRE)
+        }
+    }
+
+    private static func statesContent(before: String, after: String, sentence: String, next: String, isShared: Bool) -> Bool {
+        if Rx.search(after, blankAfterRE) || Rx.search(after, ofRE) || !isShared && Rx.search(after, contentRE) { return true }
         if let match = withRE.firstMatch(in: after, range: Rx.fullRange(after)),
            let detail = Rx.group(match, 1, in: after), !Rx.search(detail, borderRE) { return true }
         return Rx.search(sentence, quotationRE) || Rx.search(before, usedAsPlaceRE) || Rx.search(before, editRE)

@@ -53,8 +53,8 @@ struct ProductionRenderReviewView: View {
                 header
                 Text("Recording this inspection does not authorize generation costs.")
                     .foregroundStyle(AppTheme.Text.secondaryColor)
-                AgentReviewProgressView()
-                if loading { ProgressView("Reading current render inputs…") }
+                AgentReviewProgressView(readingInputs: loading)
+                if loading { ProgressView(AgentReviewProgressView.readingInputsText) }
                 if let current, let home = loadedHome, let root = DataRootResolver.dataRoot(of: home) {
                     if stale {
                         Text("The render inputs changed. Your notes are preserved; inspect the new inputs before recording another review.")
@@ -68,7 +68,9 @@ struct ProductionRenderReviewView: View {
                     if let review {
                         recordedReview(review)
                     } else {
-                        Text(PhaseStartPresentation.message("render_review")).foregroundStyle(AppTheme.Text.secondaryColor)
+                        Text(RenderReviewPresentation.startHint(editor.renderReviewRun.state,
+                            isResume: editor.renderReviewRun.proposal?.isResume == true))
+                            .foregroundStyle(AppTheme.Text.secondaryColor)
                     }
                     ForEach(cards[String?.none] ?? []) { row in
                         RenderReviewFindingRow(row: row, shots: "", writable: writable,
@@ -180,8 +182,8 @@ struct ProductionRenderReviewView: View {
 
     private func recordAction(_ value: PipelineRenderReviewWriter.Snapshot) -> some View {
         let reason = recordUnavailableReason(value)
-        // Only one primary action at a time: an AI review that waits for its start comes first.
-        let prominent = editor.renderReviewRun.state != .awaitingApproval
+        // Only one primary action at a time: an AI review that waits for its start and the dock's Start come first.
+        let prominent = review != nil && editor.renderReviewRun.state != .awaitingApproval
         return HStack(spacing: AppTheme.Spacing.md) {
             Spacer(minLength: AppTheme.Spacing.none)
             if let reason { Text(reason).foregroundStyle(AppTheme.Text.secondaryColor).accessibilityHidden(true) }

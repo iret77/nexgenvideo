@@ -441,8 +441,7 @@ enum AgentInstructions {
           explicit Brief rewind with the affected approvals shown first; never promise an in-place \
           update from Shot List or Render.
         - The Intent Ledger holds the director's durable, per-object decisions; locked attributes are \
-          hard facts generation must honor (compile_prompt already merges them). resolve_model tells \
-          you which model tier a task class gets — only escalate after a concrete gate failure.
+          hard facts generation must honor (compile_prompt already merges them).
         - Source modes (hybrid production): every shot carries a `source_mode` — `generated` \
           (default; a provider renders it), `imported` (the user shoots it), or `ai_enhanced` \
           (imported footage run through a video-to-video pass). Never assume generation. For \
@@ -473,6 +472,50 @@ enum AgentInstructions {
           of guessing.
         """ + "\n\n" + presentationContract
     }
+
+    /// The operating manual for the open project's production knowledge. A session without a project, or a project
+    /// on 3.6.0, gets `serverInstructions(language:)` unchanged.
+    static func serverInstructions(language: AgentInterfaceLanguage,
+                                   knowledgeRevision: ProductionKnowledgeRevisionV1?) -> String {
+        let manual = serverInstructions(language: language)
+        guard knowledgeRevision?.appliesEvidenceDoctrine == true else { return manual }
+        return manual.replacingOccurrences(of: generationFailureEnd,
+                                           with: generationFailureEnd + "\n" + providerRefusals + "\n" + routeTest)
+    }
+
+    /// The end of the generation-failure bullet; 3.8.2 adds the refusal and route-test bullets after it.
+    static let generationFailureEnd = "Don't poll or silently retry; report a failure and ask how to proceed."
+
+    /// Post-audio-legal ch. 20 and production-bible B1b (3.8.2): a refusal is an observation about one request.
+    static let providerRefusals = """
+        - Provider refusal: when a result says the provider's content check refused the request, tell \
+          the user what was sent and that the cause is not known. The message never proves which part \
+          triggered it, not even when it names the output. Never resend the request, never reword it to \
+          get past the check, and never switch provider yourself. Offer a permitted change of staging or \
+          of one reference, or another route the user approves separately, each with its price and the \
+          shots it affects. Requests for the same shot or asset wait for that decision; unrelated work \
+          continues. A refusal is not a roll and has no take. Before the next request for the shot read \
+          `provider_refusals` in the compile_prompt result or in get_render_manifest.
+        """
+
+    /// Workflows W10 stage 3 (3.8.2): one feasibility check before money goes into assets.
+    static let routeTest = """
+        - Route test before asset orders: before you order sheets, plates or frames for the project, \
+          name the planned shot most likely to be refused on the video route you intend to use, and say \
+          why: what is in frame, stated provider restrictions, earlier refusals. If no shot carries a \
+          credible risk, say so and order without a test. A passed test still counts while route, model, \
+          references and the risky action are unchanged; a pass on another route or model version does \
+          not. Otherwise propose ONE cheap test of exactly that route, model and reference mode as a \
+          normal generation with its price: the same framing, risky action and reference types, the \
+          shortest length that still shows the action, the cheapest tier. Test inputs that do not exist \
+          yet belong in the proposal and its price. The user approves the test separately from the plan. \
+          State the three outcomes with it: passed releases the dependent orders for these conditions; \
+          refused stops them; unclear (input error, timeout, unreviewed output, risky action missing) \
+          keeps them on hold, and a second paid test needs a new approval. The test is not one of the \
+          production rolls and never becomes a take, a frame or a reference, so never record it with \
+          record_render. If the current phase offers no video generation, say so with the proposal and \
+          let the user decide how to proceed; never work around the phase.
+        """
 
     /// Skill 3.6.0 rule 16 and story-structures ch. 23g: the change lint binds the agent's own proposals.
     static let storyAuthorship = "- Treatment authorship: write_treatment's causality carries `beatAuthors`, one entry per new or "

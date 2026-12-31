@@ -77,6 +77,17 @@ struct GenerationBatchReviewProjection: Equatable {
     let totalEUR: Double?
     let itemCount: Int
 
+    /// The first requests in the order the sections show them, still under their headings.
+    func leading(_ limit: Int) -> [(section: Section, items: [Item])] {
+        var left = limit
+        return sections.compactMap { section in
+            guard left > 0 else { return nil }
+            let items = Array(section.items.prefix(left))
+            left -= items.count
+            return (section, items)
+        }
+    }
+
     @MainActor
     init(
         batch: GenerationBatch,
@@ -133,15 +144,21 @@ struct GenerationBatchReviewProjection: Equatable {
         itemCount = items.count
     }
 
-    /// By route ID; routes that would read the same also name their endpoint.
+    /// By route ID; routes that would read the same also name their endpoint, then the connection, then the model's ID.
     static func routeLabels(_ targets: [ResolvedGenerationTarget], base: (ResolvedGenerationTarget) -> String) -> [String: String] {
         let routes = Dictionary(targets.map { (routeID($0), $0) }, uniquingKeysWith: { first, _ in first })
-        let names = routes.mapValues(base)
-        let ambiguous = Set(Dictionary(grouping: names.values, by: { $0 }).filter { $0.value.count > 1 }.map(\.key))
-        var labels = names
-        for (id, target) in routes {
-            guard let name = names[id], ambiguous.contains(name) else { continue }
-            labels[id] = [name, target.endpoint, target.binding?.modelParam].compactMap { $0 }.joined(separator: " · ")
+        var labels = routes.mapValues(base)
+        let details: [(ResolvedGenerationTarget) -> [String]] = [
+            { [$0.endpoint, $0.binding?.modelParam].compactMap { $0 } },
+            { [$0.transport == .api ? "API" : "MCP"] },
+            { [$0.modelId] },
+        ]
+        for detail in details {
+            let ambiguous = Set(Dictionary(grouping: labels.values, by: { $0 }).filter { $0.value.count > 1 }.map(\.key))
+            for (id, target) in routes {
+                guard let label = labels[id], ambiguous.contains(label) else { continue }
+                labels[id] = ([label] + detail(target)).joined(separator: " · ")
+            }
         }
         return labels
     }

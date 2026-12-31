@@ -25,7 +25,7 @@ def frozen_app_context(captured):
             + json.dumps(captured) + " Later workspace selections and get_timeline playheads do not replace this task's target, range or frame.</app-context>")
 
 
-def object_context_fixture(directory, expected_scale=None):
+def object_context_fixture(directory, expected_scale=None, shots=("shot",)):
     entries = []
     for scale in ((1.0, 1.25, 1.5) if expected_scale is None else (expected_scale,)):
         case = directory / f"object-context-{int(scale * 100)}"
@@ -43,10 +43,12 @@ def object_context_fixture(directory, expected_scale=None):
             "package": {"id": package_id}, "output": {"sha256": output_sha}})
         put(case / "actual-take.json", {"schema": "production-render-record/v1", "projectKey": "project", "shotID": "shot",
                                        "takeID": "take", "generation": {"id": "event"}, "output": {"sha256": output_sha}})
-        put(case / "actual-assembly.json", {"placements": [{"shotID": "shot", "clipID": "clip", "takeID": "take", "output": {"sha256": output_sha}}]})
+        put(case / "actual-assembly.json", {"placements": [{"shotID": "shot", "clipID": "clip", "takeID": "take", "output": {"sha256": output_sha},
+                                                             "nativeRange": {"id": "range"}}]})
         put(case / "actual-assembly-host.json", {"schema": "production-assembly-host/v1", "projectKey": "project", "fps": 30,
             "media": [{"mediaID": "media", "source": {"sha256": output_sha}}], "tracks": [{"clips": [{"id": "clip", "mediaRef": "media"}]}]})
-        put(case / "actual-production-plan.json", {"header": {"revision": 1}, "executionPlan": {"shots": [{"id": "shot", "blocking": [{"entity_id": "performer", "relation": "Occupies the composition."}]}]}})
+        put(case / "actual-production-plan.json", {"header": {"revision": 1}, "executionPlan": {"shots": [{"id": shot, "blocking": [{"entity_id": "performer", "relation": "Occupies the composition."}]}
+                                                                                          for shot in shots]}})
         put(case / "actual-bible.json", {"characters": [{"id": "performer", "name": "Fixture performer"}]})
         old_messages = [{"id": "actual-old-user", "role": "user", "blocks": [{"text": "isolated old user fixture"}]},
                         {"id": "actual-old-assistant", "role": "assistant", "blocks": [{"text": "isolated old assistant fixture"}]}]

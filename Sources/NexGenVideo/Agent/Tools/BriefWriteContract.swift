@@ -138,10 +138,12 @@ enum BriefWriteContract {
 
     static func bindFrameImageModel(_ brief: inout Brief, models: [ImageModelConfig]) throws {
         guard brief.frameImageModel == .other else {
-            if brief.frameImageModelOther != nil {
-                throw ToolError("Omit frame_image_model_other unless frame_image_model is 'other'.")
+            guard brief.frameImageModelOther?.contains(where: { !$0.isWhitespace }) == true else {
+                brief.frameImageModelOther = nil
+                return
             }
-            return
+            throw ToolError("Brief rejected. frame_image_model_other names a second model beside frame_image_model "
+                + "'\(brief.frameImageModel.rawValue)'. Omit it, or set frame_image_model to 'other'. Nothing was written.")
         }
         guard let id = brief.frameImageModelOther,
               let model = BriefImageModelBinding.catalogMatch(id, in: models, allowDisplayName: false).model else {
@@ -154,10 +156,9 @@ enum BriefWriteContract {
     /// The exact catalog model behind bible_image_model 'other'; nil when the role names a listed model or none.
     static func bibleImageModelID(_ brief: Brief, supplied: String?, models: [ImageModelConfig]) throws -> String? {
         guard brief.bibleImageModel == .other else {
-            if supplied != nil {
-                throw ToolError("Omit bible_image_model_other unless bible_image_model is 'other'.")
-            }
-            return nil
+            guard supplied?.contains(where: { !$0.isWhitespace }) == true else { return nil }
+            throw ToolError("Brief rejected. bible_image_model_other needs bible_image_model 'other'. "
+                + "Omit it, or set bible_image_model to 'other'. Nothing was written.")
         }
         guard let supplied,
               let model = BriefImageModelBinding.catalogMatch(supplied, in: models, allowDisplayName: false).model else {

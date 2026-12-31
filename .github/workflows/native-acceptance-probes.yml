@@ -4,10 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       scope:
-        description: Native detail tests (image viewer, generation review, reopen question) or the reviewed Release test selection
+        description: Native detail tests (image viewer, generation review, reopen question)
         type: choice
-        options: [viewer-shortcuts, release-test-plan]
+        options: [viewer-shortcuts, test-suite]
         default: viewer-shortcuts
+      filter:
+        description: "test-suite only: run just the app tests this expression names, e.g. after a failure"
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -18,24 +22,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release-test-plan:
-    if: inputs.scope == 'release-test-plan'
-    runs-on: macrunner
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: ./.github/actions/setup-native-test-python
-      - uses: ./.github/actions/setup-xcode-27
-      - name: Verify the reviewed test selection against the sealed original run
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
-          export HOME="$RUNNER_TEMP/nexgenvideo-test-home" CFFIXED_USER_HOME="$RUNNER_TEMP/nexgenvideo-test-home"
-          python3 scripts/internal_test_selection.py --preview
-
   viewer-shortcuts:
     if: inputs.scope == 'viewer-shortcuts'
     runs-on: macrunner
@@ -66,5 +52,43 @@ jobs:
         with:
           name: viewer-shortcuts-${{ github.run_id }}
           path: ${{ runner.temp }}/viewer-shortcuts
+          if-no-files-found: warn
+          retention-days: 7
+
+  test-suite:
+    # Every XCTest, Engine and App test of the branch in two independent halves.
+    if: inputs.scope == 'test-suite'
+    runs-on: macrunner
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        tests: ${{ fromJSON(inputs.filter == '' && '["without-app","app-swift-testing"]' || '["app-swift-testing"]') }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-native-test-python
+      - uses: ./.github/actions/setup-xcode-27
+      - uses: ./.github/actions/cache-swiftpm-dependencies
+      - name: Resolve locked dependencies, build the tests and stage the AppKit test host
+        run: |
+          set -euo pipefail
+          swift package --cache-path "$NGV_SWIFTPM_CACHE_PATH" --force-resolved-versions resolve
+          git diff --exit-code -- Package.swift Package.resolved
+          swift build --cache-path "$NGV_SWIFTPM_CACHE_PATH" --build-tests
+          scripts/stage_test_runtime.sh debug
+          mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
+      - name: Run this half of the test suite
+        env:
+          HOME: ${{ runner.temp }}/nexgenvideo-test-home
+          CFFIXED_USER_HOME: ${{ runner.temp }}/nexgenvideo-test-home
+          TEST_FILTER: ${{ inputs.filter }}
+        run: |
+          python3 scripts/run_macos_tests.py --cache-path "$NGV_SWIFTPM_CACHE_PATH" \
+            --scope "${{ matrix.tests }}" --filter "$TEST_FILTER" --evidence "$RUNNER_TEMP/test-suite"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-suite-${{ matrix.tests }}-${{ github.run_id }}-a${{ github.run_attempt }}
+          path: ${{ runner.temp }}/test-suite
           if-no-files-found: warn
           retention-days: 7

@@ -64,6 +64,11 @@ enum ProductionPerformanceAlignmentAcceptance {
         let final = try await PipelineProductionAssemblyController.capture(editor: context.editor)
         let finalAssemblyReady = final.state == .ready
         guard finalAssemblyReady else { throw failed("Current explicit alignment did not restore assembly readiness.") }
+        try await driver.reveal("production.assembly.build", in: driver.window)
+        try await driver.wait("visible production cut ready to build", seconds: 30) {
+            driver.text("production.assembly.state", in: driver.window) == "ready" && driver.state("production.assembly.build", in: driver.window) == true
+        }
+        try driver.visible(["production.assembly.build"], in: driver.window)
         try driver.record("native multi-shot performance alignment", fields: ["shotIDs": segment.draft.shotIDs,
             "generatedShotID": generated.id, "importedShotID": imported.id, "sourceStartSample": segment.draft.sourceStartSample,
             "sourceEndSample": segment.draft.sourceEndSample, "sampleRate": segment.draft.sampleRate,
@@ -95,6 +100,7 @@ enum ProductionPerformanceAlignmentAcceptance {
         guard preparedCancelPreservedReceipt else { throw failed("Closing a preview recorded alignment without confirmation.") }
         try await press("performance.alignment.open." + shotID, in: window, driver: driver)
         sheet = try await driver.sheet("performance.alignment.sheet")
+        guard driver.text("performance.alignment.sheet", in: sheet) == shotID else { throw failed("The reopened sheet shows another shot.") }
         let (player, asset, previewHash) = try await openedPreview(expected: expected, driver: driver, in: sheet)
         let previewURL = asset.url
         guard try await Task.detached(operation: { try FileDigest.sha256(of: previewURL) }).value == previewHash else {
@@ -106,9 +112,10 @@ enum ProductionPerformanceAlignmentAcceptance {
         try await driver.wait("actual image and original phrase playing") { player.rate > 0 && player.currentTime().seconds > 0 }
         try driver.capture("alignment-playing-" + shotID + "-" + suffix, target: sheet)
         try await driver.wait("entire rational phrase interval played", seconds: expected.duration.cmTime.seconds + 5) {
-            player.rate == 0 && CMTimeCompare(player.currentTime(), CMTimeSubtract(expected.duration.cmTime,
+            player.rate == 0 && player.currentTime().isNumeric && CMTimeCompare(player.currentTime(), CMTimeSubtract(expected.duration.cmTime,
                 CMTime(value: 1, timescale: expected.duration.timescale))) >= 0
         }
+        let observedSeconds = player.currentTime().seconds
         // The checkbox reports its tick; the field below it is locked and unlocked with it.
         try await driver.wait("phrase observation unlocked", seconds: 30) { driver.state("performance.alignment.observation", in: sheet) == true }
         try await driver.click("performance.alignment.observe", in: sheet, enabled: false)
@@ -146,7 +153,7 @@ enum ProductionPerformanceAlignmentAcceptance {
             "previewFile": destination.lastPathComponent, "receiptFile": receiptFile.lastPathComponent, "videoSHA256": expected.video.sha256,
             "songSHA256": expected.originalSong.sha256, "songStart": [expected.songStart.value, Int64(expected.songStart.timescale)],
             "duration": [expected.duration.value, Int64(expected.duration.timescale)], "observation": note,
-            "observedSeconds": player.currentTime().seconds, "watchedAndListened": written.1.watchedAndListened,
+            "observedSeconds": observedSeconds, "watchedAndListened": written.1.watchedAndListened,
             "preparedCancelPreservedReceipt": preparedCancelPreservedReceipt]
         try driver.record("native exact performance alignment", fields: result)
         return result
@@ -221,8 +228,23 @@ enum ProductionPerformanceAlignmentAcceptance {
         let root = context.dataRoot
         let stale = try await Task.detached {
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
+            // The new selection is valid by itself; only the selected take or range differs from the confirmed phrase.
+            guard let current = try PipelineProductionPerformanceAlignment.candidate(shotID: shotID, projection: projection, dataRoot: root) else { return false }
+            let reference = try PlanningWriterIO.read(CanonicalArtifactReferenceV1.self,
+                at: PipelineProductionPerformanceAlignment.currentPath(shotID), dataRoot: root)
+            // The confirmed receipt is intact by itself, so only the changed selection can refuse it.
+            guard reference.path == "renders/performance-alignment/\(shotID)/\(reference.sha256).v1.json", reference.id == reference.sha256,
+                  reference.role == "host.native-performance-alignment" else { return false }
+            let receipt = try JSONDecoder().decode(PipelineProductionPerformanceAlignment.Receipt.self,
+                from: Data(contentsOf: ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: root)))
+            let confirmed = receipt.binding
+            guard confirmed.shotID == shotID, ProjectIdentity.recognizesEvidence(of: confirmed.projectKey, in: FrameInventory.projectHome(of: root)) else { return false }
+            try PipelineProductionPerformanceAlignment.require(receipt, expected: confirmed, dataRoot: root)
+            guard current.references != confirmed.references, current.segment == confirmed.segment, current.video == confirmed.video,
+                  current.originalSong == confirmed.originalSong, current.songStart == confirmed.songStart,
+                  current.duration == confirmed.duration, current.frameDuration == confirmed.frameDuration else { return false }
             do { _ = try PipelineProductionPerformanceAlignment.requireCurrent(shotID: shotID, projection: projection, dataRoot: root); return false }
-            catch { return true }
+            catch let refusal as GateBlocked { return refusal == PipelineProductionPerformanceAlignment.changed() }
         }.value
         let assembly = try await PipelineProductionAssemblyController.capture(editor: context.editor)
         guard stale, assembly.state == .blocked else { throw failed("A changed native take/range retained stale alignment or assembly authority.") }

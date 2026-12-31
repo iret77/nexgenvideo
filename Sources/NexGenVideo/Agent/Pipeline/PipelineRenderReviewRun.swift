@@ -25,6 +25,10 @@ final class PipelineRenderReviewRun {
         let hostContext: AgentRuntimeHostContext
         let backend: AgentBackend
         let selectedModelID: String?
+        /// The API key the review was prepared for; a run never moves to another account.
+        let account: Int?
+        // The Claude Code model chosen when the run was approved; every page keeps it.
+        var cliModel: String?
         let journal: PipelineRenderReviewRunStore.Journal?
         let phaseGrant: PhaseSpendApproval?
         let snapshotCheck: PipelineRenderReviewSnapshotCheck
@@ -89,6 +93,7 @@ final class PipelineRenderReviewRun {
             let binding = try editor.agentService.reviewChildBinding(leaseID: lease)
             let backend = editor.agentService.backend
             let selectedModelID = editor.agentService.reviewChildModelID
+            let account = editor.agentService.reviewChildAccount
             let validate: @MainActor @Sendable () throws -> Void = { [weak self, weak editor] in
                 try Task.checkCancellation()
                 try callerValidation()
@@ -96,6 +101,7 @@ final class PipelineRenderReviewRun {
                       editor.agentService.backend == backend, editor.agentService.reviewChildModelID == selectedModelID else {
                     throw GateBlocked("The review context changed while preparing its inputs.")
                 }
+                try editor.agentService.requireReviewChildAccount(account)
                 try editor.agentService.requireReviewChildBinding(binding)
                 _ = try PipelinePlanningWriteAccess(dataRoot: root, declaration: binding.trustedDeclaration, phase: "render_review")
             }
@@ -152,7 +158,7 @@ final class PipelineRenderReviewRun {
                 ? "Uses the connected Claude plan for the remaining page reviews and their summaries. Usage depends on the model responses."
                 : "Uses the configured Anthropic API key for the remaining page reviews and their summaries. The exact cost is not known in advance."
             prepared = Prepared(manifest: manifest, reference: reference, binding: binding, hostContext: context,
-                backend: backend, selectedModelID: selectedModelID, journal: journal,
+                backend: backend, selectedModelID: selectedModelID, account: account, cliModel: nil, journal: journal,
                 phaseGrant: reuse ? editor.phaseSpendApproval.active(phase: "render_review", editor: editor) : nil,
                 snapshotCheck: snapshotCheck)
             let proposal = Proposal(manifestID: manifest.id, pageCount: manifest.pages.count, remainingPages: max(0, manifest.pages.count - completed),
@@ -197,6 +203,8 @@ final class PipelineRenderReviewRun {
         }
         do {
             let binding = prepared.binding.replacingLease(lease)
+            var approved = prepared
+            approved.cliModel = prepared.backend == .claudeCode ? editor.agentService.claudeCodeModel.rawValue : nil
             try requireCurrent(prepared: prepared, binding: binding, editor: editor)
             try prepared.snapshotCheck.requireCurrent()
             let grant = editor.phaseSpendApproval.active(phase: "render_review", editor: editor)
@@ -219,8 +227,8 @@ final class PipelineRenderReviewRun {
                 editor.phaseSpendApproval.recordRun(label: "Review render inputs", detail: proposal.costDescription,
                     images: 0, costEUR: nil, editor: editor)
             }
-            task = Task { [self, editor] in
-                await execute(prepared: prepared, binding: binding, authorization: authorization, authorizationReference: auth,
+            task = Task { [self, editor, approved, journal] in
+                await execute(prepared: approved, binding: binding, authorization: authorization, authorizationReference: auth,
                     journal: journal, grant: grant, editor: editor)
             }
         } catch {
@@ -258,8 +266,8 @@ final class PipelineRenderReviewRun {
     private func requireCurrent(prepared: Prepared, binding: AgentReviewChildBinding, editor: EditorViewModel) throws {
         try Task.checkCancellation()
         try editor.agentService.requireReviewChildBinding(binding)
-        guard editor.agentService.backend == prepared.backend,
-              editor.agentService.reviewChildModelID == prepared.selectedModelID else { throw GateBlocked("The review backend or model changed.") }
+        guard editor.agentService.backend == prepared.backend else { throw GateBlocked("The review backend changed.") }
+        try editor.agentService.requireReviewChildAccount(prepared.account)
         _ = try PipelinePlanningWriteAccess(dataRoot: binding.dataRoot, declaration: binding.trustedDeclaration, phase: "render_review")
     }
 
@@ -375,16 +383,17 @@ final class PipelineRenderReviewRun {
 
     /// Within one run, a check that a full capture verified is reused while it provably still holds; otherwise the full
     /// capture runs as before, with the same errors, and becomes the verified check.
-    private func checkSnapshot(_ snapshot: PipelineRenderReviewWriter.Snapshot, root: URL, runID: UUID,
+    private func checkSnapshot(_ snapshot: PipelineRenderReviewWriter.Snapshot, root: URL,
+                               ownRun: PipelineRenderReviewSnapshotCheck.OwnRun,
                                revalidate: @MainActor @Sendable () throws -> Void) async throws {
-        if let verified = verifiedSnapshot, verified.runID == runID {
+        if let verified = verifiedSnapshot, verified.runID == ownRun.runID {
             let check = verified.check
-            let proving = Task.detached(priority: .userInitiated) { check.stillHolds(snapshot, root: root) }
+            let proving = Task.detached(priority: .userInitiated) { check.stillHolds(snapshot, root: root, ownRun: ownRun) }
             let holds = await withTaskCancellationHandler { await proving.value } onCancel: { proving.cancel() }
             try Task.checkCancellation()
             if holds {
                 try revalidate()
-                try check.requireCurrent(excludingRunProgress: true)
+                try check.requireCurrent(ownRun: ownRun)
                 return
             }
         }
@@ -395,7 +404,7 @@ final class PipelineRenderReviewRun {
         let check = try await withTaskCancellationHandler { try await checking.value } onCancel: { checking.cancel() }
         try revalidate()
         try check.requireCurrent()
-        verifiedSnapshot = (runID, check)
+        verifiedSnapshot = (ownRun.runID, check)
     }
 
     private func child(kind: AgentReviewChildKind, pageID: String, itemIDs: [String], shotIDs: [String],
@@ -407,8 +416,8 @@ final class PipelineRenderReviewRun {
                        validate: @escaping @MainActor @Sendable () throws -> Void) async throws -> CanonicalArtifactReferenceV1 {
         try validate()
         let root = binding.dataRoot
-        let runID = journal.runID
-        try await checkSnapshot(prepared.manifest.snapshot, root: root, runID: runID, revalidate: validate)
+        let ownRun = PipelineRenderReviewSnapshotCheck.OwnRun(runID: journal.runID, manifestID: journal.manifest.id)
+        try await checkSnapshot(prepared.manifest.snapshot, root: root, ownRun: ownRun, revalidate: validate)
         for reference in journal.children {
             let page = try PipelineRenderReviewRunStore.read(PipelineRenderReviewRunReceipt.Page.self, reference, dataRoot: root)
             guard page.submission.pageID == pageID else { continue }
@@ -427,7 +436,7 @@ final class PipelineRenderReviewRun {
             manifestID: prepared.manifest.id, pageID: pageID, kind: kind, phase: "render_review", binding: binding,
             backend: prepared.backend, modelID: journal.modelID ?? authorization.requestedModelID,
             hostContext: prepared.hostContext, bootstrap: bootstrap, bounds: authorization.bounds,
-            cliModel: prepared.backend == .claudeCode ? editor.agentService.claudeCodeModel.rawValue : nil)
+            cliModel: prepared.cliModel)
         let receipts = ChildReceipt(journal: journal)
         defer { journal = receipts.journal }
         let directory = "render-review/runs/\(journal.runID.uuidString.lowercased())/\(authorization.id.uuidString.lowercased())/\(pageID)"
@@ -445,7 +454,7 @@ final class PipelineRenderReviewRun {
                     let result = try await withTaskCancellationHandler { try await reading.value } onCancel: { reading.cancel() }
                     try validate()
                     try editor.agentService.reviewChildRegistry.requireCurrent(evidence)
-                    try await self.checkSnapshot(manifest.snapshot, root: root, runID: runID, revalidate: validate)
+                    try await self.checkSnapshot(manifest.snapshot, root: root, ownRun: ownRun, revalidate: validate)
                     try editor.agentService.reviewChildRegistry.requireCurrent(evidence)
                     let images: [PipelineRenderReviewRunReceipt.DeliveredImage]
                     if kind == .page {
@@ -478,7 +487,7 @@ final class PipelineRenderReviewRun {
                     shotIDs: Set(shotIDs), references: manifest.snapshot.references, kind: kind)
                 try validate()
                 try editor.agentService.reviewChildRegistry.requireCurrent(evidence)
-                try await self.checkSnapshot(manifest.snapshot, root: root, runID: runID, revalidate: validate)
+                try await self.checkSnapshot(manifest.snapshot, root: root, ownRun: ownRun, revalidate: validate)
                 try editor.agentService.reviewChildRegistry.requireCurrent(evidence)
                 let page = PipelineRenderReviewRunReceipt.Page(schema: "render-review-child-page/v2", authorization: authorizationReference,
                     delivery: delivery, submission: submission, writeEvidence: evidence)
@@ -493,7 +502,7 @@ final class PipelineRenderReviewRun {
                 if progress.stage == .stopping { self.currentStage = "Finish review context" }
             })
         try validate()
-        try await self.checkSnapshot(manifest.snapshot, root: root, runID: runID, revalidate: validate)
+        try await self.checkSnapshot(manifest.snapshot, root: root, ownRun: ownRun, revalidate: validate)
         guard let reference = receipts.page, receipts.journal.modelID == completion.modelID else {
             throw GateBlocked("The completed review context has no exact model receipt.")
         }

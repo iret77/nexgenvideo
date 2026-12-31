@@ -26,11 +26,43 @@ enum PipelineProductionPlanReadStore {
     static func inventory(dataRoot: URL) throws -> Inventory {
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
         let promotion = try PipelineShotPlanningPromotionStore.requireCurrent(projection: projection, dataRoot: dataRoot)
+        return inventory(projection: projection, promotion: promotion, found: [:], dataRoot: dataRoot)
+    }
+
+    /// The Shot List with its problems at the shots they belong to, for display when the strict read refuses it.
+    static func shownInventory(_ plan: ProductionPlanDisplayReadV1, dataRoot: URL) throws -> Inventory {
+        let shown = try PipelineShotPlanningPromotionStore.shownPromotion(projection: plan.projection, draft: plan.draft, dataRoot: dataRoot)
+        var found: [String: [String]] = [:]
+        for shot in plan.projection.shots {
+            let damage = plan.damage[shot.id] ?? []
+            found[shot.id] = ProductionPlanDisplayReadV1.Damage.allCases.filter(damage.contains).map(problem)
+            if damage.isEmpty, shown.staleShotIDs.contains(shot.id) { found[shot.id, default: []].append(staleProblem) }
+        }
+        return inventory(projection: plan.projection, promotion: shown.promotion, found: found, dataRoot: dataRoot)
+    }
+
+    private static var staleProblem: String {
+        String(localized: "The planned model or inputs no longer match this shot. Revise the Shot List.")
+    }
+
+    private static func problem(_ damage: ProductionPlanDisplayReadV1.Damage) -> String {
+        switch damage {
+        case .footage: String(localized: "The source footage is missing or changed. Restore the file or choose new footage in Shot Planning.")
+        case .cameraReference: String(localized: "The scene or camera reference is missing or changed. Set it again in Shot Planning.")
+        case .sketch: String(localized: "The sketch or an image it was made from is missing or changed. Replace this sketch.")
+        case .plannedInputs: String(localized: "The saved model or inputs are missing or changed. Revise the Shot List.")
+        }
+    }
+
+    private static func inventory(projection: ProductionPlanProjectionV1, promotion: ShotPlanningPromotionV1,
+                                  found: [String: [String]], dataRoot: URL) -> Inventory {
         let shots = projection.shots.map { shot -> Shot in
             guard let requirement = shot.generationRequirement else {
-                return Shot(shotID: shot.id, route: nil, inputTemplate: nil, plannedInputs: [], problems: [])
+                return Shot(shotID: shot.id, route: nil, inputTemplate: nil, plannedInputs: [], problems: found[shot.id] ?? [])
             }
-            var problems: [String] = []
+            // A problem already named at its shot is not repeated in technical words.
+            let named = found[shot.id] ?? []
+            var problems = named
             let route: ProductionRouteV1?
             do {
                 if ShotDeliveryModeResolverV1.resolve(shot) == .providerVideo {
@@ -53,7 +85,7 @@ enum PipelineProductionPlanReadStore {
                 } else { route = nil }
             } catch {
                 route = nil
-                problems.append("Production route missing or stale: \(error.localizedDescription)")
+                if named.isEmpty { problems.append("Production route missing or stale: \(error.localizedDescription)") }
             }
             let template: ProductionInputTemplateV1?
             do {
@@ -66,7 +98,7 @@ enum PipelineProductionPlanReadStore {
                 template = value
             } catch {
                 template = nil
-                problems.append("Planned inputs missing or stale: \(error.localizedDescription)")
+                if named.isEmpty { problems.append("Planned inputs missing or stale: \(error.localizedDescription)") }
             }
             let modes = template?.coreInputs
             let declarations: [(String, String, String?, Bool)] = [

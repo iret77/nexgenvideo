@@ -3,12 +3,15 @@
 The archive carries every section, knowledge unit, recipe, runbook, table, template, technique C
 medium row, NGV format specification and the conserved lint reference as exact bytes with their
 source locators, plus the technique and loading-map read plans resolved from the corpus data.
-`get_production_knowledge` serves it for projects pinned to that knowledge version.
+`get_production_knowledge` serves it for projects pinned to that knowledge version. 3.6.0 and 3.8.2
+are bundled; 3.4 never shipped as a runtime.
+Every conserved script beyond the lint reference is a further `lint-reference` record, so the
+existing record kinds and the Swift reader stay as they are.
 
 A section is dated evidence exactly when the corpus ledger `coverage.md` disposes it as evidence, so
 the archive and the ledger cannot disagree; worked examples keep their own disposition.
 
-Usage: python3 -I scripts/bundle_production_knowledge_archive.py --version 3.6.0
+Usage: python3 -I scripts/bundle_production_knowledge_archive.py --version 3.8.2
 """
 import argparse
 import hashlib
@@ -18,9 +21,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DESTINATION = ROOT / "Engine/Sources/NexGenEngine/Resources/ProductionKnowledge/archives"
-CORPORA = {"3.6.0": ROOT / "docs/production-knowledge/ai-film-production-3.6"}
+CORPORA = {"3.6.0": ROOT / "docs/production-knowledge/ai-film-production-3.6",
+           "3.8.2": ROOT / "docs/production-knowledge/ai-film-production-3.8"}
 # The upstream tag commit every file of the supplied archive matches (see the corpus README).
-SOURCE_COMMITS = {"3.6.0": "46a02f2038df1944ff58ff435fb406010f76b3e8"}
+SOURCE_COMMITS = {"3.6.0": "46a02f2038df1944ff58ff435fb406010f76b3e8",
+                  "3.8.2": "d2b403dd01d8ebe5d51b25cffb836dbc404aa806"}
 ARCHIVE_SCHEMA = "production-knowledge-archive.v1"
 MANIFEST_SCHEMA = "production-knowledge-archive-manifest.v1"
 COVERAGE_DISPOSITIONS = ("runtime consumer", "pack policy", "evidence", "documentation only")
@@ -44,13 +49,17 @@ def folded(text):
 def coverage_dispositions(src):
     """Each entry's disposition class (`evidence`, `runtime consumer`, ...) from `coverage.md`."""
     dispositions = {}
+    header = []
     for line in (src / "coverage.md").read_text(encoding="utf-8").splitlines():
+        if line.startswith("| Entry |"):
+            header = [cell.strip() for cell in line.strip("| ").split("|")][1:]
+            continue
         match = re.match(r"^\| `([^`]+)` \|(.*)\|\s*$", line)
         if not match:
             continue
         cells = [cell.strip() for cell in re.split(r"(?<!\\)\|", match.group(2))]
-        require(len(cells) == 6 and match.group(1) not in dispositions, "malformed coverage row: " + match.group(1))
-        kind = next((d for d in COVERAGE_DISPOSITIONS if cells[2].startswith(d + ":")), None)
+        require("Disposition" in header and len(cells) == len(header) and match.group(1) not in dispositions, "malformed coverage row: " + match.group(1))
+        kind = next((d for d in COVERAGE_DISPOSITIONS if cells[header.index("Disposition")].startswith(d + ":")), None)
         require(kind is not None, "coverage row without a disposition: " + match.group(1))
         dispositions[match.group(1)] = kind
     return dispositions
@@ -182,6 +191,26 @@ def build(version):
         startCharacter=None, endCharacter=None, applicationContract="orchestration",
         consumers=["get_production_knowledge"], intendedConsumers=[],
         disposition="reference-algorithm-never-executed"))
+
+    for source_file in inventory["sourceFiles"]:
+        path = source_file["path"]
+        if not path.startswith("scripts/") or path == lint["sourcePath"]:
+            continue
+        script_text = (src / source_file["conservedAs"]).read_text()
+        require(sha(script_text) == source_file["sha256"], "the conserved script differs from the archive file: " + path)
+        # the governing section is the one that names the script most often
+        mentions = [(s["contentMarkdown"].count(path), -i, s) for i, s in enumerate(sections)]
+        count, _, governing = max(mentions, key=lambda m: m[:2])
+        require(count > 0, "no section names " + path)
+        records.append(dict(
+            id="lint-reference-" + Path(path).stem.replace("_", "-"), sectionID=governing["id"], title=path,
+            kind="lint-reference", text=script_text, sha256=sha(script_text),
+            source=dict(kind="user-supplied-archive", archiveSHA256=archive_sha, path=path,
+                        startLine=1, endLine=len(script_text.splitlines()), sha256=source_file["sha256"],
+                        localDocument=source_file["conservedAs"]),
+            startCharacter=None, endCharacter=None, applicationContract="orchestration",
+            consumers=["get_production_knowledge"], intendedConsumers=[],
+            disposition="reference-algorithm-never-executed"))
 
     ids = {r["id"] for r in records}
     require(len(ids) == len(records), "duplicate record IDs")

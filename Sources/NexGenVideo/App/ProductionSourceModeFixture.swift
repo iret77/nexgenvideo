@@ -21,10 +21,10 @@ enum ProductionSourceModeFixture {
         }.value
     }
 
-    nonisolated static func makeMovingVideo(durationSeconds: Int = 8) async throws -> URL {
+    nonisolated static func makeMovingVideo(durationSeconds: Int = 8, destination: URL? = nil) async throws -> URL {
         guard (8...30).contains(durationSeconds) else { throw GateBlocked("Use an actual 8–30-second source for this bounded provider acceptance.") }
         return try await Task.detached(priority: .userInitiated) {
-            let output = FileManager.default.temporaryDirectory.appendingPathComponent("Source modes moving video " + UUID().uuidString + ".mov")
+            let output = destination ?? FileManager.default.temporaryDirectory.appendingPathComponent("Source modes moving video " + UUID().uuidString + ".mov")
             let writer = try AVAssetWriter(url: output, fileType: .mov)
             let width = 864, height = 486, fps = 30
             let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264,

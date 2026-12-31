@@ -17,7 +17,7 @@ struct StatRowLayoutTests {
 
     @Test func aLongValueWidensItsTileOnOneLineWhileTheRowHasRoom() throws {
         for scale in scales {
-            let (row, rendered) = try render(tiles, width: 1000, scale: scale)
+            let (row, rendered, _) = try render(tiles, width: 1000, scale: scale)
             let problems = PackSurfaceStatRowAcceptance.defects(row: row, tiles: rendered, scale: scale)
             #expect(problems.isEmpty, "scale=\(scale): \(problems)")
             let track = try #require(rendered.first { $0.id == "Track" })
@@ -31,22 +31,31 @@ struct StatRowLayoutTests {
         let long = PackSurfaceStatRowAcceptance.longTrackName
         let width = AppTheme.Layout.previewMinWidth - 2 * AppTheme.Spacing.lg
         for scale in scales {
-            let (row, rendered) = try render([StatTile(label: "Track", value: long)] + tiles.dropFirst(), width: width, scale: scale)
+            let (row, rendered, host) = try render([StatTile(label: "Track", value: long)] + tiles.dropFirst(), width: width, scale: scale)
             let problems = PackSurfaceStatRowAcceptance.defects(row: row, tiles: rendered, scale: scale)
             #expect(problems.isEmpty, "scale=\(scale): \(problems)")
             let track = try #require(rendered.first { $0.id == "Track" })
             #expect(track.valueFrame.width < PackSurfaceStatRowAcceptance.valueLine(long, scale: scale).width - 1)
+            #expect(try PackSurfaceStatRowAcceptance.cutNameDefect(track, in: host) == nil, "scale=\(scale)")
             #expect(track.frame.minX >= row.minX - 0.5 && track.frame.maxX <= row.maxX + 0.5, "scale=\(scale): \(track.frame)")
         }
     }
 
+    @Test func aNameCutAtItsEndIsReported() {
+        let name = PackSurfaceStatRowAcceptance.longTrackName
+        #expect(PackSurfaceStatRowAcceptance.cutNameDefect(shown: "claude-mouse…master.mp3", value: name) == nil)
+        #expect(PackSurfaceStatRowAcceptance.cutNameDefect(shown: "claude-mouse-owner-ses…", value: name) != nil)
+        #expect(PackSurfaceStatRowAcceptance.cutNameDefect(shown: "…extended-final-master.mp3", value: name) != nil)
+    }
+
     private func render(_ tiles: [StatTile], width: CGFloat, scale: Double)
-        throws -> (CGRect, [PackSurfaceStatRowAcceptance.Tile]) {
+        throws -> (CGRect, [PackSurfaceStatRowAcceptance.Tile], NSView) {
         let host = NSHostingView(rootView: StatRow(tiles: tiles)
             .environment(\.interfaceScale, scale)
             .environment(\.pipelineAcceptanceProbes, true)
             .frame(width: width)
-            .fixedSize(horizontal: false, vertical: true))
+            .fixedSize(horizontal: false, vertical: true)
+            .background(AppTheme.Background.surfaceColor))
         host.setFrameSize(.init(width: width, height: AppTheme.Window.projectMin.height))
         host.layoutSubtreeIfNeeded()
         host.setFrameSize(host.fittingSize)
@@ -54,6 +63,6 @@ struct StatRowLayoutTests {
         let rendered = PackSurfaceStatRowAcceptance.tiles(in: host)
         try #require(rendered.count == tiles.count)
         let row = try #require(PackSurfaceStatRowAcceptance.row(in: host))
-        return (row, rendered)
+        return (row, rendered, host)
     }
 }

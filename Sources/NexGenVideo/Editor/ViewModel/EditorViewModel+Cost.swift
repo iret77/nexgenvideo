@@ -174,16 +174,12 @@ extension EditorViewModel {
     }
 
     func persistGenerationLog() throws {
-        guard let workingRoot else { return }
+        guard workingRoot != nil else { return }
         guard let key = openWorkingCopyKey else {
             throw CocoaError(.fileWriteUnknown)
         }
-        try ProjectWorkingCopy.markDirty(key: key)
         let data = try JSONEncoder().encode(generationLog)
-        try data.write(
-            to: workingRoot.appendingPathComponent(Project.generationLogFilename),
-            options: .atomic
-        )
+        try ProjectWorkingCopy.commit(key: key, change: .init(files: [(Project.generationLogFilename, data)]))
         onPipelineChanged?()
     }
 }

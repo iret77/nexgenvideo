@@ -83,8 +83,14 @@ struct ProductionObligationView: View {
         // A former failure stands until a read succeeds; until then nothing read earlier is shown again.
         loading = true
         defer { if generation == token { loading = false } }
-        guard let home, let root = DataRootResolver.dataRoot(of: home) else {
+        guard let home else {
             snapshot = nil; names = .init(); failure = nil
+            return
+        }
+        guard let root = DataRootResolver.dataRoot(of: home) else {
+            if snapshot != nil || failure != nil {
+                failure = "The project's data folder can no longer be found. Restore it, then reload the references."
+            }
             return
         }
         do {
@@ -356,8 +362,10 @@ private struct ProductionObligationRow: View {
         case .video:
             guard obligation.kind == .sourceFootage else { playing = .init(candidate: candidate, range: nil); return }
             let entry = !skip && candidate.id == assetID ? footage : initialFootage(candidate.asset)
-            guard let range = try? validated(entry, in: candidate.asset) else { return }
-            playing = .init(candidate: candidate, range: Self.input(range))
+            do {
+                playing = .init(candidate: candidate, range: Self.input(try validated(entry, in: candidate.asset)))
+                failure = nil
+            } catch { failure = error.localizedDescription }
         case .geometry: inspectingGeometry = true
         case .image, .audio: break
         }
@@ -380,7 +388,7 @@ private struct ProductionObligationRow: View {
         guard canEdit else { return }
         skip = false
         guard assetID != candidate.id else { return }
-        assetID = candidate.id
+        assetID = candidate.id; failure = nil
         if obligation.kind == .sourceFootage { footage = initialFootage(candidate.asset) }
     }
 

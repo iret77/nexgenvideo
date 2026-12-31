@@ -267,9 +267,23 @@ enum CatalogDiscovery {
 
     private static func requestRefresh(forcingRuntimeListings: Bool) {
         if forcingRuntimeListings { forcesRuntimeListings = true }
-        guard !running else { queued = true; return }
+        guard !running else {
+            queued = true
+            showQueuedLocalApps(in: .shared, access: .live)
+            return
+        }
         running = true
         runPasses(begin: beginPass, run: runPass, isQueued: { queued }, ended: endPasses)
+    }
+
+    /// A local app switched on during a pass is checked by the next one; until then it is not shown as disabled.
+    static func showQueuedLocalApps(in catalog: ModelCatalog, access: ProviderAccess) {
+        for provider in GenerationProvider.allCases where provider.mcpCapability?.auth == .localApp && access.hasMCPConfig(provider) {
+            switch catalog.providerDiscovery[provider] {
+            case .inactive, nil: catalog.setProviderDiscoveryState(.checking, for: provider)
+            case .checking, .ready, .stale, .actionRequired, .unavailable: break
+            }
+        }
     }
 
     /// Starts the first pass before returning, so a caller checking at once sees what it will publish.
@@ -662,8 +676,10 @@ enum CatalogDiscovery {
                     let state = localAppDiscoveryState(
                         provider,
                         isEnabled: result.mcpConfigured,
+                        enabledMeanwhile: queued && ProviderMCP.hasConfig(provider),
                         answered: result.mcpModelListingIsComplete,
-                        modelCount: publishedEntries.count
+                        modelCount: publishedEntries.count,
+                        emptyReason: result.mcpEmptyReason
                     )
                     ModelCatalog.shared.setProviderDiscoveryState(state, for: provider)
                 } else if DirectImageDiscovery.providers.contains(provider) {
@@ -757,12 +773,17 @@ enum CatalogDiscovery {
     static func localAppDiscoveryState(
         _ provider: GenerationProvider,
         isEnabled: Bool,
+        enabledMeanwhile: Bool = false,
         answered: Bool,
-        modelCount: Int
+        modelCount: Int,
+        emptyReason: String? = nil
     ) -> ProviderDiscoveryState {
-        guard isEnabled else { return .inactive }
+        guard isEnabled else { return enabledMeanwhile ? .checking : .inactive }
         guard answered else {
             return .unavailable("\(provider.displayName) does not answer. Open the app on this Mac, then choose Refresh models.")
+        }
+        guard modelCount > 0 else {
+            return .unavailable(emptyReason ?? "\(provider.displayName) offers no model this app can run.")
         }
         return .ready(modelCount: modelCount)
     }

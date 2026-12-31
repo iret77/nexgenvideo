@@ -4,7 +4,7 @@
 when its execution time is more than the tolerated share slower than the recorded baseline run,
 and names the jobs and steps that grew. With --check-run-sha the verdict is published as its own
 check run, so a slow stage shows red without changing the conclusion of the run it measures (the
-verified PR source proof and the internal test carry-over require those conclusions). Without it
+verified PR source proof and the reuse of an exact-tree test run read those conclusions). Without it
 the command exits 1 on a defect. A stage without a recorded baseline, or a run without any stage
 job, is a defect too. `record` prints a baseline entry for a finished run; the
 baselines file changes only in a reviewed PR that says why.
@@ -26,6 +26,8 @@ REPOSITORY = "iret77/nexgenvideo"
 BUDGETS = Path(__file__).resolve().parents[1] / ".github" / "ci-time-budgets.json"
 MAXIMUM_RESPONSE = 8_000_000
 MAXIMUM_SUMMARY = 60_000
+# The measuring job's names; a baseline never contains it.
+GUARD_JOBS = {"ci-time-budget", "CI time budget"}
 
 
 class BudgetError(ValueError):
@@ -38,8 +40,13 @@ def require(condition, message):
 
 
 def timestamp(value):
-    require(type(value) is str and value.endswith("Z"), "Invalid GitHub timestamp")
-    return datetime.fromisoformat(value[:-1] + "+00:00")
+    require(type(value) is str, "Invalid GitHub timestamp")
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise BudgetError("Invalid GitHub timestamp") from None
+    require(moment.utcoffset() is not None, "Invalid GitHub timestamp")
+    return moment
 
 
 def seconds(start, end):
@@ -47,6 +54,8 @@ def seconds(start, end):
 
 
 def minutes(value):
+    if value < 60:
+        return "%d s" % value
     return "%.1f min" % (value / 60)
 
 
@@ -89,7 +98,7 @@ def publish_check_run(repository, sha, name, failed, title, summary, attempts=3,
         try:
             github("/repos/%s/check-runs" % repository, body)
             return True
-        except BudgetError:
+        except (BudgetError, json.JSONDecodeError):
             if attempt + 1 < attempts:
                 time.sleep(pause)
     return False
@@ -272,7 +281,7 @@ def command_check(arguments):
         title = ("%s: " % arguments.stage) + ("; ".join(result["findings"]) if result["failed"] else "within budget")
         if not publish_check_run(arguments.repository, arguments.check_run_sha,
                                  "CI time budget (%s)" % arguments.stage, result["failed"], title[:200], summary):
-            # Failing this job would fail the measured run and void its source proof and test carry-over.
+            # Failing this job would fail the measured run and void its source proof and test reuse.
             annotate("the verdict could not be published as a check run: " + title)
         return 0
     return 1 if result["failed"] else 0
@@ -285,7 +294,7 @@ def command_record(arguments):
         jobs = json.loads(Path(arguments.jobs_json).read_text())["jobs"]
     else:
         jobs = read_jobs(arguments.repository, arguments.run_id, arguments.attempt)
-    selected = stage_jobs(jobs, stage["jobs"], set(arguments.exclude_job))
+    selected = stage_jobs(jobs, stage["jobs"], set(arguments.exclude_job) | GUARD_JOBS)
     require(selected, "No stage job ran in run %s" % arguments.run_id)
     entry = {"runId": int(arguments.run_id), "reason": arguments.reason,
              "recordedFrom": min(job["created_at"] for job in selected)}

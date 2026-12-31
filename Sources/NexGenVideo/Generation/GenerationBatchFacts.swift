@@ -1,5 +1,6 @@
 import Foundation
 import NexGenEngine
+import Observation
 
 /// What the project records about a batch: shot numbers, verified output bytes and shots that still lack a lost result.
 struct GenerationBatchFacts: Equatable, Sendable {
@@ -158,37 +159,99 @@ struct GenerationBatchFacts: Equatable, Sendable {
     }
 }
 
+extension GenerationBatchFacts {
+    /// What all batches of a project share: read once for all of them instead of once per batch.
+    struct ProjectState {
+        let home: URL
+        let dataRoot: URL?
+        let stateRevision: Int
+        let shotlist: ShotlistData?
+        let bible: BibleData?
+        let covered: Set<String>
+        let coveredSketches: Set<String>
+        let available: Set<ShotResult>
+        let library: [String: MediaAsset]
+        let libraryIDs: Set<String>
+        /// Outputs that exist at the provider but are not downloaded.
+        let downloads: [String: GenerationBatchPresentation.Download]
+
+        @MainActor
+        init?(editor: EditorViewModel) {
+            guard let home = editor.workingRoot else { return nil }
+            let coordinator = editor.generationBatchCoordinator
+            var covered: Set<String> = [], sketches: Set<String> = []
+            let assets = editor.availableMedia
+            let available = Set(assets.map(\.id))
+            let batched = Set(coordinator.snapshots.flatMap { $0.journal.executions.flatMap { $0.placeholders.map(\.id) + $0.outputAssetIDs } })
+            for asset in assets {
+                // Batches answer for their own files below: a failed request also leaves its placeholder in the library.
+                guard let input = asset.generationInput, !batched.contains(asset.id) else { continue }
+                if let package = input.generationPackageID { covered.insert(package) }
+                if let receipt = input.storyboardCompileReceipt { sketches.insert(receipt) }
+            }
+            for other in coordinator.snapshots where other.batch.payload.projectKey == editor.projectId {
+                let active = coordinator.activeBatchID == other.batch.id
+                for item in other.batch.payload.items {
+                    guard let execution = other.journal.executions.first(where: { $0.itemID == item.id }),
+                          execution.outputAssetIDs.contains(where: available.contains)
+                            || (active && [.queued, .submitting, .running].contains(execution.state)) else { continue }
+                    if let subject = item.sheetSubject { covered.insert(GenerationBatchFacts.subjectKey(subject)) }
+                    if let receipt = item.package.payload.generationInput.storyboardCompileReceipt { sketches.insert(receipt) }
+                }
+            }
+            self.home = home
+            dataRoot = DataRootResolver.dataRoot(of: home)
+            stateRevision = editor.engineStateRevision
+            shotlist = editor.shotlist
+            bible = editor.bible
+            self.covered = covered
+            coveredSketches = sketches
+            self.available = editor.availableShotResults()
+            let library = Dictionary(editor.mediaAssets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            self.library = library
+            libraryIDs = Set(library.keys)
+            downloads = library.compactMapValues { $0.hasFailedDownload ? .failed : $0.isRetryingDownload ? .running : nil }
+        }
+    }
+
+    /// Keeps the project's state until something it was read from changes.
+    @MainActor
+    @Observable
+    final class ProjectStateCache {
+        /// Read by every view that uses the state, so a change makes it ask again.
+        private var revision = 0
+        @ObservationIgnored private var state: ProjectState?
+        @ObservationIgnored private var isCurrent = false
+        @ObservationIgnored private(set) var reads = 0
+
+        func state(of editor: EditorViewModel) -> ProjectState? {
+            _ = revision
+            if isCurrent { return state }
+            isCurrent = true
+            reads += 1
+            state = withObservationTracking { ProjectState(editor: editor) } onChange: { [weak self] in
+                // Everything it reads belongs to the main actor; the new value is in place after this call.
+                MainActor.assumeIsolated { self?.expire() }
+            }
+            return state
+        }
+
+        private func expire() {
+            isCurrent = false
+            revision &+= 1
+        }
+    }
+}
+
 extension GenerationBatchFacts.Request {
     @MainActor
     init?(_ snapshot: GenerationBatchStore.Snapshot, editor: EditorViewModel) {
-        guard let home = editor.workingRoot else { return nil }
-        let coordinator = editor.generationBatchCoordinator
-        var covered: Set<String> = [], sketches: Set<String> = []
-        let assets = editor.availableMedia
-        let available = Set(assets.map(\.id))
-        let batched = Set(coordinator.snapshots.flatMap { $0.journal.executions.flatMap { $0.placeholders.map(\.id) + $0.outputAssetIDs } })
-        for asset in assets {
-            // Batches answer for their own files below: a failed request also leaves its placeholder in the library.
-            guard let input = asset.generationInput, !batched.contains(asset.id) else { continue }
-            if let package = input.generationPackageID { covered.insert(package) }
-            if let receipt = input.storyboardCompileReceipt { sketches.insert(receipt) }
-        }
-        for other in coordinator.snapshots where other.batch.payload.projectKey == editor.projectId {
-            let active = coordinator.activeBatchID == other.batch.id
-            for item in other.batch.payload.items {
-                guard let execution = other.journal.executions.first(where: { $0.itemID == item.id }),
-                      execution.outputAssetIDs.contains(where: available.contains)
-                        || (active && [.queued, .submitting, .running].contains(execution.state)) else { continue }
-                if let subject = item.sheetSubject { covered.insert(GenerationBatchFacts.subjectKey(subject)) }
-                if let receipt = item.package.payload.generationInput.storyboardCompileReceipt { sketches.insert(receipt) }
-            }
-        }
-        let failedDownloads = Set(editor.mediaAssets.filter(\.hasFailedDownload).map(\.id))
-        self.init(home: home, dataRoot: DataRootResolver.dataRoot(of: home), stateRevision: editor.engineStateRevision,
-            snapshot: snapshot, shotlist: editor.shotlist, bible: editor.bible, covered: covered, coveredSketches: sketches,
-            available: editor.availableShotResults(),
+        guard let project = editor.generationBatchCoordinator.projectState.state(of: editor) else { return nil }
+        self.init(home: project.home, dataRoot: project.dataRoot, stateRevision: project.stateRevision,
+            snapshot: snapshot, shotlist: project.shotlist, bible: project.bible, covered: project.covered,
+            coveredSketches: project.coveredSketches, available: project.available,
             undelivered: Set(snapshot.journal.executions.filter { execution in
-                execution.state == .blocked && execution.placeholders.contains { failedDownloads.contains($0.id) }
+                execution.state == .blocked && execution.placeholders.contains { project.downloads[$0.id] == .failed }
             }.map(\.itemID)))
     }
 }

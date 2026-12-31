@@ -108,6 +108,18 @@ enum PromptComposer {
             return videoDirectives + ["Approved rescue-cut fallback: \(rescueCut)"]
         }
 
+        /// Where the camera stands in a boundary frame; nil at the end of a move whose endpoint is not planned.
+        static func cameraPosition(_ camera: ExecutionCameraPlanV1, role: String?) -> String? {
+            guard role == "end" else { return camera.placement }
+            return camera.endpoint ?? (camera.movementID == CameraMovement.static.rawValue ? camera.placement : nil)
+        }
+
+        /// Position, angle and height of the camera as the prompt of a boundary frame states them.
+        static func cameraLine(_ camera: ExecutionCameraPlanV1, view: String, role: String?, endBoundary: ProductionFrameBoundaryV1?) -> String {
+            [cameraPosition(camera, role: role), endBoundary?.cameraAngle ?? view, endBoundary?.cameraHeight]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "; ")
+        }
+
         init(execution: ExecutionShotV1, intent: ShotPlanningDraftV1.ShotIntent, bible: Bible,
              entityIDs: [String] = [], boundaryRole: String? = nil, visualDirectives: [String] = [],
              endBoundary: ProductionFrameBoundaryV1? = nil, cutHandles: PipelineProductionCutHandles.Planned? = nil) {
@@ -118,11 +130,7 @@ enum PromptComposer {
             }
             frameRole = boundaryRole
             let boundary = boundaryRole == "end" ? endBoundary : nil
-            let endCamera = execution.camera.endpoint
-                ?? (execution.camera.movementID == CameraMovement.static.rawValue ? execution.camera.placement : nil)
-            let boundaryCamera = boundaryRole == "end" ? endCamera : execution.camera.placement
-            camera = [boundaryCamera, boundary?.cameraAngle ?? intent.camera.framing.cameraView, boundary?.cameraHeight]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "; ")
+            camera = Self.cameraLine(execution.camera, view: intent.camera.framing.cameraView, role: boundaryRole, endBoundary: boundary)
             cameraMovement = intent.camera.movement.promptProse(detail: intent.camera.movementDetail)
             cameraMovementKind = intent.camera.movement
             cameraMovementDetail = intent.camera.movementDetail
@@ -288,13 +296,14 @@ enum PromptComposer {
                 }
                 payload.light = ""
             }
-            try apply(productionStyle, to: &payload, plannedCamera: shot != nil, still: false)
+            try apply(productionStyle, to: &payload, plannedCamera: shot != nil)
             if let filmLight { payload.light = filmLight }
             if acceptsFreeContext { applyMedium(medium, to: &payload) }
             // A free compile states the camera only from its recorded camera steering entry.
             if shot == nil, let steered = projection.steering.first(where: { $0.axis == .camera })?.camera {
                 let steeredCamera = normalize(steered)
-                guard payload.camera.isEmpty || normalize(payload.camera) == steeredCamera else {
+                let styleCamera = productionStyle?.selection.overrides.first { $0.dimension == .camera }.map { normalize($0.value) } ?? ""
+                guard styleCamera.isEmpty || styleCamera == steeredCamera else {
                     throw ComposeError.lintBlocked(code: "PROJECT_STYLE_CONFLICT",
                         message: "The steered camera conflicts with the camera of Production Design. Explicitly revise and approve that decision before compiling a different camera.")
                 }
@@ -369,7 +378,7 @@ enum PromptComposer {
                 payload.composition = shot.composition
                 if let role = shot.frameRole { payload.isStartFrame = role == "start" }
             }
-            try apply(productionStyle, to: &payload, plannedCamera: shot != nil, still: true)
+            try apply(productionStyle, to: &payload, plannedCamera: shot != nil)
             if acceptsFreeContext { applyMedium(medium, to: &payload) }
             try rejectDirectiveContradictions(payload)
             if capturesImageIR {
@@ -467,7 +476,7 @@ enum PromptComposer {
     }
 
     private static func apply(_ style: ResolvedProductionStyleV1?, to payload: inout PromptPayload,
-                              plannedCamera: Bool, still: Bool) throws {
+                              plannedCamera: Bool) throws {
         guard let style else { return }
         let resolvedStyle = [style.value(.character), style.value(.color)].compactMap { $0 }.joined(separator: " ")
         if !plannedCamera {
@@ -481,10 +490,6 @@ enum PromptComposer {
         if !resolvedStyle.isEmpty { payload.style = resolvedStyle }
         if let light = style.value(.lighting) { payload.light = light }
         if !plannedCamera, let composition = style.value(.composition) { payload.composition = composition }
-        if !plannedCamera, !still,
-           let camera = style.selection.overrides.first(where: { $0.dimension == .camera })?.value {
-            payload.camera = camera
-        }
     }
 
     // MARK: - Ledger

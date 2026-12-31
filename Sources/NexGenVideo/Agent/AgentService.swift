@@ -7,7 +7,14 @@ import Observation
 @MainActor
 final class AgentService {
 
-    private var apiKey: String = "" { didSet { noteBackendReadiness() } }
+    private var apiKey: String = "" {
+        didSet {
+            if apiKey != oldValue { apiKeyRevision &+= 1 }
+            noteBackendReadiness()
+        }
+    }
+    /// Counts the different keys this session has used; reading the same key again changes nothing.
+    private var apiKeyRevision = 0
     private var apiKeyObserver: NSObjectProtocol?
     private var backendObserver: NSObjectProtocol?
     private var claudeStatusObserver: NSObjectProtocol?
@@ -543,6 +550,15 @@ final class AgentService {
         activityEvents = AgentActivityEvent.startingCall(id: id, tool: tool, inputJSON: inputJSON, at: now, in: activityEvents)
     }
 
+    /// Announced calls run one after another; this is the one that runs now.
+    func startToolActivity(id: String) {
+        guard activitySessionID == currentSessionId, isStreaming else { return }
+        let now = Date()
+        recordLifeSign(at: now)
+        activityLastEventAt = now
+        activityEvents = AgentActivityEvent.executing(id: id, in: activityEvents)
+    }
+
     func completeToolActivity(id: String?, tool: String, failed: Bool, continuesTurn: Bool, detail: String?) {
         guard activitySessionID == currentSessionId, isStreaming else { return }
         let now = Date()
@@ -570,7 +586,10 @@ final class AgentService {
                 // unlike kickOffStream. Then re-read the engine artifacts it may have written.
                 syncMessagesIntoCurrentSession()
                 onSessionsChanged?()
-                Task { @MainActor [weak self] in await self?.editor?.refreshEngineState() }
+                Task { @MainActor [weak self] in
+                    await self?.editor?.refreshEngineState()
+                    self?.editor?.settleSentBriefEdits()
+                }
             }
             if !isStreaming, !hostFollowUpStartInProgress,
                currentGateFollowUp != nil {
@@ -664,6 +683,10 @@ final class AgentService {
 
     @ObservationIgnored
     private var dialogActivities: [String: AgentTurnActivity] = [:]
+
+    /// The reopened question whose save carries no task.
+    @ObservationIgnored
+    private var restoredWithoutTask: String?
 
     @ObservationIgnored
     private(set) var oneTimeModelChoices: [OneTimeModelChoice] = [] {
@@ -1147,7 +1170,11 @@ final class AgentService {
                 )
                 var answered = result
                 answered.selectedOptionIDs = selectedOptionIDs
-                try editor.pipelineAgentHarness.recordPhaseAnswer(dialog, result: answered, editor: editor)
+                if dialog.workflowDecision == .scenePlanWaiver {
+                    try editor.pipelineAgentHarness.recordScenePlanAnswer(dialog, result: answered, editor: editor)
+                } else {
+                    try editor.pipelineAgentHarness.recordPhaseAnswer(dialog, result: answered, editor: editor)
+                }
                 if let question = dialog.generatedImageQuestion,
                    let root = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) {
                     try question.recordAnswered(dataRoot: root)
@@ -1916,6 +1943,7 @@ final class AgentService {
         }.joined(separator: "\n\nHost result: ")
         let origin = dialogOrigins.removeValue(forKey: dialog.id) ?? .direct
         var activity = dialogActivities.removeValue(forKey: dialog.id)
+            ?? (restoredWithoutTask == dialog.id ? taskOfSavedQuestion(dialog) : nil)
         if dialog.purpose == .mediaOrganization { activity?.mediaOrganizationFinished = true }
         if dialog.purpose == .captionRevision { activity?.captionRevisionFinished = true }
         sendDialogTurn(
@@ -2713,12 +2741,15 @@ final class AgentService {
                 selected = prepared
             }
             if let package = selected.generationPackage, await GenerationRetake.needUserDecision([(package, nil)], editor: editor) { return }
-            // The grant may have ended while this task waited, or not cover an unknown price; then the card decides.
+            // The grant may have ended, not cover an unknown price, or be older than a refusal; then the card decides.
             guard self.pendingSpendApproval?.id == approvalID,
                   PhaseSpendApprovalController.covers(grant, priceKnown: selected.generationPackage?.payload.estimate != nil),
-                  editor.phaseSpendApproval.isActive(grant, editor: editor) else { return }
+                  editor.phaseSpendApproval.isActive(grant, editor: editor),
+                  ProviderRefusalLog.permitsAutomaticStart(of: [selected.generationPackage?.refusalScope()
+                      ?? .init(shotID: nil, sheetSubject: nil, requestSHA256: nil)],
+                      approvedAt: grant.grantedAt, home: editor.workingRoot) else { return }
             await self.approveSpendRecordingPhaseRun(selected, approvalID: approvalID, editor: editor,
-                recordSelection: false)
+                recordSelection: false, approvedAt: grant.grantedAt, automatically: true)
         }
     }
 
@@ -2737,10 +2768,12 @@ final class AgentService {
         _ option: SpendOption,
         approvalID: String,
         editor: EditorViewModel,
-        recordSelection: Bool
+        recordSelection: Bool,
+        approvedAt: Date = Date(),
+        automatically: Bool = false
     ) async {
         let label = pendingSpendApproval?.actionLabel ?? option.modelName
-        await approveSpend(option, recordSelection: recordSelection)
+        await approveSpend(option, recordSelection: recordSelection, approvedAt: approvedAt, automatically: automatically)
         guard runningSpendStatus?.id == approvalID else { return }
         editor.phaseSpendApproval.recordRun(id: approvalID, label: label,
             detail: "\(option.modelName) via \(option.providerLabel)",
@@ -2799,7 +2832,8 @@ final class AgentService {
         }
     }
 
-    func approveSpend(_ option: SpendOption, recordSelection: Bool = true) async {
+    func approveSpend(_ option: SpendOption, recordSelection: Bool = true, approvedAt: Date = Date(),
+                      automatically: Bool = false) async {
         guard runningSpendTask == nil else { return }
         guard let approval = pendingSpendApproval,
               approval.options.contains(option) else {
@@ -2872,7 +2906,9 @@ final class AgentService {
                     approvalID: approval.id,
                     option: option,
                     operation: operation,
-                    pipelineLease: pipelineLease
+                    pipelineLease: pipelineLease,
+                    approvedAt: approvedAt,
+                    automatically: automatically
                 )
             }
         }
@@ -2883,7 +2919,9 @@ final class AgentService {
         approvalID: String,
         option: SpendOption,
         operation: PendingSpendOperation,
-        pipelineLease: SpendPipelineMutationLease?
+        pipelineLease: SpendPipelineMutationLease?,
+        approvedAt: Date,
+        automatically: Bool
     ) async {
         defer {
             if let pipelineLease {
@@ -2906,7 +2944,9 @@ final class AgentService {
             return
         }
         do {
-            let result = try await operation.execute(option)
+            let result = try await GenerationController.$startedAutomatically.withValue(automatically) {
+                try await GenerationController.$approvedAt.withValue(approvedAt) { try await operation.execute(option) }
+            }
             guard runningSpendStatus?.id == approvalID else { return }
             let message = result.content.compactMap { block -> String? in
                 guard case .text(let text) = block else { return nil }
@@ -3367,9 +3407,10 @@ final class AgentService {
         return approval
     }
 
-    func decisionBase(phase: String, dataRoot: URL) -> String {
-        guard let url = toolExecutor?.currentArtifactURL(phase: phase, dataRoot: dataRoot) else { return "" }
-        return (try? FileDigest.sha256(of: url)) ?? ""
+    @ObservationIgnored let decisionDisplay = DecisionDisplayCache()
+
+    func currentArtifactURL(phase: String, dataRoot: URL) -> URL? {
+        toolExecutor?.currentArtifactURL(phase: phase, dataRoot: dataRoot)
     }
 
     func gateBindingIsCurrent(_ approval: GateApproval) -> Bool {
@@ -3399,7 +3440,11 @@ final class AgentService {
         return nil
     }
 
-    private(set) var workOrderRefusal: String?
+    /// Why the last work order was refused, for the caller that sent it.
+    @ObservationIgnored private(set) var workOrderRefusal: String?
+
+    /// For the control that sent it. A standing reason already shows beside every such control and ends by itself.
+    var refusalOfLastOrder: String? { newWorkBlockReason == nil ? workOrderRefusal : nil }
 
     var sendRefusalReason: String { newWorkBlockReason ?? streamError?.localizedDescription ?? "The AI could not accept this direction. Your text is kept." }
 
@@ -3480,6 +3525,25 @@ final class AgentService {
     private func taskActivity(from origin: ToolCallOrigin) -> AgentTurnActivity? {
         guard origin.chatSessionID == currentSessionId, origin.chatSessionID != nil else { return nil }
         return currentTaskActivity
+    }
+
+    /// Earlier builds saved a question without its task. Its chat still shows which turn asked it.
+    private func taskOfSavedQuestion(_ dialog: AgentDialog) -> AgentTurnActivity? {
+        let production = editor?.projectState?.nextPhaseName.map {
+            AgentTurnActivity(title: String(localized: "Continue production"), phase: $0)
+        }
+        if dialog.workflowDecision != nil || dialog.purpose == .storyDecision { return production }
+        for message in messages.reversed() where message.role == .user {
+            guard message.blocks.contains(where: { if case .text = $0 { return true }; return false }) else { continue }
+            guard let presentation = message.userPresentation else {
+                // The app continues production in a hidden turn; words the user typed start a free one.
+                return message.hidden ? production : nil
+            }
+            if let order = AgentTurnActivity.workOrder(presentation) { return order }
+            // An earlier answer continues the task before it.
+            if message.hidden { return nil }
+        }
+        return nil
     }
 
     private func continuingTaskActivity(_ activity: AgentTurnActivity?) -> AgentTurnActivity? {
@@ -3756,24 +3820,30 @@ final class AgentService {
                 phase: approval.phase,
                 toolName: approval.sourceToolName,
                 action: kind.hostAction,
-                artifactPath: nil,
+                artifactPath: approval.versionedArtifactPath ?? approval.artifactFingerprint?.path,
                 byteComparison: nil,
                 previousSHA256: nil,
-                currentSHA256: nil
+                currentSHA256: approval.artifactFingerprint?.sha256
             ),
             origin: origin,
             toolUseID: approval.sourceToolUseID,
             turnReference: approval.sourceHostTurnReference
         )
+        // An open card is the user's to answer. A handover waiting behind it could not start and would block the changes sent from it.
+        guard pendingGateApproval?.id != approval.id else { return .error(message) }
         enqueueGateFollowUp(
             "The user approved \(approval.phaseLabel), but the host could not write the gate: \(reason) "
-                + (pendingGateApproval?.id == approval.id
-                    ? "The approval card remains open. Address the stated cause before retrying. "
-                    : "Correct the stated cause before requesting approval again. ")
+                + "Correct the stated cause before requesting approval again. "
                 + "Do not claim approval, invent a support team, or ask the user to restart the app.",
             origin: origin
         )
         return .error(message)
+    }
+
+    /// The refusal named edits the user has discarded since.
+    func clearBriefApprovalError() {
+        guard pendingGateApproval?.phase == "brief", !gateApprovalIsWriting else { return }
+        gateApprovalError = nil
     }
 
     private func enqueueGateFollowUp(
@@ -4435,7 +4505,8 @@ final class AgentService {
             Self.mentionPathNote(referencedMentions, editor: editor),
         ].compactMap(\.self)
 
-        let deferred = (!hidden || presentation != nil) ? currentSessionId.flatMap { deferredGateContext.removeValue(forKey: $0) } ?? [] : []
+        // Every next turn carries a postponed approval, also one the app starts itself.
+        let deferred = currentSessionId.flatMap { deferredGateContext.removeValue(forKey: $0) } ?? []
         for context in deferred { prepareToolCallsForFollowUp(from: context.origin) }
         let allHints = hints + deferred.map(\.text)
         let contextHint = allHints.isEmpty ? nil : allHints.joined(separator: "\n")
@@ -4460,18 +4531,20 @@ final class AgentService {
         if let replyID = function.replyToMessageID {
             guard messages.contains(where: { $0.id == replyID && $0.role == .assistant }) else { return false }
         }
-        let note = direction
+        let note = direction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : direction
         guard !function.requiresDirection || Self.hasWorkOrderDirection(note, mentions: mentions) else { return false }
         let presentation = AgentUserPresentation(
             choiceRecord: AgentChoiceRecord(selections: [.init(label: "Task", values: [function.title])]
                 + (function.phase.map { [.init(label: "Phase", values: [$0])] } ?? []),
-                attachmentNames: mentions.map(\.displayName), confirmed: true),
+                attachmentNames: mentions.map(\.displayName), confirmed: true, decisionContextVersion: 1),
             typedText: note.isEmpty ? nil : note
         )
         let prompt: String
         if let replyID = function.replyToMessageID,
            let index = messages.firstIndex(where: { $0.id == replyID }) {
-            let question = messages[index...].filter { $0.role == .assistant }
+            // An interrupted answer is not part of the agent's context, so it is not quoted either; nor is a later turn.
+            let end = messages[(index + 1)...].firstIndex(where: AgentTranscriptProjection.beginsTurn) ?? messages.endIndex
+            let question = messages[index..<end].filter { $0.role == .assistant && !$0.isIncompleteAPIResponse }
                 .flatMap(\.blocks).compactMap { block -> String? in
                     if case .text(let text) = block { return text }
                     return nil
@@ -4546,10 +4619,7 @@ final class AgentService {
         if let runtimeGenerationID { hostTurnReferences.removeValue(forKey: runtimeGenerationID) }
         let wasStreaming = isStreaming
         stoppedAgent = wasStreaming
-        if wasStreaming, backend == .anthropicAPI,
-           let index = messages.indices.last, messages[index].role == .assistant {
-            messages[index].isIncompleteAPIResponse = true
-        }
+        if wasStreaming { markStoppedTurn() }
         if let currentSessionId {
             runtimeAdapter?.cancel(sessionID: currentSessionId)
             // A provider process calls tools outside this task, so its waits end here.
@@ -4566,6 +4636,22 @@ final class AgentService {
             syncMessagesIntoCurrentSession()
             onSessionsChanged?()
         }
+    }
+
+    /// A stopped turn has no result, whatever the backend: its partial answer is marked, and a turn that was
+    /// stopped between a tool and the next answer gets a marker of its own, because its earlier calls are complete.
+    private func markStoppedTurn() {
+        guard let last = messages.last else { return }
+        if last.role == .assistant { markInterruptedAnswer(); return }
+        guard !last.blocks.isEmpty, last.blocks.allSatisfy({ if case .toolResult = $0 { return true }; return false }) else { return }
+        var stopped = AgentMessage(role: .assistant, blocks: [])
+        stopped.isIncompleteAPIResponse = true
+        messages.append(stopped)
+    }
+
+    private func markInterruptedAnswer() {
+        guard let index = messages.indices.last, messages[index].role == .assistant else { return }
+        messages[index].isIncompleteAPIResponse = true
     }
 
     // MARK: - Host-owned runtime
@@ -4652,31 +4738,40 @@ final class AgentService {
             return .hostOwned(interfaceLanguage: language, tools: toolExecutor == nil ? [] : ToolDefinitions.all)
         }
         let resolved: PipelineAgentHarness.RuntimeContext
+        var knowledgeRevision: ProductionKnowledgeRevisionV1?
         if let dataRoot = DataRootResolver.dataRoot(of: workingRoot) {
-            do { _ = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot) }
-            catch { throw ToolError("The project's production knowledge pin is unreadable. Reopen the project before continuing.") }
+            knowledgeRevision = try PipelineProductionKnowledgeContext.revision(dataRoot: dataRoot)
             let timeline = editor.timeline
             let resolver = editor.mediaResolver.snapshot()
-            let videoModel = editor.projectModelPreferences.shotVideoModelID
+            var videoModel = editor.projectModelPreferences.shotVideoModelID
             let prepared: PipelineProductionRuntimeContext.Prepared?
             if editor.usesProductionPlanningV2 {
                 let sessionID = currentSessionId
                 let context: PipelineProductionAssemblyWriter.Context
                 do { context = try PipelineProductionAssemblyWriter.Context(editor: editor) }
                 catch { throw ToolError("The production project context is unavailable. Reopen the project before continuing.") }
-                let preparation = Task.detached(priority: .userInitiated) {
-                    try PipelineProductionRuntimeContext.prepare(dataRoot: dataRoot,
-                        declaration: context.declaration, videoModel: videoModel, timeline: timeline, resolver: resolver)
-                }
-                prepared = try await withTaskCancellationHandler {
-                    try await preparation.value
-                } onCancel: { preparation.cancel() }
-                try Task.checkCancellation()
-                guard currentSessionId == sessionID, self.editor === editor else {
-                    throw ToolError("The agent session changed while its production context was being prepared.")
-                }
-                do { try context.requireCurrent(editor: editor) }
-                catch { throw ToolError("The project or timeline changed while its production context was being prepared. Continue from the current phase.") }
+                var latest: PipelineProductionRuntimeContext.Prepared
+                var preparedModel: String?
+                // A model preference changed meanwhile asks for the profiles of the current model.
+                repeat {
+                    let model = videoModel
+                    let preparation = Task.detached(priority: .userInitiated) {
+                        try PipelineProductionRuntimeContext.prepare(dataRoot: dataRoot,
+                            declaration: context.declaration, videoModel: model, timeline: timeline, resolver: resolver)
+                    }
+                    latest = try await withTaskCancellationHandler {
+                        try await preparation.value
+                    } onCancel: { preparation.cancel() }
+                    try Task.checkCancellation()
+                    guard currentSessionId == sessionID, self.editor === editor else {
+                        throw ToolError("The agent session changed while its production context was being prepared.")
+                    }
+                    do { try context.requireCurrent(editor: editor) }
+                    catch { throw ToolError("The project or timeline changed while its production context was being prepared. Continue from the current phase.") }
+                    preparedModel = model
+                    videoModel = editor.projectModelPreferences.shotVideoModelID
+                } while preparedModel != videoModel
+                prepared = latest
             } else { prepared = nil }
             resolved = try editor.pipelineAgentHarness.runtimeContext(
                 dataRoot: dataRoot,
@@ -4713,6 +4808,7 @@ final class AgentService {
         }
         return .hostOwned(
             interfaceLanguage: language,
+            knowledgeRevision: knowledgeRevision,
             pack: pack,
             phaseInstructions: resolved.instructions
         )
@@ -4745,7 +4841,8 @@ final class AgentService {
         case .codexAppServer:
             providerConfiguration = CodexAppServerContract.cliVersion
         case .claudeCode:
-            providerConfiguration = ([claudeCodeModel.rawValue] + externalMCPServers.keys.sorted().map {
+            let executable = [claudeStatus?.executableURL?.path ?? "", claudeStatus?.version ?? ""]
+            providerConfiguration = ([claudeCodeModel.rawValue] + executable + externalMCPServers.keys.sorted().map {
                 "\($0)=\(externalMCPServers[$0] ?? "")"
             }).joined(separator: ",")
         }
@@ -4912,6 +5009,8 @@ final class AgentService {
                 defaultAssistantID: &defaultAssistantID
             )
             appendToolUse(id: id, name: name, inputJSON: inputJSON, toAssistant: assistantID)
+        case .toolStarted(let id):
+            startToolActivity(id: id)
         case .toolResult(let id, let content, let isError):
             if let call = activityEvents.last(where: { $0.callID == id && !$0.rejected }), let tool = call.operation {
                 completeToolActivity(id: id, tool: tool, failed: isError, continuesTurn: !isComposerBlocked,
@@ -4938,10 +5037,7 @@ final class AgentService {
         case .usage(let usage):
             lastRuntimeUsage = lastRuntimeUsage?.merging(usage) ?? usage
         case .error(let failure):
-            if backend == .anthropicAPI, let defaultAssistantID,
-               let index = assistantMessageIndex(id: defaultAssistantID) {
-                messages[index].isIncompleteAPIResponse = true
-            }
+            markInterruptedAnswer()
             if failure.kind == .authenticationRequired {
                 switch backend {
                 case .claudeCode:
@@ -4956,11 +5052,7 @@ final class AgentService {
                 streamError = .upstream(failure.message)
             }
         case .terminal(let outcome):
-            if backend == .anthropicAPI, outcome != .completed(.endTurn),
-               outcome != .completed(.toolUse), let defaultAssistantID,
-               let index = assistantMessageIndex(id: defaultAssistantID) {
-                messages[index].isIncompleteAPIResponse = true
-            }
+            if outcome != .completed(.endTurn), outcome != .completed(.toolUse) { markInterruptedAnswer() }
             if outcome == .completed(.refusal) {
                 streamError = .upstream(Self.refusalMessage)
             }
@@ -5183,15 +5275,13 @@ final class AgentService {
             if turnSuspended {
                 resultBlocks.append(.toolResult(
                     toolUseId: use.id,
-                    content: [.text(
-                        "Not executed: an earlier tool opened a host decision and suspended this turn."
-                    )],
+                    content: [.text(AgentToolOutcome.notExecuted)],
                     isError: true
                 ))
                 continue
             }
             if Task.isCancelled {
-                resultBlocks.append(.toolResult(toolUseId: use.id, content: [.text("Cancelled")], isError: true))
+                resultBlocks.append(.toolResult(toolUseId: use.id, content: [.text(AgentToolOutcome.cancelled)], isError: true))
                 continue
             }
             let result = await executor.execute(
@@ -5239,7 +5329,7 @@ final class AgentService {
         return resolved
     }
 
-    private func resolveOrphanToolUses(reason: String = "Cancelled") {
+    private func resolveOrphanToolUses(reason: String = AgentToolOutcome.cancelled) {
         var i = 0
         while i < messages.count {
             defer { i += 1 }
@@ -5345,9 +5435,11 @@ final class AgentService {
         if dialogActivities[saved.dialog.id] == nil, let phase = saved.taskPhase {
             dialogActivities[saved.dialog.id] = .init(title: saved.taskTitle ?? String(localized: "Continue production"), phase: phase)
         }
+        restoredWithoutTask = dialogActivities[saved.dialog.id] == nil ? saved.dialog.id : nil
         dialogSubmissionError = nil
         suspendToolCalls(from: saved.origin)
-        let restored = saved.dialog.withHostWording
+        let worded = saved.dialog.withHostWording
+        let restored = editor.map { $0.pipelineAgentHarness.numberedScenePlanDialog(worded, editor: $0) } ?? worded
         let imageEditor = restored.showsImages ? editor : nil
         pendingDialog = imageEditor == nil ? restored : restored.withholdingImages(intro: String(localized: "Checking these images…"))
         dialogDraft = saved.draft
@@ -5661,7 +5753,7 @@ final class AgentService {
             let contract = try PhaseContractRuntime.contract(workflow: workflow)
             let state = try ProjectStateBuilder.buildSnapshot(dataRoot: root, order: contract.order)
             guard state.nextPhase == "render_review" else { throw ToolError("Reach Render Review before starting the review.") }
-            return try contract.instructions(for: "render_review")
+            return try contract.renderReviewInstructions(revision: ProductionKnowledgePinStoreV1.revision(dataRoot: root))
         }
         let instructions = try await withTaskCancellationHandler {
             try await preparation.value
@@ -5682,14 +5774,30 @@ final class AgentService {
             pack: pack, phaseInstructions: instructions, toolSchemas: tools, authority: [.toolSchemas, .toolExecution])
     }
 
+    /// The API key a review bills to; nil where the backend uses no key.
+    var reviewChildAccount: Int? { backend == .anthropicAPI ? apiKeyRevision : nil }
+
+    func requireReviewChildAccount(_ approved: Int?) throws {
+        guard reviewChildAccount == approved else {
+            throw GateBlocked("The Anthropic API key changed. Prepare the review again to continue with the new key.")
+        }
+    }
+
     var reviewChildModelID: String? { backend == .anthropicAPI ? effectiveModel?.id : nil }
     var reviewChildRegistry: AgentReviewChildRegistry { ownedReviewChildRegistry }
+
+    /// The approved review model, whatever the panel has selected since.
+    private func reviewChildClient(modelID: String) -> AnthropicClient? {
+        guard hasApiKey, let approved = AnthropicModelSelection.offered(
+            id: modelID, models: availableModels, listIsCurrent: modelListIsCurrent) else { return nil }
+        return AnthropicClient(apiKey: apiKey, model: approved)
+    }
 
     @ObservationIgnored
     private lazy var ownedReviewChildRegistry = AgentReviewChildRegistry { [weak self] request in
         guard let self, self.backend == request.backend else { throw ToolError("The review backend changed.") }
         if let factory = self.reviewChildRuntimeFactory { return try factory(request) }
-        return AgentReviewChildRuntime(apiClient: self.selectClient() as? AnthropicClient,
+        return AgentReviewChildRuntime(apiClient: request.modelID.flatMap { self.reviewChildClient(modelID: $0) },
             cliPreflight: { [weak self] executable, directory in
                 guard let preflight = self?.reviewChildCLIPreflight else {
                     throw ToolError("Claude Code review isolation could not verify the active managed policy. Ordinary chat remains available.")

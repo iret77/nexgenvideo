@@ -21,10 +21,10 @@ def validate(directory, expected_scale=None):
             and result.get("viewport") == [960, 640] and result.get("liveAgent") is False
             and result.get("liveAnalyzer") is False, "actual analysis presentation/fixture limits differ")
     settings = load("startup/intake-project-ngv.json")
-    require(result.get("pack") == {"id": "musicvideo", "version": "0.7.8", "projectSchema": "musicvideo/3.0.0",
+    require(result.get("pack") == {"id": "musicvideo", "version": "0.7.9", "projectSchema": "musicvideo/3.0.0",
                                    "contract": "musicvideo.pipeline.v2"}
             and (settings.get("activePlugin"), settings.get("activePluginVersion"), settings.get("activePluginProjectSchema"))
-            == ("musicvideo", "0.7.8", "musicvideo/3.0.0"), "the live Music Video V2 pack or project pin differs")
+            == ("musicvideo", "0.7.9", "musicvideo/3.0.0"), "the live Music Video V2 pack or project pin differs")
     source = result["songName"]
     require(source == "Analysis owner song.wav" and digest(source) == result["songSHA256"]
             == digest("startup/intake-track-source.bin") == digest("startup/intake-track-assigned.bin"), "actual assigned song bytes changed")
@@ -75,7 +75,8 @@ def validate(directory, expected_scale=None):
     activity = states(actions, "activity before failed analysis diagnostics")
     require(activity in ([{"open": True}], [{"open": False}]), "initial Activity state missing")
     opening = [] if activity[0]["open"] else ["production.ai"]
-    require([row.get("id") for row in clicks] == [resume, *opening, "agent.diagnostics", "production.activity.close", resume]
+    require([row.get("id") for row in clicks] == ["analysis.structure.unresolved.details", resume, *opening,
+                                                 "agent.diagnostics", "agent.diagnostics.analysis", "production.activity.close", resume]
             and all(delivered_pointer(row) for row in clicks),
             "actual native remeasurement/Retry/failure reading inputs missing")
     groups = [row for row in actions if row.get("kind") == "visible-group" and visible_group(row)]
@@ -84,11 +85,16 @@ def validate(directory, expected_scale=None):
     require(any({resume, "production.changes"}.issubset(row["ids"]) for row in groups),
             "incomplete Analysis actions were not visible together")
     reduced = states(actions, "actual reduced measurement evidence")
-    require(len(reduced) == 1 and "No system music-structure analyzer is registered." in reduced[0]["visible"]
+    require(len(reduced) == 1 and reduced[0].get("stageWarningShown")
+            is any(row["status"] == "failed" for row in before["stage_diagnostics"])
+            and reduced[0].get("unresolvedDetail") == before["structure_resolution"]["detail"]
             and reduced[0]["analysisSHA256"] == digest("initial-analysis.json") and reduced[0]["songSHA256"] == result["songSHA256"]
             and reduced[0].get("unresolvedWarning") and reduced[0].get("approveEnabled") is False
             and reduced[0].get("dockStatus") == "Incomplete" and reduced[0].get("reason"),
             "actual uncertainty was not visibly exposed")
+    listed = states(actions, "actual analysis steps in Diagnostics")
+    require(len(listed) == 1 and "No system music-structure analyzer is registered." in listed[0]["visible"]
+            and listed[0]["analysisSHA256"] == digest("failed-analysis.json"), "Diagnostics does not list the unavailable analyzer")
     observed_failure = states(actions, "actual analysis failure")
     require(len(observed_failure) == 1 and observed_failure[0]["job"] == failed
             and observed_failure[0]["visibleError"] == result["visibleFailure"]
@@ -105,7 +111,8 @@ def validate(directory, expected_scale=None):
     require(finished == [{"job": complete, "analysisSHA256": digest("retried-analysis.json"),
                          "grid": f"beats={len(after['beats'])};downbeats={len(after['downbeats'])};sections=2", "nextPhase": "analysis"}],
             "new actual grid or interpretation/approval boundary differs")
-    for identifier in ("analysis.structure.unresolved", "analysis.diagnostics", "analysis.remeasure", "agent.failure.message"):
+    for identifier in ("analysis.structure.unresolved", "analysis.structure.unresolved.detail.0", listed[0]["id"],
+                       "analysis.remeasure", "agent.failure.message"):
         require(any(identifier in row["ids"] for row in groups), "actual uncertainty/progress was clipped")
     require(len(result["screenshots"]) >= 4 and all(len(read(directory, name)) > 1000
             and read(directory, name).startswith(b"\x89PNG\r\n\x1a\n") for name in result["screenshots"]), "actual analysis owner screenshots missing")

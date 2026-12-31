@@ -262,6 +262,10 @@ struct GenerationAuthorization: Sendable {
     let batchItem: GenerationBatchAuthorization?
     /// A library request the user made: its failed outputs are named in the failure banner.
     var reportsFailures = false
+    /// When the user released this request. Nil without a decision of the user, so every earlier refusal binds it.
+    var approvedAt: Date?
+    /// True when a phase approval released this request without its own card.
+    var startedAutomatically = false
     /// Why the uploaded source no longer shows the cut.
     var staleSource: (@MainActor @Sendable () -> String?)?
 

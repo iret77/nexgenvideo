@@ -363,6 +363,7 @@ class MetalControlTests(unittest.TestCase):
                 ('selector-start', 'import time;time.sleep(30)', 5),
                 ('reap-failure', 'import time;time.sleep(30)', .15),
                 ('zombie-permission', 'pass', 5),
+                ('exiting-permission', 'import time;time.sleep(.6)', .15),
                 ('grandchild', grandchild_code, 2),
                 ('grandchild-permission', grandchild_code, 2)]
             for name, code, timeout in cases:
@@ -380,7 +381,7 @@ class MetalControlTests(unittest.TestCase):
                 def send_group(pid, sig):
                     self.assertTrue({signal.SIGINT, signal.SIGTERM}.issubset(signal.pthread_sigmask(signal.SIG_BLOCK, set())))
                     signals.append((pid, sig))
-                    if name in ('grandchild-permission', 'zombie-permission'):
+                    if name in ('grandchild-permission', 'zombie-permission', 'exiting-permission'):
                         permission_denied.append(pid)
                         raise PermissionError('fixture group signal denied')
                     try:
@@ -392,7 +393,7 @@ class MetalControlTests(unittest.TestCase):
                     self.assertEqual(pid, created[0].pid)
                     self.assertEqual(output, root)
                     self.assertTrue(diagnostic.leader_exited(pid))
-                    if name not in ('grandchild-permission', 'zombie-permission'):
+                    if name not in ('grandchild-permission', 'zombie-permission', 'exiting-permission'):
                         with mock.patch.object(diagnostic.subprocess, 'Popen', popen):
                             return inspect_group(pid, output)
                     rows = [dict(pid=pid, pgid=pid, state='Z')]
@@ -446,7 +447,7 @@ class MetalControlTests(unittest.TestCase):
                             with mock.patch.object(popen, 'wait', side_effect=subprocess.TimeoutExpired('fixture', 5)), self.assertRaises(subprocess.TimeoutExpired):
                                 diagnostic.run_bounded([sys.executable, '-I', '-c', code], environment, root, root / 'process.log', timeout)
                         elif name == 'grandchild-permission':
-                            with mock.patch.object(diagnostic.selectors.DefaultSelector, 'select', observe), self.assertRaises(RuntimeError):
+                            with mock.patch.object(diagnostic.selectors.DefaultSelector, 'select', observe), self.assertRaisesRegex(RuntimeError, 'live or unknown members'):
                                 diagnostic.run_bounded([sys.executable, '-I', '-c', code], environment, root, root / 'process.log', timeout)
                             self.assertIn('pid', grandchild)
                             os.kill(grandchild['pid'], 0)
@@ -467,7 +468,7 @@ class MetalControlTests(unittest.TestCase):
                                 os.kill(grandchild['pid'], 0)
                         else:
                             result = diagnostic.run_bounded([sys.executable, '-I', '-c', code], environment, root, root / 'process.log', timeout)
-                            self.assertEqual(result['timedOut'], name == 'timeout')
+                            self.assertEqual(result['timedOut'], name in ('timeout', 'exiting-permission'))
                             if name == 'output':
                                 self.assertEqual(result['exitCode'], 0)
                                 self.assertEqual(result['bytes'], 4 * 1024 * 1024)

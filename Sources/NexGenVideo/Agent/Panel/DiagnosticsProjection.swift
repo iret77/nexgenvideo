@@ -61,7 +61,7 @@ struct DiagnosticsProjection {
         func succeeded(_ later: Call, after call: Call) -> Bool {
             later.failed == false && (later.resultOrder ?? -1) > (call.resultOrder ?? Int.max)
         }
-        for call in calls where call.failed == true {
+        for call in calls where call.failed == true && !AgentToolOutcome.wasNotRun(call.detail) {
             guard seen.insert(call.id).inserted else { continue }
             let retry = calls.first { later in
                 succeeded(later, after: call) && later.name == call.name
@@ -76,15 +76,22 @@ struct DiagnosticsProjection {
             let record = item.record
             let id = record.toolUseID ?? record.id.uuidString
             guard seen.insert(id).inserted else { continue }
-            let retry = states.first { later in
+            let successes = states.filter { later in
                 later.index > item.index && later.record.phase == record.phase && later.record.toolName == record.toolName
-                    && (record.artifactPath == nil || later.record.artifactPath == record.artifactPath)
                     && [.persisted, .checked, .approved].contains(later.record.state)
+            }
+            // An approval covers one state of one document; another version approved later says nothing about this one.
+            let isApproval = record.state == .approvalFailed
+            let retry = successes.first { later in
+                isApproval
+                    ? record.artifactPath != nil && later.record.artifactPath == record.artifactPath
+                        && later.record.currentSHA256 == record.currentSHA256
+                    : record.artifactPath == nil || later.record.artifactPath == record.artifactPath
             }
             problems.append(Problem(id: id, title: PhaseDisplay.label(record.phase),
                 detail: record.note ?? String(localized: "The host did not record a successful operation."),
                 retryEvidence: retry.map { $0.record.note ?? String(localized: "A later operation on the same artifact succeeded.") }, order: item.index,
-                unclear: retry == nil && record.state == .writeOutcomeUnavailable))
+                unclear: retry == nil && (record.state == .writeOutcomeUnavailable || (isApproval && !successes.isEmpty))))
         }
         let failedIDs = Set(calls.filter { $0.failed == true }.map(\.id))
         let results: [Result] = messages.flatMap { message in
@@ -112,7 +119,8 @@ struct DiagnosticsProjection {
         let open = problems.filter(\.isOpen).count
         let resolved = problems.filter(\.resolved).count
         let count = notes.reduce(0) { $0 + $1.summary.facts.count }
-        let prefix = open == 0 ? String(localized: "No open problems") : String(localized: "\(open) open problems")
+        let prefix = open == 0 ? String(localized: "No open problems")
+            : open == 1 ? String(localized: "1 open problem") : String(localized: "\(open) open problems")
         let unclear = problems.filter(\.unclear).count
         return prefix + String(localized: " · \(resolved) resolved · \(count) notes")
             + (unclear == 0 ? "" : String(localized: " · \(unclear) without a recorded outcome"))

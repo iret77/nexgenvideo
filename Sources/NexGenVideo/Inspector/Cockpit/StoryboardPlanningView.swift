@@ -12,6 +12,7 @@ struct StoryboardPlanningView: View {
     @State private var selectedSection: Int?
     @State private var showsDetails = false
     @State private var boardViewportHeight: CGFloat = .infinity
+    @State private var boardColumnHeight: CGFloat = .infinity
     @State private var sketches: [String: CGImage] = [:]
     /// Moments that show the Storyboard's own image; one assigned in the sketch pass is not part of its revision.
     @State private var storyboardImages: Set<String> = []
@@ -243,16 +244,18 @@ struct StoryboardPlanningView: View {
     private var historyActions: some View {
         if snapshot != nil || loading {
             HStack(spacing: AppTheme.Spacing.md) {
-                Group {
-                    Button("Undo") { history(redo: false) }
-                        .disabled(!canAttachSketch || !PipelineStoryboardEditor.canUndo(editor: editor))
-                        .reviewAcceptanceProbe("storyboard.undo", state: canAttachSketch && PipelineStoryboardEditor.canUndo(editor: editor))
-                    Button("Redo") { history(redo: true) }
-                        .disabled(!canAttachSketch || !PipelineStoryboardEditor.canRedo(editor: editor))
-                        .reviewAcceptanceProbe("storyboard.redo", state: canAttachSketch && PipelineStoryboardEditor.canRedo(editor: editor))
+                if !animatic {
+                    Group {
+                        Button("Undo") { history(redo: false) }
+                            .disabled(!canAttachSketch || !PipelineStoryboardEditor.canUndo(editor: editor))
+                            .reviewAcceptanceProbe("storyboard.undo", state: canAttachSketch && PipelineStoryboardEditor.canUndo(editor: editor))
+                        Button("Redo") { history(redo: true) }
+                            .disabled(!canAttachSketch || !PipelineStoryboardEditor.canRedo(editor: editor))
+                            .reviewAcceptanceProbe("storyboard.redo", state: canAttachSketch && PipelineStoryboardEditor.canRedo(editor: editor))
+                    }
+                    .buttonStyle(InlineActionButtonStyle())
+                    .help(canAttachSketch ? "" : editingGuidance)
                 }
-                .buttonStyle(InlineActionButtonStyle())
-                .help(canAttachSketch ? "" : editingGuidance)
                 DecisionInfoButton { showsDetails = true }
                     .popover(isPresented: $showsDetails) { details }
             }
@@ -279,18 +282,25 @@ struct StoryboardPlanningView: View {
 
     private func board(_ snapshot: StoryboardBundleSnapshot) -> some View {
         let groups = StoryboardBoardPresentation.groups(snapshot, song: song, images: Set(sketches.keys))
+        let lanesScroll = song.map {
+            StoryboardBoardPresentation.lanesScroll(columnHeight: boardColumnHeight, lanesHeight: songLanesHeight($0),
+                                                    interfaceScale: interfaceScale)
+        } ?? false
         return VStack(spacing: AppTheme.Spacing.none) {
-            if let song { songLanes(song) }
+            if let song, !lanesScroll { songLanes(song) }
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
-                        ForEach(groups) { group in
-                            boardSection(group, snapshot: snapshot).id(group.id)
+                    VStack(spacing: AppTheme.Spacing.none) {
+                        if let song, lanesScroll { songLanes(song) }
+                        VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+                            ForEach(groups) { group in
+                                boardSection(group, snapshot: snapshot).id(group.id)
+                            }
                         }
+                        .padding(AppTheme.Spacing.lg)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .reviewAcceptanceProbe("storyboard.board.content", state: !loading, text: loading ? nil : snapshot.fingerprint)
                     }
-                    .padding(AppTheme.Spacing.lg)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .reviewAcceptanceProbe("storyboard.board.content", state: !loading, text: loading ? nil : snapshot.fingerprint)
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { boardViewportHeight = $0 }
                 .onChange(of: selectedSection) { _, index in
@@ -300,6 +310,13 @@ struct StoryboardPlanningView: View {
                 }
             }
         }
+        .frame(maxHeight: .infinity, alignment: .top)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { boardColumnHeight = $0 }
+    }
+
+    private func songLanesHeight(_ song: StoryboardBoardSong) -> CGFloat {
+        AppTheme.Layout.rulerHeight * interfaceScale + AppTheme.Spacing.xs + AppTheme.ComponentSize.beatTimelineBandHeight
+            + (song.waveform == nil ? AppTheme.Spacing.none : AppTheme.Spacing.md + AppTheme.ComponentSize.packSurfaceRowHeight)
     }
 
     /// The song as the Board's spine: time ruler, section bands and waveform on one scale. A click selects its section.
@@ -309,7 +326,9 @@ struct StoryboardPlanningView: View {
         return GeometryReader { geometry in
             let scale = AnalysisTimelineScale(duration: song.duration, viewportWidth: geometry.size.width, zoom: 1)
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
-                AnalysisTimeRuler(scale: scale, height: rulerHeight, position: position) { time in selectBand(at: time) }
+                AnalysisTimeRuler(scale: scale, height: rulerHeight, position: position, onStep: { forward in
+                    selectedSection = StoryboardBoardPresentation.neighbour(of: selectedSection, forward: forward, song: song)
+                })
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
                     BeatTimeline(duration: song.duration, beats: [], downbeats: [], sections: song.sections,
                         selectedSectionIndex: selectedSection, showsBeats: false)
@@ -324,8 +343,7 @@ struct StoryboardPlanningView: View {
             })
             .help(song.sections.isEmpty ? "" : "Click a section to show its sketches")
         }
-        .frame(height: rulerHeight + AppTheme.Spacing.xs + AppTheme.ComponentSize.beatTimelineBandHeight
-            + (song.waveform == nil ? AppTheme.Spacing.none : AppTheme.Spacing.md + AppTheme.ComponentSize.packSurfaceRowHeight))
+        .frame(height: songLanesHeight(song))
         .padding(.horizontal, AppTheme.Spacing.lg)
     }
 

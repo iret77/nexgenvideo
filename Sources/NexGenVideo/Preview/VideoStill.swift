@@ -36,7 +36,11 @@ enum VideoStill {
         let duration: CMTime
         /// The time of the first picture in the video.
         let opening: CMTime
-        init(image: CGImage, duration: CMTime, opening: CMTime) { self.image = image; self.duration = duration; self.opening = opening }
+        /// Where the picture track ends; the sound may run longer.
+        let pictureEnd: CMTime
+        init(image: CGImage, duration: CMTime, opening: CMTime, pictureEnd: CMTime) {
+            self.image = image; self.duration = duration; self.opening = opening; self.pictureEnd = pictureEnd
+        }
     }
 
     private final class Cache: @unchecked Sendable {
@@ -59,7 +63,7 @@ enum VideoStill {
         let readSeconds = seconds(began.duration(to: clock.now))
         let key = request.cacheKey as NSString
         if let entry = cache.entries.object(forKey: key) {
-            try requireRange(request, duration: entry.duration, opening: entry.opening)
+            try requireRange(request, pictureEnd: entry.pictureEnd, opening: entry.opening)
             return Loaded(image: entry.image, seconds: entry.duration.seconds, readSeconds: readSeconds, decodeSeconds: 0)
         }
         let decoding = clock.now
@@ -78,20 +82,21 @@ enum VideoStill {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
             throw ToolError("This video has no readable picture.")
         }
-        let start = try await track.load(.timeRange).start
-        let opening = start.isNumeric ? start : .zero
-        try requireRange(request, duration: duration, opening: opening)
+        let pictures = try await track.load(.timeRange)
+        let opening = pictures.start.isNumeric ? pictures.start : .zero
+        let pictureEnd = pictures.end.isNumeric ? CMTimeMinimum(pictures.end, duration) : duration
+        try requireRange(request, pictureEnd: pictureEnd, opening: opening)
         let (image, _) = try await generator.image(at: CMTimeMaximum(request.start, opening))
         _ = try verified(request)
-        cache.entries.setObject(Entry(image: image, duration: duration, opening: opening), forKey: key, cost: image.bytesPerRow * image.height)
+        cache.entries.setObject(Entry(image: image, duration: duration, opening: opening, pictureEnd: pictureEnd), forKey: key, cost: image.bytesPerRow * image.height)
         return Loaded(image: image, seconds: duration.seconds, readSeconds: readSeconds,
             decodeSeconds: seconds(decoding.duration(to: clock.now)))
     }
 
-    private static func requireRange(_ request: Request, duration: CMTime, opening: CMTime) throws {
+    private static func requireRange(_ request: Request, pictureEnd: CMTime, opening: CMTime) throws {
         guard let endValue = request.endValue else { return }
         let end = CMTime(value: endValue, timescale: request.startTimescale)
-        guard CMTimeCompare(end, request.start) > 0, CMTimeCompare(end, duration) <= 0, CMTimeCompare(opening, end) < 0 else {
+        guard CMTimeCompare(end, request.start) > 0, CMTimeCompare(end, pictureEnd) <= 0, CMTimeCompare(opening, end) < 0 else {
             throw ToolError("The video does not contain its whole selected range.")
         }
     }

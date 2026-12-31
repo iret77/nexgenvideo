@@ -42,7 +42,7 @@ struct StoryboardSpatialSketchSheet: View {
                 .interfaceFont(size: AppTheme.Typography.title, weight: AppTheme.FontWeight.semibold)
             ScrollView {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-                    Text(intent).textSelection(.enabled)
+                    PromptTextBlock(text: intent)
                     Text("Use a saved location camera to make a local Clay image for this moment. This sketch shows geometry and framing.")
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                     if loading { ProgressView("Reading saved locations…") }

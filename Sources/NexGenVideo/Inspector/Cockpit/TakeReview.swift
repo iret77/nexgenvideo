@@ -35,10 +35,14 @@ struct TakeReview: Codable, Sendable, Equatable {
         let referenceImages: [RenderInputProof]
         let shotNumber: Int?
         let shotName: String?
+        /// The results the plan requires of this shot; nil where the project's knowledge asks for none.
+        let requirements: [Requirement]?
+        let filmRange: FilmRange?
         var durationSeconds: Double { Double(durationValue) / Double(durationTimescale) }
 
         init(home: URL, take: PipelineRenderTakeV1, mediaURL: URL, durationValue: Int64, durationTimescale: Int32,
-             referenceImages: [RenderInputProof], shotNumber: Int? = nil, shotName: String? = nil, libraryURL: URL? = nil) {
+             referenceImages: [RenderInputProof], shotNumber: Int? = nil, shotName: String? = nil, libraryURL: URL? = nil,
+             requirements: [Requirement]? = nil, filmRange: FilmRange? = nil) {
             self.home = home
             self.take = take
             self.mediaURL = mediaURL
@@ -48,6 +52,8 @@ struct TakeReview: Codable, Sendable, Equatable {
             self.referenceImages = referenceImages
             self.shotNumber = shotNumber
             self.shotName = shotName
+            self.requirements = requirements
+            self.filmRange = filmRange
         }
     }
     let schema: String
@@ -56,14 +62,25 @@ struct TakeReview: Codable, Sendable, Equatable {
     let durationValue: Int64
     let durationTimescale: Int32
     let reviewer: String
+    var requirements: [RequirementResult]? = nil
     let findings: [Finding]
     let reviewedAt: String
+    /// Set on load when the plan no longer asks for exactly the reviewed requirements; never stored.
+    var planChanged = false
 
-    var accepted: Bool { findings.count == Pass.allCases.count && findings.allSatisfy { $0.verdict != .rejected } }
-    static func path(takeID: String) -> String { "renders/takes/reviews/\(takeID)/current.v1.json" }
+    private enum CodingKeys: String, CodingKey {
+        case schema, takeID, outputSHA256, durationValue, durationTimescale, reviewer, requirements, findings, reviewedAt
+    }
 
-    static func capture(takeID: String, home: URL) async throws -> Snapshot {
-        try await Task.detached(priority: .userInitiated) {
+    var accepted: Bool { state == .accepted }
+    static let directory = "renders/takes/reviews"
+    static func path(takeID: String) -> String { "\(directory)/\(takeID)/current.v1.json" }
+
+    @MainActor
+    static func capture(takeID: String, home: URL, editor: EditorViewModel) async throws -> Snapshot {
+        let declared = editor.declaredProductionContract, declaredPack = editor.declaredPluginName
+        return try await Task.detached(priority: .userInitiated) {
+            try ProjectPluginSettings.requireProductionContract(projectURL: home, declared: declared, declaredPack: declaredPack)
             guard let root = DataRootResolver.dataRoot(of: home) else { throw ToolError("Open the take's project before reviewing it.") }
             let take = try PipelineRenderTakeStore.take(id: takeID, dataRoot: root)
             let proof = try JSONDecoder().decode(RenderShotProvenanceProofV1.self,
@@ -79,17 +96,19 @@ struct TakeReview: Codable, Sendable, Equatable {
             guard duration.isNumeric, duration.value > 0, duration.timescale > 0 else { throw ToolError("The take has no finite playable duration.") }
             let projection = try ProductionPlanningLineageV2.projection(dataRoot: root)
             let index = projection.shots.firstIndex { $0.id == take.shotID }
+            let requirements = try requiredResults(shotID: take.shotID, projection: projection, dataRoot: root)
             let completed = try GenerationOutputReceipt.load(assetID: take.generationEventID, home: home)
             guard completed.output.sha256 == take.output.sha256 else { throw ToolError("The take's media bytes changed. Restore its original output before review.") }
             return Snapshot(home: home, take: take, mediaURL: url, durationValue: duration.value, durationTimescale: duration.timescale,
                 referenceImages: references, shotNumber: index.map { $0 + 1 }, shotName: index.map { projection.shots[$0].primaryAction },
-                libraryURL: try ProjectLocalFile.resolve(completed.output.path, dataRoot: home))
+                libraryURL: try ProjectLocalFile.resolve(completed.output.path, dataRoot: home),
+                requirements: requirements, filmRange: requirements == nil ? nil : FilmRange(shotID: take.shotID, projection: projection))
         }.value
     }
 
-    static func validate(_ findings: [Finding], duration: Double) throws {
+    static func validate(_ findings: [Finding], duration: Double, unfinished: Bool = false) throws {
         guard !findings.isEmpty, findings.map(\.pass) == Array(Pass.allCases.prefix(findings.count)),
-              findings.count == Pass.allCases.count || findings.last?.verdict == .rejected,
+              unfinished || findings.count == Pass.allCases.count || findings.last?.verdict == .rejected,
               duration.isFinite, duration > 0 else {
             throw ToolError("Review the six passes in order: identity, continuity, timing, camera, audio and style.")
         }
@@ -102,19 +121,29 @@ struct TakeReview: Codable, Sendable, Equatable {
         }
     }
 
+    /// The stored review, checked against what the current plan requires of the shot.
     static func load(take: PipelineRenderTakeV1, dataRoot: URL) throws -> Self? {
+        guard let review = try recorded(take: take, dataRoot: dataRoot) else { return nil }
+        return review.checked(against: try requiredResults(shotID: take.shotID, dataRoot: dataRoot))
+    }
+
+    static func recorded(take: PipelineRenderTakeV1, dataRoot: URL) throws -> Self? {
         let target = path(takeID: take.id)
         guard FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(target).path) else { return nil }
         let bytes = try Data(contentsOf: ProjectLocalFile.resolve(target, dataRoot: dataRoot))
         let review = try JSONDecoder().decode(Self.self, from: bytes)
         guard review.schema == "take-review/v1", review.takeID == take.id, review.outputSHA256 == take.output.sha256,
               review.durationTimescale > 0, review.reviewer == "native-user" else { throw ToolError("The take review does not match its source.") }
-        try validate(review.findings, duration: Double(review.durationValue) / Double(review.durationTimescale))
+        try review.validate()
         let archived = "renders/takes/reviews/\(take.id)/\(FileDigest.sha256(of: bytes)).v1.json"
         guard try Data(contentsOf: ProjectLocalFile.resolve(archived, dataRoot: dataRoot)) == bytes else {
             throw ToolError("The current take review has no matching immutable record.")
         }
         return review
+    }
+
+    func validate() throws {
+        try Self.validate(findings, requirements: requirements, duration: Double(durationValue) / Double(durationTimescale))
     }
 
     @MainActor
@@ -156,19 +185,23 @@ struct TakeReview: Codable, Sendable, Equatable {
         }
         try PipelinePhaseAccess.requireCurrentPhaseAndIntake("render", dataRoot: root,
             declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
-        let source = try await capture(takeID: take.id, home: home)
+        let source = try await capture(takeID: take.id, home: home, editor: editor)
         _ = try await retainedAsset(snapshot: source, editor: editor)
         try await PipelineProductionRenderWriter.selectNative(snapshot: source, editor: editor)
     }
 
     @MainActor
-    static func save(snapshot: Snapshot, findings: [Finding], editor: EditorViewModel) async throws {
+    static func save(snapshot: Snapshot, requirements: [RequirementResult]? = nil, findings: [Finding], editor: EditorViewModel) async throws {
         guard editor.workingRoot == snapshot.home, let root = DataRootResolver.dataRoot(of: snapshot.home),
               let key = editor.openWorkingCopyKey else { throw ToolError("The active project changed. Reopen the take review.") }
-        try validate(findings, duration: snapshot.durationSeconds)
-        let refreshed = try await capture(takeID: snapshot.take.id, home: snapshot.home)
+        guard requirements?.map(\.requirement) == snapshot.requirements else {
+            throw ToolError("The results required in this shot changed. Reopen the take review.")
+        }
+        try validate(findings, requirements: requirements, duration: snapshot.durationSeconds)
+        let refreshed = try await capture(takeID: snapshot.take.id, home: snapshot.home, editor: editor)
         guard refreshed.take == snapshot.take, refreshed.durationValue == snapshot.durationValue,
-              refreshed.durationTimescale == snapshot.durationTimescale, editor.workingRoot == snapshot.home else {
+              refreshed.durationTimescale == snapshot.durationTimescale, refreshed.requirements == snapshot.requirements,
+              editor.workingRoot == snapshot.home else {
             throw ToolError("The take changed during review. Inspect the current source again.")
         }
         guard let lease = editor.pipelinePhaseRunCoordinator.beginMutation(projectRoot: root, label: "Record take review") else {
@@ -180,7 +213,7 @@ struct TakeReview: Codable, Sendable, Equatable {
             declaredBinding: editor.declaredPluginBinding, declaredProductionContract: editor.declaredProductionContract)
         let review = Self(schema: "take-review/v1", takeID: snapshot.take.id, outputSHA256: snapshot.take.output.sha256,
             durationValue: snapshot.durationValue, durationTimescale: snapshot.durationTimescale,
-            reviewer: "native-user", findings: findings, reviewedAt: currentTimestamp())
+            reviewer: "native-user", requirements: requirements, findings: findings, reviewedAt: currentTimestamp())
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let bytes = try encoder.encode(review)

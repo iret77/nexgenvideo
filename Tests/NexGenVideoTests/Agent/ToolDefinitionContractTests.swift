@@ -262,10 +262,10 @@ struct ToolDefinitionContractTests {
     }
 
     @Test("every published tool schema keeps its values and numeric bounds")
-    func publishedSchemasKeepValuesAndNumericBounds() {
+    func publishedSchemasKeepValuesAndNumericBounds() throws {
         var failures: [String] = []
         for tool in ToolDefinitions.all {
-            auditPublishedSchema(tool.inputSchema, tool.mcpSchemaValue, path: tool.name.rawValue, failures: &failures)
+            auditPublishedSchema(tool.inputSchema, try tool.mcpSchemaValue, path: tool.name.rawValue, failures: &failures)
         }
         if !failures.isEmpty {
             Issue.record("Published schema lost values: \(failures.joined(separator: "; "))")

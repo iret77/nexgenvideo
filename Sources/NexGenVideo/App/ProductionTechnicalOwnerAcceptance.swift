@@ -123,7 +123,7 @@ enum ProductionTechnicalOwnerAcceptance {
             try await ProductionNativeDisclosureAcceptance.toggle(inputs, content: probe, expanded: true, driver: driver, in: driver.window)
         }
         try await driver.wait("Shot List distinguishes route planning from a generation price") {
-            driver.text(probe, in: driver.window) == "not-quoted"
+            driver.text(probe, in: driver.window)?.hasPrefix("Generation cost is not quoted in this plan.") == true
         }
         try await driver.reveal(probe, in: driver.window)
         try driver.visible([probe], in: driver.window)

@@ -491,11 +491,15 @@ struct BibleEntityCard: View {
 
     @ViewBuilder
     private func sheetControls(_ sheets: [BibleSheet]) -> some View {
+        let gallery = projectDir.flatMap { home in
+            DataRootResolver.dataRoot(of: home).flatMap { root in
+                editor.bible.map { ProductionImage.bibleSheets($0, home: home, root: root) }
+            }
+        } ?? []
         ForEach(sheets) { sheet in
             if let projectDir, let reference,
                let root = DataRootResolver.dataRoot(of: projectDir) {
                 let image = ProductionImage.bibleSheet(sheet, entity: entity, reference: reference, home: projectDir, root: root)
-                let gallery = editor.bible.map { ProductionImage.bibleSheets($0, home: projectDir, root: root) } ?? []
                 ProductionImageThumbnail(image: image, images: gallery.contains(where: { $0.id == image.id }) ? gallery : [image],
                     probe: (presentation == .inspector ? "bible.inspector.sheet." : "bible.sheet.")
                         + reference.kind.rawValue + "." + reference.id + "." + sheet.key,

@@ -151,12 +151,14 @@ final class MCPService {
         on server: Server,
         origin: MCPHTTPServer.SessionOrigin
     ) async {
-        let tools: [Tool] = ToolDefinitions.all.map { def in
-            Tool(name: def.name.rawValue, description: def.description, inputSchema: def.mcpSchemaValue)
+        let tools = Result<[Tool], any Error> {
+            try ToolDefinitions.all.map { def in
+                Tool(name: def.name.rawValue, description: def.description, inputSchema: try def.mcpSchemaValue)
+            }
         }
 
         await server.withMethodHandler(ListTools.self) { _ in
-            .init(tools: tools)
+            .init(tools: try tools.get())
         }
 
         await server.withMethodHandler(CallTool.self) { [weak self] params in
@@ -248,15 +250,20 @@ final class MCPService {
                     message: "Invalid params: this tool list has no additional page."
                 )
             }
-            let tools = ToolDefinitions.all
-                .sorted { $0.name.rawValue < $1.name.rawValue }
-                .map { definition in
-                    MCP20260728.WireValue.object([
-                        "name": .string(definition.name.rawValue),
-                        "description": .string(definition.description),
-                        "inputSchema": .fromMCP(definition.mcpSchemaValue),
-                    ])
-                }
+            let tools: [MCP20260728.WireValue]
+            do {
+                tools = try ToolDefinitions.all
+                    .sorted { $0.name.rawValue < $1.name.rawValue }
+                    .map { definition in
+                        MCP20260728.WireValue.object([
+                            "name": .string(definition.name.rawValue),
+                            "description": .string(definition.description),
+                            "inputSchema": .fromMCP(try definition.mcpSchemaValue),
+                        ])
+                    }
+            } catch {
+                return .error(status: 500, code: -32603, message: error.localizedDescription)
+            }
             return .result([
                 "tools": .array(tools),
                 "ttlMs": .int(0),

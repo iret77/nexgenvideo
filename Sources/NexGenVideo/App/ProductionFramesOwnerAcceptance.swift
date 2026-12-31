@@ -196,6 +196,8 @@ enum ProductionFramesOwnerAcceptance {
         try driver.capture("frame-approval-" + role, target: driver.window)
         try await beforeBatchApproval?(batch.id)
         let requestsBeforeApproval = MusicvideoGenerationHTTP.requests.count
+        // Written on every exit, so a rejected generation keeps what its provider received.
+        defer { keepEvidence(batchID: batch.id, home: home, output: driver.output) }
         try await driver.click("generation-batch.approve", in: driver.window)
         try await afterBatchApproval?(batch.id)
         try await driver.wait("Frames actual image response", seconds: 60) {
@@ -262,9 +264,31 @@ enum ProductionFramesOwnerAcceptance {
         return value
     }
 
+    private static func keepEvidence(batchID: String, home: URL, output: URL) {
+        let directory = output.appendingPathComponent("frame-generation-evidence/" + batchID)
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let requests: [[String: Any]] = MusicvideoGenerationHTTP.requests.map { request in
+                ["method": request.method, "url": request.url, "bodyBytes": request.body.count,
+                 "bodySHA256": FileDigest.sha256(of: request.body),
+                 "json": (try? JSONSerialization.jsonObject(with: request.body)) ?? NSNull()]
+            }
+            try JSONSerialization.data(withJSONObject: ["requests": requests, "unexpected": MusicvideoGenerationHTTP.unexpectedRequests],
+                options: [.prettyPrinted, .sortedKeys]).write(to: directory.appendingPathComponent("requests.json"), options: .atomic)
+            let stored = try GenerationBatchStore.load(id: batchID, home: home)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            try encoder.encode(stored.batch).write(to: directory.appendingPathComponent("batch.json"), options: .atomic)
+            try encoder.encode(stored.journal).write(to: directory.appendingPathComponent("journal.json"), options: .atomic)
+        } catch {
+            try? Data(error.localizedDescription.utf8).write(to: directory.appendingPathComponent("incomplete.txt"), options: .atomic)
+        }
+    }
+
     static func select(_ item: PipelineProductionFrameCandidates.Item,
         context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver) async throws {
         let shot = item.candidate.receipt.shotID, role = item.candidate.receipt.role
+        _ = try await saveAudit(item, context: context)
         try await reveal(item, context: context, driver: driver)
         try await driver.wait("actual candidate shown") { driver.state("frames.use." + item.id, in: driver.window) == true }
         try await driver.inspect("production.input.image.open." + item.id, in: driver.window)
@@ -281,6 +305,11 @@ enum ProductionFramesOwnerAcceptance {
         let selected = try await snapshot(shotID: shot, role: role, context: context)
         guard selected.index.active == item.id, selected.index.decisions.count == decisions + 1,
               selected.index.decisions.last?.candidateID == item.id else { throw failed("Use did not persist this exact candidate.") }
+        // Use starts a reload of the gallery; the picture is taken once that reload has ended and the layout stands.
+        try await driver.waitForPresentation(of: driver.window, control: "frames.current.\(shot).\(role)") {
+            driver.state("frames.candidates.reload", in: driver.window) == true
+                && driver.text("frames.current.\(shot).\(role)", in: driver.window) == item.id
+        }
         try driver.capture("selected-" + role + "-" + String(selected.index.decisions.count), target: driver.window)
     }
 
@@ -323,10 +352,12 @@ enum ProductionFramesOwnerAcceptance {
             "sourceSHA256": value.sources.map { $0.image.sha256 }, "iterationSHA256": try PipelineProductionFrameCandidates.iterationReference(value).sha256])
     }
 
-    static func audit(_ item: PipelineProductionFrameCandidates.Item,
-        context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver) async throws {
-        let receipt = item.candidate.receipt, root = context.dataRoot
-        let expected = try await tool("get_frame_audit", args: ["shot_id": receipt.shotID, "role": receipt.role], context: context)
+    /// Inspects and audits this exact candidate; returns its observation receipt.
+    private static func saveAudit(_ item: PipelineProductionFrameCandidates.Item,
+        context: ProductionPlanningAcceptanceFixture.Context) async throws -> String {
+        let receipt = item.candidate.receipt
+        let expected = try await tool("get_frame_audit", args: ["shot_id": receipt.shotID, "role": receipt.role,
+            "path": receipt.frame.path], context: context)
         let observed = try await tool("inspect_media", args: ["mediaRef": receipt.generation.assetID], context: context)
         guard let keys = expected["current_expected"] as? [String: String], !keys.isEmpty,
               let observation = observed["observationReceipt"] as? String else { throw failed("The actual image inspection returned no current audit context.") }
@@ -341,13 +372,22 @@ enum ProductionFramesOwnerAcceptance {
         }
         _ = try await tool("save_frame_audit", args: ["shot_id": receipt.shotID, "role": receipt.role,
             "auditor": "isolated deterministic shape observer", "overall": "minor", "checks": checks,
-            "observation_receipt": observation], context: context)
+            "path": receipt.frame.path, "observation_receipt": observation], context: context)
         await context.editor.refreshEngineState()
+        return observation
+    }
+
+    static func audit(_ item: PipelineProductionFrameCandidates.Item,
+        context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver) async throws {
+        let receipt = item.candidate.receipt, root = context.dataRoot
+        let observation = try await saveAudit(item, context: context)
         let prefix = receipt.shotID + "." + receipt.role
         // The form must open through this click, not remain from an earlier review.
         guard driver.text("frames.audit.reason." + prefix, in: driver.window) == nil else { throw failed("The frame deviation form was already open.") }
         try await driver.click("frames.audit.open." + prefix, in: driver.window)
         try await driver.wait("actual frame deviation form") { driver.text("frames.audit.reason." + prefix, in: driver.window) != nil }
+        try await driver.inspect("production.image.open." + receipt.shotID + "/" + receipt.role, in: driver.window)
+        try await driver.wait("frame findings after the image viewer") { driver.text("frames.audit.reason." + prefix, in: driver.window) != nil }
         guard driver.state("frames.audit.accept." + prefix, in: driver.window) == false else { throw failed("A deviation can be accepted without a reason.") }
         try await driver.fill("frames.audit.reason." + prefix, value: "Accept the visible red-circle fixture deviation for this isolated UI acceptance; it is not a claim of production image quality.", in: driver.window)
         try await driver.click("frames.audit.accept." + prefix, in: driver.window)

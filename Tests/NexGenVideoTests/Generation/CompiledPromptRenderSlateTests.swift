@@ -125,6 +125,14 @@ struct CompiledPromptRenderSlateTests {
             decidedByCrew: ["the camera line (deliberate look: The push-in carries the reveal.)"]
         ))
 
+        let container = RenderSlateCompileFactsV1.compiledVideo(
+            intent: "raise", steering: [], record: nil, musicBleed: false, cameraDuty: true)
+        #expect(container.crewChoices?.leftToModel.contains("the camera line") == false)
+        #expect(container.crewChoices?.decidedByCrew == ["the camera line (approved camera, required by the model)"])
+        let steeredContainer = RenderSlateCompileFactsV1.compiledVideo(
+            intent: "raise", steering: [camera], record: nil, musicBleed: false, cameraDuty: true)
+        #expect(steeredContainer.crewChoices == facts.crewChoices)
+
         let raw = RenderSlateCompileFactsV1.compiledVideo(intent: "raw", steering: nil, record: nil, musicBleed: false)
         #expect(raw.crewChoices == nil)
         #expect(raw.promptRevision == nil)

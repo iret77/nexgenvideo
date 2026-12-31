@@ -161,16 +161,17 @@ struct FilmFlowImportView: View {
     @ViewBuilder
     private func snapshotContent(_ snapshot: FilmFlowSnapshot, material: FilmFlowMaterial) -> some View {
         Text(snapshot.project.title).interfaceFont(size: AppTheme.Typography.title, weight: AppTheme.FontWeight.semibold)
-        Text("Captured \(snapshot.startedAt.formatted()) – \(snapshot.finishedAt.formatted()). Separate read calls; matching metadata does not prove an atomic remote version.")
+        Text("Captured \(snapshot.startedAt.formatted()) – \(snapshot.finishedAt.formatted())")
             .foregroundStyle(AppTheme.Text.secondaryColor)
         if snapshot.noActiveScript { Text("No active script. This snapshot contains project and entity material only.") }
         Text("FilmFlow provides descriptions and references, not the original screenplay or NexGenVideo approvals.")
         Text("Aspect ratio: \(material.project.aspectRatio) · Sketch style: \(material.project.sketchStyle). Current project settings are unchanged.")
-        if let style = material.project.styleBible { Text(style).textSelection(.enabled) }
+        if let style = material.project.styleBible { PromptTextBlock(text: style, subject: snapshot.project.title) }
         DisclosureSection("Omitted response fields (\(snapshot.responses.reduce(0) { $0 + $1.omissions.count }))") {
             ForEach(snapshot.responses, id: \.tool) { response in
                 Text(response.tool + ": " + response.omissions.joined(separator: ", ")).textSelection(.enabled)
             }
+            Text("The project was read in separate calls, so a change made in between may be missing here.")
             Text("Image addresses were removed after download. Unknown fields and omitted null fields are not interpreted.")
             Text("Response digests describe SDK-decoded UTF-8 text, not network bytes. Only the retained data and image files can be checked again offline.")
         }
@@ -228,7 +229,7 @@ struct FilmFlowImportView: View {
 
     @ViewBuilder
     private func itemContent(_ item: FilmFlowMaterial.Item) -> some View {
-        Text(item.notes).textSelection(.enabled).reviewAcceptanceProbe("filmflow.source.notes", text: item.notes)
+        PromptTextBlock(text: item.notes, probe: "filmflow.source.notes", subject: item.id)
         if let entity = item.entity {
             Text("FilmFlow confirmation: \(entity.isConfirmed ? "confirmed" : "unconfirmed"). This does not confirm the identity in NexGenVideo.")
         }

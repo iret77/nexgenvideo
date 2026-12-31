@@ -120,6 +120,7 @@ struct SettingsView: View {
                 .id(selectedTab)
         }
         .defaultAppStorage(services.defaults)
+        .transformEnvironment(\.pipelineAcceptanceProbes) { if AppRelaunchSelfTest.isRequested { $0 = true } }
         .onAppear {
             if !visibleTabs.contains(selectedTab) {
                 selectedTab = visibleTabs.first ?? .general

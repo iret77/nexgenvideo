@@ -71,7 +71,7 @@ struct TakeIterationPolicyTests {
         #expect(try TakeIterationAssessmentV1.assess(rolls: three, currentPromptRevisionID: "f", policy: .init()).recommendation == .cleanRewriteAndChannelChange)
     }
 
-    @Test func aLoweredRollLimitIsReportedAndJudgesOnlyTheFirstBatch() throws {
+    @Test func rollsAfterAFailedBatchAreReportedAndChangeNoVerdict() throws {
         let policy = TakeIterationPolicyV1(rollsPerPrompt: 2, failuresBeforeRewrite: 3)
         let recorded = [TakeIterationRollV1(eventID: "a-0", promptRevisionID: "a", reviewed: true, rejectedAxis: "timing"),
                         .init(eventID: "a-1", promptRevisionID: "a", reviewed: true, rejectedAxis: "timing"),
@@ -83,5 +83,28 @@ struct TakeIterationPolicyTests {
         #expect(result.iterations.first?.failedAxis == "timing")
         #expect(result.iterations.first?.rolls == 4)
         #expect(result.recommendation == .rerollAvailable)
+    }
+
+    @Test func aBatchWithoutADominantFailureAllowsAnotherUnchangedBatch() throws {
+        func rolls(_ axes: [String?]) -> [TakeIterationRollV1] {
+            axes.enumerated().map { .init(eventID: "r-\($0.offset)", promptRevisionID: "a", reviewed: true, rejectedAxis: $0.element) }
+        }
+        let policy = TakeIterationPolicyV1()
+        let spread = rolls(["identity", "identity", "camera", "camera"])
+        #expect(!TakeIterationAssessmentV1.rollLimitReached(rolls: spread, promptRevisionID: "a", policy: policy))
+        #expect(try TakeIterationAssessmentV1.assess(rolls: spread, currentPromptRevisionID: "a", policy: policy).recommendation == .rerollAvailable)
+        // The second batch is judged on its own: one more identity failure does not add to the first two.
+        let growing = rolls(["identity", "identity", "camera", "camera", "identity"])
+        #expect(try TakeIterationAssessmentV1.assess(rolls: growing, currentPromptRevisionID: "a", policy: policy).recommendation == .rerollAvailable)
+        #expect(TakeIterationAssessmentV1.excessRolls(rolls: growing, policy: policy).isEmpty)
+
+        let failed = rolls(["identity", "identity", "camera", "camera", "camera", "camera", "identity", "camera"])
+        let result = try TakeIterationAssessmentV1.assess(rolls: failed, currentPromptRevisionID: "a", policy: policy)
+        #expect(result.recommendation == .reviseOneVariable)
+        #expect(result.axis == "camera")
+        #expect(TakeIterationAssessmentV1.rollLimitReached(rolls: failed, promptRevisionID: "a", policy: policy))
+
+        let unreviewed: [TakeIterationRollV1] = Array(spread.prefix(3)) + [.init(eventID: "r-3", promptRevisionID: "a", reviewed: false, rejectedAxis: nil)]
+        #expect(TakeIterationAssessmentV1.rollLimitReached(rolls: unreviewed, promptRevisionID: "a", policy: policy))
     }
 }

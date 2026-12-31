@@ -11,7 +11,7 @@
     },
     {
       "path": "application-contracts.json",
-      "sha256": "9b5fa723ab651eec200f8c25ff3b3b016c84fd40b325e9a6047734a0c80c79b2"
+      "sha256": "05940a9570112673ff410b0c17b49e5a5d5ff3186a473cd525ccc8c79541793a"
     },
     {
       "path": "blueprint-bindings.md",
@@ -103,7 +103,7 @@
     },
     {
       "path": "coverage.md",
-      "sha256": "b72d32ab2f989f8103c8a43887a2e9c51e1d53c03dc2b2028fc370ebf4b6bde0"
+      "sha256": "c2c41d23fe7ff32ed20ef069c592f3814d8af665d6a7f4d091ab4cfa5adb32cc"
     },
     {
       "path": "formats/future-packs.spec.md",
@@ -215,7 +215,7 @@
     },
     {
       "path": "migration-3.6.spec.md",
-      "sha256": "55a4100f1d4f2cab1baf231e76e367397a76563ca6efe5fb7e31487ca2a46ecf"
+      "sha256": "27a8c7368a243814d65cf56e46c058f0e893fc430095ce5583e5a32c0887a28a"
     },
     {
       "path": "precedence.json",

@@ -36,7 +36,8 @@ enum ProductionWorkflowV2 {
 
     static func validate(_ contract: ResolvedPhaseContract) throws {
         let musicvideo = contract.manifest.contractID == HostWorkflowKey.musicvideoV2Contract
-        guard (musicvideo && contract.packID == "musicvideo")
+        guard (musicvideo && contract.packID == "musicvideo"
+                    && contract.projectSchema == HostWorkflowKey.musicvideoV2Schema)
                 || (!musicvideo && contract.manifest.contractID == "core.production.v2" && contract.packID == "core"),
               contract.order == (musicvideo ? musicvideoPhases : corePhases),
               Set(contract.manifest.postPipelineCapabilities)

@@ -211,6 +211,15 @@ struct FinishedPromptGateTests {
         #expect(review.refusals.map(\.code) == ["PROMPT_NOT_ENGLISH"])
     }
 
+    @Test(arguments: ["A few foxes wait under a willow in soft light.", "A  few foxes wait under a willow in soft light."])
+    func spacingNeverChangesTheVerdict(intent: String) {
+        let recipe = GenerationCompileRecipe(intent: intent, setting: "", lighting: "", style: "", preserveComposition: false, styleFingerprint: "")
+        let binding = PromptBinding(projectKey: "fixture", shotId: "none", shotFingerprint: "none")
+        let source = FinishedPromptGate.source(binding: binding, modality: .image, isStoryboardSketch: false, recipe: recipe)
+        let review = FinishedPromptGate.review("A few foxes wait under a willow in soft light.", modality: .image, modelID: Self.model, source: source)
+        #expect(review.refusals.contains { $0.code == "STILL_PROMPT_CHECK_4" })
+    }
+
     @Test func whatTheWordsDoNotSettleIsAReadingTaskAndNoRefusal() {
         for prompt in ["The king beside the easel from behind.", "Die Katze sitzt am Fenster.",
                        "A poster hangs on the wall. A second poster shows a red moon.", "Paint the fence behind the fox green."] {
@@ -303,6 +312,30 @@ struct FinishedPromptGateTests {
         #expect(!second.isError, "\(ToolHarness.textOf(second))")
         #expect(ToolHarness.textOf(second).contains("compileToken"))
         #expect(editor.agentService.pendingDialog == nil)
+    }
+
+    @Test func aTrimmedSourceIsBoundWithTheFrameRateItsFramesAreCountedIn() async throws {
+        let (root, editor) = try project()
+        defer { cleanup(root) }
+        let executor = makeExecutor(editor, pricing: Pricing(), phaseGates: false)
+        let file = root.appendingPathComponent("clip.mov")
+        try Data("clip".utf8).write(to: file)
+        editor.mediaAssets = [MediaAsset(id: "source", url: file, type: .video, name: "Clip", duration: 10)]
+        editor.timeline = Fixtures.timeline(fps: 25, tracks: [Fixtures.videoTrack(clips: [
+            Fixtures.clip(id: "clip", mediaRef: "source", start: 0, duration: 50, trimStart: 25)])])
+        func inputs() async throws -> CompileRequestInputsV1 {
+            let text = ToolHarness.textOf(await executor.execute(name: "compile_prompt", args: ["intent": "A wooden stage in soft side light.",
+                "model": Self.model, "shotId": "none", "sourceVideoMediaRef": "source", "sourceClipId": "clip"]))
+            let value = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any], "\(text)")
+            let token = try #require(value["compileToken"] as? String), prompt = try #require(value["compiledPrompt"] as? String)
+            return try #require(PromptCompiler.rememberedBinding(token: token, text: prompt, modelId: Self.model)?.requestInputs)
+        }
+        let compiled = try await inputs()
+        #expect(try await inputs() == compiled)
+        editor.timeline.fps = 30
+        let changed = try await inputs()
+        #expect(changed != compiled)
+        #expect(changed.references.map(\.startFrame) == compiled.references.map(\.startFrame))
     }
 
     // MARK: - Batches

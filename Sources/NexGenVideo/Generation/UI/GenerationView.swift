@@ -726,7 +726,7 @@ struct GenerationView: View {
             systemImage: "square.stack.3d.up.slash",
             fillsSpace: false
         ) {
-            Button("Open Providers…") {
+            Button("Open Providers…", systemImage: "arrow.right") {
                 SettingsWindowController.shared.show(tab: .providers)
             }
             .buttonStyle(.capsule(.prominent, size: .regular))

@@ -176,6 +176,7 @@ destination up front; the workflow must actively support that, not treat it as a
   - No de-escalation (that would reintroduce a guess with downside); a heavy phase simply has a high floor.
   - Dispatch via `claude -p --model <resolved> --<effort>` (stays on the subscription) or the API.
 - The router is a **Core service**; the plugin/engine contract declares each action's task class.
+- **Not in effect today:** a chat runs on its one chosen model, so the host offers no routing tool or data.
 
 ## 7. The plugin UI contract (Stufe 2)
 

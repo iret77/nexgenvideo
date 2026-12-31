@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from test_workspace_ui_v2_owner import owner_fixture
 
 from workspace_ui_acceptance import (
     ALL_CASES, main, run_scale,
@@ -284,12 +283,6 @@ class FilmReviewEvidenceTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.output = Path(self.directory.name)
 
-    def film_rows(self, scale=1.0):
-        return owner_fixture(self.output, scale)
-
-    def write_film_images(self):
-        owner_fixture(self.output)
-
     def film_section_launch(self, calls, code=0, start=True):
         """One app process per film section; each reports its section result and completes."""
         def launch(command, **kwargs):
@@ -361,21 +354,22 @@ class FilmReviewEvidenceTests(unittest.TestCase):
 
     def test_default_scope_keeps_every_case_and_requires_non_film_evidence(self):
         from workspace_native_case import validate_processes
-        rows = self.film_rows()
-        called = []
+        rows = [{"event": "production-v2-section", "scale": 1.0}]
+        called, sections = [], []
         envelopes = {}
         def case_output(case):
             starts = [{"event": "started", "case": case, "scale": 1.0, "restorationIgnored": True}
                       for _ in range(3 if case == "generationrecovery" else 2 if case == "exportrecovery" else 1)]
             completions = [{"event": "completed", "case": case, "scale": 1.0}
                            for _ in range(3 if case == "generationrecovery" else 1)]
-            events = starts + copy.deepcopy(rows[:-1]) + completions
+            events = starts + copy.deepcopy(rows) + completions
             self.assertTrue(validate_processes(case, events, 1.0))
             envelopes[case] = events
             return "\n".join(map(json.dumps, events))
         def launch(command, **kwargs):
             case = kwargs["env"]["NGV_WORKSPACE_UI_CASE"]
             called.append(case)
+            sections.append((case, kwargs["env"].get("NGV_WORKSPACE_UI_SECTION")))
             return SimpleNamespace(returncode=0, stdout=case_output(case))
         def recovery(case):
             def run(*args):
@@ -389,6 +383,7 @@ class FilmReviewEvidenceTests(unittest.TestCase):
         from workspace_ui_sections import SECTIONS
         # A migrated case starts once per section.
         self.assertEqual(called, [case for case in ALL_CASES if case != "embeddedtools" for _ in SECTIONS.get(case, (None,))])
+        self.assertEqual({pair for pair in sections if pair[1]}, {(case, name) for case, names in SECTIONS.items() for name in names})
         self.assertEqual(set(envelopes), set(ALL_CASES) - {"embeddedtools"})
         self.assertEqual(result["scope"], "all")
         self.assertFalse(result["completed"])

@@ -66,6 +66,13 @@ struct FrameObservationReceiptTests {
             note: receipt.transmittedImageSHA256)
         try saveFrameAudit(audit, dataRoot: root)
         let approved = try ProductionPlanFramesV1.requireApprovableFrame(shotID: "shot-1", role: "start", path: path, style: style, dataRoot: root)
+        let receiptFile = root.appendingPathComponent("frames/observations/" + receipt.id + ".json"), receiptBytes = try Data(contentsOf: receiptFile)
+        try ProductionPlanFramesV1.requireApprovableFrame(shotID: "shot-1", role: "start", path: path, style: nil, dataRoot: root)
+        try FileManager.default.removeItem(at: receiptFile)
+        #expect(throws: (any Error).self) {
+            try ProductionPlanFramesV1.requireApprovableFrame(shotID: "shot-1", role: "start", path: path, style: nil, dataRoot: root)
+        }
+        try receiptBytes.write(to: receiptFile)
         #expect(approved.renderSha256 == hash)
         try FrameRasterizer.savePNG(FrameRasterizerTests.solidColorImage(), to: root.appendingPathComponent("frames/other.png"))
         audit.renderPath = "frames/other.png"
@@ -77,5 +84,39 @@ struct FrameObservationReceiptTests {
         #expect(throws: GateBlocked.self) {
             try ProductionPlanFramesV1.requireApprovableFrame(shotID: "shot-1", role: "start", path: "frames/other.png", style: style, dataRoot: root)
         }
+    }
+
+    @Test("a frame counts as recorded only with the host's proof of exactly its bytes")
+    func frameProvenance() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("provenance-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        let root = try ProjectScaffold.initProject(home: home, name: "review")
+        let path = "frames/shot-1-start.png", hash = String(repeating: "a", count: 64), other = String(repeating: "b", count: 64)
+        let shot = ShotFrames(shotId: "shot-1", keyframeStrategy: "start", frames: [
+            FrameEntry(role: "start", path: path, prompt: "", runwayModel: "fixture", providerPrompt: "A chair.", multiRefHints: []),
+        ])
+        let manifest = FramesManifest(project: "review", generated: "2026-12-30", shots: [shot])
+        try JSONArtifactStore(dataRoot: root).save(manifest, to: PipelineLayout.framesManifestFile)
+        func publish(sha256: String) throws {
+            let proof = RenderShotProvenanceProofV1(project: manifest.project, phase: "frames", shotID: "shot-1",
+                renderEntry: RenderEntry(shotId: "shot-1", phase: "frames", status: .rendered, output: path, updatedAt: "2026-12-30"),
+                renderProofEntry: nil, routingProofEntry: nil, frames: shot, lastFrame: nil, outputs: [.init(path: path, sha256: sha256)])
+            let data = try JSONEncoder().encode(proof), digest = FileDigest.sha256(of: data)
+            let proofPath = RenderShotProvenanceProofV1.artifactPath(phase: "frames", shotID: "shot-1", sha256: digest)
+            let publication = RenderShotProvenancePublicationV1(transactionID: UUID().uuidString.lowercased(), project: manifest.project,
+                phase: "frames", proofs: ["shot-1": .init(path: proofPath, sha256: digest)])
+            for (file, bytes) in [(proofPath, data), (RenderShotProvenancePublicationV1.artifactPath(phase: "frames"),
+                                                      try JSONEncoder().encode(publication))] {
+                let url = root.appendingPathComponent(file)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try bytes.write(to: url)
+            }
+        }
+        func check() throws { try ProductionPlanFramesV1.requireProvenance(shotID: "shot-1", path: path, sha256: hash, dataRoot: root) }
+        #expect(throws: (any Error).self) { try check() }
+        try publish(sha256: other)
+        #expect(throws: ProductionPlanningError.invalid("frames.provenanceImage")) { try check() }
+        try publish(sha256: hash)
+        try check()
     }
 }

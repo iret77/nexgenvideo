@@ -120,6 +120,7 @@ struct ProjectModelPreferencesSection: View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
             Text(row.task.sectionTitle)
                 .interfaceFont(size: AppTheme.Typography.ui)
+                .reviewAcceptanceProbe("project.settings.preferredModel.title." + row.task.rawValue, text: row.task.sectionTitle)
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
             Menu {
                 ForEach(row.choices) { choice in

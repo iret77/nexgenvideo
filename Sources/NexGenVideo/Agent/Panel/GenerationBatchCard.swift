@@ -116,10 +116,22 @@ struct GenerationBatchCard: View {
         }
     }
 
+    /// A long description must not push the row out of the dock; its details show all of it.
+    static func purposeLines(isExpanded: Bool) -> Int? { isExpanded ? nil : 2 }
+
     /// The compact card drops its request rows, so model, provider and cost stay in its one subtitle line.
     static func compactSubtitle(_ projection: GenerationBatchReviewProjection, totalEUR: Double?) -> String {
         let cost = totalEUR.map { "Estimated total: " + GenerationPackageReviewView.euro($0) } ?? "Cost unknown · Provider charges apply"
         return [routeSummary(projection), cost].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// One line for all requests without a price; the compact card's subtitle already says when none has one.
+    static func unknownCostLine(_ projection: GenerationBatchReviewProjection, compact: Bool) -> String? {
+        let unknown = projection.unknownPriceCount
+        guard unknown > 0, !(compact && unknown == projection.itemCount) else { return nil }
+        let count = unknown == projection.itemCount ? String(localized: "Cost unknown.")
+            : String(localized: "Cost unknown for \(unknown) of \(projection.itemCount) requests.")
+        return count + " " + String(localized: "Provider charges apply. The cost is recorded only if the provider reports it.")
     }
 
     private static func routeSummary(_ projection: GenerationBatchReviewProjection) -> String? {
@@ -152,9 +164,9 @@ struct GenerationBatchCard: View {
         if compact {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                 decisionMessages
-                ViewThatFits(in: .vertical) {
-                    requestRows(batch: batch, projection: projection, controls: controls, limit: 1)
-                    AppTheme.Background.clearColor.frame(height: AppTheme.Spacing.none)
+                // As many requests as fit; the button of the card shows all of them.
+                GenerationBatchFittingRows(count: projection.itemCount) { limit in
+                    requestRows(batch: batch, projection: projection, controls: controls, limit: limit)
                 }
             }.clipped()
         } else {
@@ -172,15 +184,15 @@ struct GenerationBatchCard: View {
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                if batch.totalEUR == nil {
-                    Text("Provider charges apply. The cost is recorded only if the provider reports it.")
+                if let cost = Self.unknownCostLine(projection, compact: limit != nil) {
+                    Text(cost)
                         .interfaceFont(size: AppTheme.FontSize.xxs)
                         .foregroundStyle(AppTheme.Text.secondaryColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                ForEach(Array(projection.sections.prefix(limit ?? projection.sections.count))) { section in
+                ForEach(projection.leading(limit ?? projection.itemCount), id: \.section.id) { section, items in
                     Section {
-                        ForEach(Array(section.items.prefix(limit ?? section.items.count))) { item in
+                        ForEach(items) { item in
                             if let source = batch.payload.items.first(where: { $0.id == item.id }) {
                                 GenerationBatchItemRow(
                                     item: item,
@@ -192,6 +204,7 @@ struct GenerationBatchCard: View {
                                     isRecovering: editor.generationBatchCoordinator.recoveringItemIDs.contains(item.id),
                                     routeOptions: editor.generationBatchCoordinator.routeOptions(itemID: item.id, editor: editor),
                                     canEdit: controls.canEdit,
+                                    inlinesReferences: limit != nil,
                                     runtimeEvidenceEnabled: runtimeEvidenceEnabled,
                                     focusedRemoveItemID: $focusedRemoveItemID,
                                     focusedDetailsItemID: $focusedDetailsItemID,
@@ -252,7 +265,7 @@ struct GenerationBatchCard: View {
                 canApprove: controls.canApprove || controls.canApproveWithoutEstimate,
                 canEdit: controls.canEdit,
                 onApprove: {
-                    if let phase = batch.resultSurfacePhase { editor.revealReviewSurface(for: phase) }
+                    editor.revealPendingGenerationResult()
                     Task {
                         await coordinator.approve(editor: editor, expectedBatchID: batch.id,
                             approval: batch.totalEUR == nil ? .acceptUnknownPrices : .verifiedPrices)
@@ -260,7 +273,7 @@ struct GenerationBatchCard: View {
                 },
                 onDecline: { coordinator.decline(editor: editor) },
                 onApprovePhase: {
-                    if let phase = batch.resultSurfacePhase { editor.revealReviewSurface(for: phase) }
+                    editor.revealPendingGenerationResult()
                     Task { await coordinator.approveForPhase(editor: editor, expectedBatchID: batch.id) }
                 },
                 onRevise: { coordinator.requestRevision(editor: editor) },
@@ -385,6 +398,23 @@ struct GenerationBatchCard: View {
     }
 }
 
+/// The most rows its height holds, or none; it never scrolls inside the dock.
+struct GenerationBatchFittingRows<Rows: View>: View {
+    let count: Int
+    @ViewBuilder let rows: (_ limit: Int) -> Rows
+
+    /// The dock never holds more; every candidate is a complete set of rows, so their number stays bounded.
+    static var most: Int { 6 }
+    static func candidates(count: Int) -> [Int] { Array((1...max(1, min(count, most))).reversed()) }
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            ForEach(Self.candidates(count: count), id: \.self) { rows($0) }
+            AppTheme.Background.clearColor.frame(height: AppTheme.Spacing.none)
+        }
+    }
+}
+
 private struct GenerationBatchItemRow: View {
     @Environment(\.interfaceScale) private var interfaceScale
 
@@ -397,6 +427,8 @@ private struct GenerationBatchItemRow: View {
     let isRecovering: Bool
     let routeOptions: [SpendOption]
     let canEdit: Bool
+    /// The dock keeps the pictures beside the title while the row is wide enough.
+    let inlinesReferences: Bool
     let runtimeEvidenceEnabled: Bool
     let focusedRemoveItemID: FocusState<String?>.Binding
     let focusedDetailsItemID: FocusState<String?>.Binding
@@ -408,38 +440,43 @@ private struct GenerationBatchItemRow: View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             AppDivider()
             ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
-                    numberBadge
-                    purposeBlock
-                        .frame(
-                            minWidth: AppTheme.ComponentSize.generationBatchPurposeMinWidth * interfaceScale,
-                            maxWidth: .infinity,
-                            alignment: .leading
-                        )
-                    price
-                }
-                HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
-                    numberBadge
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                if inlinesReferences, item.referenceCount > 0 {
+                    HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
+                        numberBadge
                         purposeBlock
-                        price.frame(maxWidth: .infinity, alignment: .trailing)
+                            .frame(
+                                minWidth: AppTheme.ComponentSize.generationBatchPurposeMinWidth * interfaceScale,
+                                idealWidth: AppTheme.ComponentSize.generationBatchPurposeMinWidth * interfaceScale,
+                                maxWidth: .infinity,
+                                alignment: .leading
+                            )
+                        references.fixedSize()
+                        price
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
-            }
-            if item.referenceCount > 0 {
-                HStack(alignment: .bottom, spacing: AppTheme.Spacing.xs) {
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
-                        Text("Input")
-                            .interfaceFont(size: AppTheme.FontSize.xxs, weight: AppTheme.FontWeight.medium)
-                            .foregroundStyle(AppTheme.Text.secondaryColor)
-                        GenerationReferenceThumbnails(package: package, style: .compact, limit: compactReferenceLimit)
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                    HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
+                        numberBadge
+                        purposeBlock
+                            .frame(
+                                minWidth: AppTheme.ComponentSize.generationBatchPurposeMinWidth * interfaceScale,
+                                maxWidth: .infinity,
+                                alignment: .leading
+                            )
+                        price
                     }
-                    if item.referenceCount > compactReferenceLimit {
-                        Text("+\(item.referenceCount - compactReferenceLimit)")
-                            .interfaceFont(size: AppTheme.FontSize.xxs, weight: AppTheme.FontWeight.medium)
-                            .foregroundStyle(AppTheme.Text.mutedColor)
+                    if item.referenceCount > 0 { references }
+                }
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
+                    HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
+                        numberBadge
+                        VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                            purposeBlock
+                            price.frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                    if item.referenceCount > 0 { references }
                 }
             }
             WrapLayout(spacing: AppTheme.Spacing.sm) {
@@ -501,6 +538,22 @@ private struct GenerationBatchItemRow: View {
 
     private var compactReferenceLimit: Int { 3 }
 
+    private var references: some View {
+        HStack(alignment: .bottom, spacing: AppTheme.Spacing.xs) {
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                Text("Input")
+                    .interfaceFont(size: AppTheme.FontSize.xxs, weight: AppTheme.FontWeight.medium)
+                    .foregroundStyle(AppTheme.Text.secondaryColor)
+                GenerationReferenceThumbnails(package: package, style: .compact, limit: compactReferenceLimit)
+            }
+            if item.referenceCount > compactReferenceLimit {
+                Text("+\(item.referenceCount - compactReferenceLimit)")
+                    .interfaceFont(size: AppTheme.FontSize.xxs, weight: AppTheme.FontWeight.medium)
+                    .foregroundStyle(AppTheme.Text.mutedColor)
+            }
+        }
+    }
+
     private var numberBadge: some View {
         Text("\(item.manifestIndex + 1)")
             .interfaceFont(size: AppTheme.FontSize.xxs, weight: AppTheme.FontWeight.semibold)
@@ -517,11 +570,14 @@ private struct GenerationBatchItemRow: View {
             Text(item.purpose)
                 .interfaceFont(size: AppTheme.FontSize.xs, weight: AppTheme.FontWeight.medium)
                 .foregroundStyle(AppTheme.Text.primaryColor)
+                .lineLimit(GenerationBatchCard.purposeLines(isExpanded: isExpanded))
                 .fixedSize(horizontal: false, vertical: true)
+                .help(isExpanded ? "" : item.purpose)
             if !isExpanded, let retake = item.retakeLine {
                 Text(retake)
                     .interfaceFont(size: AppTheme.FontSize.xxs)
                     .foregroundStyle(AppTheme.Text.secondaryColor)
+                    .lineLimit(GenerationBatchCard.purposeLines(isExpanded: false))
                     .fixedSize(horizontal: false, vertical: true)
             }
             if let summary {
@@ -533,12 +589,15 @@ private struct GenerationBatchItemRow: View {
         }
     }
 
-    private var price: some View {
-        Text(priceLabel)
-            .interfaceFont(size: AppTheme.FontSize.xxs, weight: AppTheme.FontWeight.semibold)
-            .foregroundStyle(item.priceEUR == nil ? AppTheme.Text.secondaryColor : AppTheme.Text.primaryColor)
-            .multilineTextAlignment(.trailing)
-            .fixedSize(horizontal: true, vertical: false)
+    // Requests without a price are named once above the list.
+    @ViewBuilder private var price: some View {
+        if let euro = item.priceEUR {
+            Text(GenerationPackageReviewView.euro(euro))
+                .interfaceFont(size: AppTheme.FontSize.xxs, weight: AppTheme.FontWeight.semibold)
+                .foregroundStyle(AppTheme.Text.primaryColor)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: true, vertical: false)
+        }
     }
 
     private var summary: String? {
@@ -551,10 +610,6 @@ private struct GenerationBatchItemRow: View {
             showsRoute ? item.routeLabel : nil,
         ].compactMap { $0 }
         return values.isEmpty ? nil : values.joined(separator: " · ")
-    }
-
-    private var priceLabel: String {
-        item.priceEUR.map(GenerationPackageReviewView.euro) ?? String(localized: "Cost unknown")
     }
 
     private var removeButton: some View {

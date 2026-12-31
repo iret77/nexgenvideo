@@ -123,12 +123,13 @@ enum OwnerFlowData {
     static func prepare(_ step: Step, state: inout State, context: Context) async throws {
         switch step {
         case .storyboard:
-            let board = try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: context)
+            let board = try await writeStoryboard(in: context, variant: state.variant)
             let second = try secondMoment(board)
             _ = try await PipelineStoryboardEditor.apply(.insertMoment(shotID: second.shotID, offsetTicks: second.offsetTicks,
                 intent: second.intent), expectedFingerprint: board.fingerprint, editor: context.editor)
             // Natively the generated shot's sketches come from the later sketch pass; without a provider they are attached here.
             try await attachSketches(in: context, skippingFirstShot: state.sketchesGeneratedShotNatively && state.variant.generatesFirstShot)
+            try requireMomentRows(dataRoot: context.dataRoot, variant: state.variant)
         case .shotPlanning:
             _ = try await writeShotPlanning(in: context, variant: state.variant)
             try await assignImportedSources(state.sourceVideo, in: context, skippingFirstShot: state.variant.generatesFirstShot)
@@ -169,6 +170,24 @@ enum OwnerFlowData {
 
     // MARK: - Storyboard
 
+    /// The moments of the generated shot show the same performer its Shot Planning row names.
+    static func writeStoryboard(in context: Context, variant: Variant) async throws -> StoryboardBundleSnapshot {
+        try await ProductionPlanningAcceptanceFixture.writeStoryboard(in: context, shows: { shown(shot: $0, variant: variant) })
+    }
+
+    /// Every moment, also one added natively, keeps the row of its shot.
+    static func requireMomentRows(dataRoot: URL, variant: Variant) throws {
+        let timing = try PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false).timing
+        guard let rows = try PipelineContinuityStore.storyboardRows(timing, dataRoot: dataRoot) else {
+            throw GateBlocked("The Storyboard has no moment rows.")
+        }
+        for (index, shot) in timing.shots.enumerated() {
+            for moment in shot.moments where rows.first(where: { $0.targetID == moment.id })?.shows != shown(shot: index, variant: variant) {
+                throw GateBlocked("The row of \(moment.id) in shot \(index + 1) does not show what its shot shows.")
+            }
+        }
+    }
+
     /// The first shot's second sketch moment, halfway through it on a frame boundary.
     static func secondMoment(_ board: StoryboardBundleSnapshot) throws -> (shotID: String, offsetTicks: Int64, intent: String) {
         guard let first = board.timing.shots.first, first.durationTicks > 1 else { throw GateBlocked("Storyboard has no usable shot.") }
@@ -197,11 +216,12 @@ enum OwnerFlowData {
     // MARK: - Shot Planning
 
     /// The first shot of a generating flow shows the typed performer its Shot List places; nothing else recurs.
+    static func shown(shot index: Int, variant: Variant) -> [ContinuityRowV1.Appearance] {
+        variant.generatesFirstShot && index == 0 ? [.init(kind: .character, entityID: ProductionBibleEntityAcceptance.performerID)] : []
+    }
+
     static func continuity(_ shots: [ShotPlanningDraftV1.ShotIntent], variant: Variant) -> [ContinuityRowV1] {
-        shots.enumerated().map { index, shot in
-            .init(targetID: shot.shotID, shows: variant.generatesFirstShot && index == 0
-                ? [.init(kind: .character, entityID: ProductionBibleEntityAcceptance.performerID)] : [])
-        }
+        shots.enumerated().map { index, shot in .init(targetID: shot.shotID, shows: shown(shot: index, variant: variant)) }
     }
 
     @discardableResult

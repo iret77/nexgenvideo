@@ -32,7 +32,7 @@ public enum SchemaVersions {
         public let schemaField: String
         /// Version string from the project file, or nil if the file is missing.
         public let projectVersion: String?
-        /// What the skill writes today.
+        /// What this app writes today.
         public let skillCurrent: String
         public let status: Status
         public let message: String
@@ -48,30 +48,28 @@ public enum SchemaVersions {
         guard let info = matrix[schemaKey] else {
             // Not reachable from `checkProjectVersions` (keys are fixed), but
             // keep a safe fallback for direct callers.
-            return (.unknown, "unknown schema key \(schemaKey)")
+            return (.unknown, "This file type is not known to this version of NexGenVideo.")
         }
         let current = info.current
         guard let projectVersion else {
-            return (.missing, "File fehlt — Skill schreibt '\(current)'.")
+            return (.missing, "The file does not exist yet. NexGenVideo writes it as '\(current)'.")
         }
         if projectVersion == current {
-            return (.match, "OK — beide auf '\(current)'.")
+            return (.match, "The file uses the current format '\(current)'.")
         }
         let p = parseVersion(projectVersion)
         let c = parseVersion(current)
         if let p, let c, p > c {
             return (
                 .ahead,
-                "Projekt auf '\(projectVersion)', Skill kennt nur bis '\(current)'. "
-                    + "Skill ist veraltet — HART STOP. "
-                    + "Aktualisiere den Skill (`git pull` im Skill-Repo) und lies "
-                    + "CLAUDE.md neu, bevor Du an diesem Projekt weiterarbeitest."
+                "The file uses format '\(projectVersion)', but this version of NexGenVideo reads up to '\(current)'. "
+                    + "Update NexGenVideo, then open the project again."
             )
         }
         return (
             .unknown,
-            "Projekt deklariert '\(projectVersion)', aber die Engine liest nur '\(current)'. "
-                + "Manuelle Klärung nötig."
+            "The file states format '\(projectVersion)', but NexGenVideo reads '\(current)'. "
+                + "Restore the file from an earlier copy of the project or write it again."
         )
     }
 
@@ -130,7 +128,7 @@ public enum SchemaVersions {
         }
     }
 
-    /// At least one artifact declares a version the skill doesn't know —
+    /// At least one artifact declares a version this app doesn't know —
     /// phase code should hard-stop.
     public static func anyAhead(_ findings: [Finding]) -> Bool {
         findings.contains { $0.status == .ahead }

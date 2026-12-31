@@ -106,13 +106,18 @@ enum PipelineContinuityStore {
         return allDeficits(scope, context: current)
     }
 
-    /// Bible approval: the Bible holds every entity, state, state sheet and holder the approved rows name.
+    /// Bible approval: the Bible holds every entity, state, state sheet and holder the approved rows name, and the initial
+    /// state of every prop with declared states.
     static func requireBibleCoverage(dataRoot: URL) throws {
         let board = try PlanningWriterIO.storyboard(dataRoot: dataRoot, requireVisuals: false)
         let context = try context(board: board, dataRoot: dataRoot)
         var found: [ContinuityDeficitV1] = []
         if context.moments != nil { found += allDeficits(.storyboard, context: context) }
         if context.shots != nil { found += allDeficits(.shotPlanning, context: context) }
+        let named = found
+        found += ContinuityLedgerValidatorV1.initialStateDeficits(canon: context.canon).filter { item in
+            !named.contains { $0.detail.hasSuffix(item.detail) }
+        }
         try refuse(found)
     }
 

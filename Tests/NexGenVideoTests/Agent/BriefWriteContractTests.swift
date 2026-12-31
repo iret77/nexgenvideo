@@ -141,6 +141,23 @@ struct BriefWriteContractTests {
         #expect(ModelRouteProtection.projectModelIDs(dataRoot: root, models: catalog.image).contains("runway/gen4_image_turbo"))
     }
 
+    @Test("A blank second model name beside a listed model counts as absent; a real one is refused")
+    func blankOtherFrameModel() async throws {
+        let (h, root, cleanup) = try scaffold()
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
+        var args = validArgs(dataRoot: root)
+        args["frame_image_model"] = FrameImageModel.falNanoBanana.rawValue
+        args["frame_image_model_other"] = "gen4_image_turbo"
+        let refused = await h.runRaw("write_brief", args: args)
+        #expect(refused.isError && ToolHarness.textOf(refused).contains("Nothing was written."))
+        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent(PipelineLayout.briefFile).path))
+        args["frame_image_model_other"] = " "
+        args["bible_image_model_other"] = ""
+        _ = try await h.runOK("write_brief", args: args)
+        let stored = try YAMLArtifactStore(dataRoot: root).load(Brief.self, at: PipelineLayout.briefFile)
+        #expect(stored.frameImageModel == .falNanoBanana && stored.frameImageModelOther == nil)
+    }
+
     @Test("An other Bible choice keeps its own catalog ID through save, reread and a later rewrite")
     func catalogBibleModel() async throws {
         let catalog = ModelCatalog()
@@ -180,7 +197,24 @@ struct BriefWriteContractTests {
 
         args["bible_image_model"] = nil
         let stray = await h.runRaw("write_brief", args: args)
-        #expect(stray.isError && ToolHarness.textOf(stray).contains("Omit bible_image_model_other"))
+        #expect(stray.isError && ToolHarness.textOf(stray).contains("bible_image_model_other needs bible_image_model 'other'"))
+    }
+
+    @Test("a pattern change keeps the image model the user named", arguments: [true, false])
+    func patternChangeKeepsTheNamedImageModel(named: Bool) async throws {
+        let (h, root, cleanup) = try scaffold()
+        defer { h.editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: cleanup) }
+        var args = validArgs(dataRoot: root)
+        args["frame_image_model"] = named ? FrameImageModel.googleGemini3Pro.rawValue : nil
+        _ = try await h.runOK("write_brief", args: args)
+        #expect(PipelineStoryboardSketchModel.briefNamesModel(dataRoot: root) == named)
+
+        var brief = try YAMLArtifactStore(dataRoot: root).load(Brief.self, at: PipelineLayout.briefFile)
+        brief.directorPattern = "another-pattern"
+        try PipelineStoryboardSketchModel.keepingBriefChoice(dataRoot: root) {
+            try PipelineBriefArtifactWriter.write(brief, dataRoot: root, replacingNativePatternChoice: true)
+        }
+        #expect(PipelineStoryboardSketchModel.briefNamesModel(dataRoot: root) == named)
     }
 
     @Test("a successful writer records draft then exact persisted host state")

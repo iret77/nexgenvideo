@@ -128,7 +128,6 @@
       .AgentLastResultEyebrow { grid-row: 1; grid-column: 1 / -1; margin: 0; }
     }
     .AgentPanelViewFooter { flex: none; display: grid; gap: 6px; justify-items: start; padding: 4px 12px 12px; }
-    .GenerationBatchProgressView { padding-inline: 6px; font-size: var(--ui); }
     .AgentPhaseRunCard { gap: 14px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
     .AgentPhaseRunCardHeader { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
     .AgentPhaseRunCardIdentity { display: flex; align-items: center; gap: 10px; }
@@ -388,7 +387,8 @@ Activity shows current work, the pending action and earlier messages. (E)</p>
 <ul>
 <li>Opens on click, or with Space on the selected thumbnail. Esc or “Back to &lt;Phase&gt;” returns to the grid at the same scroll position.</li>
 <li>Fit initially. Reuse <code>ProjectReferenceImageView</code> for loading and fitting, <code>PreviewCanvasNavigation</code> for wheel pan and zoom, and the pinch gesture and Fit action from <code>ToolResultImagePreview</code>. Keep drag-to-pan. ⌘0 restores fit (zoom factor 1.0). For ⌘1, compute the factor from the source pixel dimensions, fitted image size in points and display backing scale so one source pixel covers one screen pixel.</li>
-<li>Use secondary <code>CapsuleButtonStyle</code> buttons for Back, Previous and Next. The arrow keys follow the phase grid order. Ordinary title and metadata text identify the object, view and position (“Claude Mouse · side”, “2 of 4”).</li>
+<li>Use secondary <code>CapsuleButtonStyle</code> buttons for Back, Previous and Next. Back stands in the same row as the other controls and wraps with them; in a narrow pane the title moves below the controls, and VoiceOver still reads it first. The arrow keys follow the phase grid order. Ordinary title and metadata text identify the object, view and position (“Claude Mouse · side”, “2 of 4”).</li>
+<li>While the viewer is open over a question about generated images, the dock takes at most 35 % of the pane (<code>AppTheme.Layout.productionDockImageViewerFraction</code>), so the image keeps the larger part. It returns to its height with Back.</li>
 <li>“Compare views” lays out the object’s existing labelled <code>SheetThumbnailView</code> views side by side at the same image height.</li>
 <li>The inspector follows the shown image's object, as it does today.</li>
 <li>Reuse the “Use as remix source” <code>Toggle</code> from <code>ProductionFrameCandidatesView</code> separately from opening the thumbnail. Two selected sources enable Remix.</li>
@@ -483,7 +483,7 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
 <tr><td>Open points block from the shown version's review report; shared document view for prose; Treatment text and review report read separately; time chips only with a proven section match.</td><td><code>MarkdownText</code>, <code>AgentBlocksView</code> key-value rows, <code>InspectorSection</code> and <code>ValueChip</code>; <code>StoryPanelView.treatmentBody</code> (447–461); <code>NativeCockpitReader.treatmentJSON</code> (414) stops appending <code>reviewMarkdown</code>; <code>TreatmentCausalityV2</code>, <code>PipelineTreatmentWriterV2</code> (63).</td></tr>
 <tr><td>Brief display names in the existing fields and menus, stored values unchanged; one “Notes” heading.</td><td><code>StoryPanelView</code> (226, 318), <code>BriefPresentation.choice</code> (21–29), <code>briefGroups</code>.</td></tr>
 <tr><td>AI activity per “AI activity panel”: Now block with task line, history from the ordered projection, Earlier, problems as single lines, “Go to decision” only off screen.</td><td><code>AgentPanelView</code> (297, 673, 1154), <code>AgentActivityCards.swift</code> (273–447), <code>AgentResultSummaryView.swift</code> (~97), <code>AgentTranscriptProjection.swift</code> (46/57, 138, 465), task titles (EditorViewModel.swift:1003/1553, AgentService.swift:3295).</td></tr>
-<tr><td>One run state for the current step in both views; rejected calls keep their result; “retried” only with a matching second attempt.</td><td><code>PhaseWorkActivity.resolve</code> (ProductionWorkState.swift:87–104), <code>toolCompletionLabel</code> (AgentActivityProgressView.swift:15–18), <code>ToolExecutor</code> (650).</td></tr>
+<tr><td>One run state for the current step in both views; rejected calls keep their result; “retried” only with a matching second attempt.</td><td><code>PhaseWorkActivity.resolve</code> (ProductionWorkState.swift:87–104), <code>AgentActivityEvent.shownStep</code> (AgentActivityProgressView.swift), <code>ToolExecutor</code> (650).</td></tr>
 <tr><td>Image viewer, model choice, Decisions and Diagnostics tabs per their sections.</td><td>See “Inspecting images”, “Choosing a model”, “Decisions tab” and “Diagnostics tab”.</td></tr>
 </table>
 <p>Object-level tasks that stage work in AI activity (“Revise requirements…”, “Clarify Pattern Fit”, “Revise Selection…”) stay where they are; they only adopt “Sending is decided per action”.</p>
@@ -675,7 +675,7 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
             <div class="DecisionBarActions">
               <button type="button" class="CapsuleButtonStyle">Later</button>
               <button type="button" class="CapsuleButtonStyle">Request changes…</button>
-              <button type="button" class="CapsuleButtonStyle" data-variant="prominent">✓ Approve</button>
+              <button type="button" class="CapsuleButtonStyle" data-variant="prominent">Approve Treatment</button>
             </div>
           </div>
         </div>
@@ -1331,14 +1331,6 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
             <span>New tasks wait until the agent finishes.</span>
           </div>
         </div>
-        <div class="GenerationBatchProgressView">
-          <details class="DisclosureSection">
-            <summary>Generation batches</summary>
-            <div class="DisclosureSectionContent">
-              <span>1 of 1 complete</span>
-            </div>
-          </details>
-        </div>
       </aside>
     </div>
     <div class="PanelHostingController">
@@ -1439,7 +1431,7 @@ Diagnostics; the task model and reply target in AI activity. Reply drafting uses
       </aside>
     </div>
   </div>
-  <figcaption class="caption">E · Activity in two projects, each in a 300 pt <code>PanelHostingController</code>. <code>ProductionInspectorView</code> hosts <code>AgentPanelView</code> (AI activity header, More, Close and divider) and <code>AgentActivityTabBar</code>. The first shows <code>AgentLiveStatusView</code> (agent task and Stop task), <code>AgentLiveStatusDetailView</code> (planning event) and <code>AgentActivityHint</code> (task scope). <code>AgentActivityProgressView</code> owns elapsed time, events and the Show activity <code>DisclosureSection</code>. Under <code>InspectorSectionLabel</code> Earlier, <code>AgentResultSummaryView</code> precedes the newest <code>AgentLastResultCard</code>. Their badges and facts use <code>AgentResultOutcomeBadge</code> and <code>AgentResultFactRow</code>. Full message opens separate prose. The <code>AgentPanelView</code> footer with <code>CapsuleButtonStyle</code>, <code>ActionMenuLabel</code> and <code>AgentActivityHint</code> binds Reply to the named message and opens <code>AgentInputBox</code> for that draft. <code>GenerationBatchProgressView</code> discloses this project’s batch history. The second project has a counted host run and a streaming agent. <code>AgentPhaseRunCard</code> supplies the phase tile, Running indicator, Stop agent, <code>AgentStageStepper</code>, stage text and both hints. <code>AgentActivityProgressView</code> keeps its stale-response warning visible above the closed disclosure.</figcaption>
+  <figcaption class="caption">E · Activity in two projects, each in a 300 pt <code>PanelHostingController</code>. <code>ProductionInspectorView</code> hosts <code>AgentPanelView</code> (AI activity header, More, Close and divider) and <code>AgentActivityTabBar</code>. The first shows <code>AgentLiveStatusView</code> (agent task and Stop task), <code>AgentLiveStatusDetailView</code> (planning event) and <code>AgentActivityHint</code> (task scope). <code>AgentActivityProgressView</code> owns elapsed time, events and the Show activity <code>DisclosureSection</code>. Under <code>InspectorSectionLabel</code> Earlier, <code>AgentResultSummaryView</code> precedes the newest <code>AgentLastResultCard</code>. Their badges and facts use <code>AgentResultOutcomeBadge</code> and <code>AgentResultFactRow</code>. Full message opens separate prose. The <code>AgentPanelView</code> footer with <code>CapsuleButtonStyle</code>, <code>ActionMenuLabel</code> and <code>AgentActivityHint</code> binds Reply to the named message and opens <code>AgentInputBox</code> for that draft. The second project has a counted host run and a streaming agent. <code>AgentPhaseRunCard</code> supplies the phase tile, Running indicator, Stop agent, <code>AgentStageStepper</code>, stage text and both hints. <code>AgentActivityProgressView</code> keeps its stale-response warning visible above the closed disclosure.</figcaption>
 </figure>
 <figure data-mock="F">
   <div class="PanelHostingController ap">

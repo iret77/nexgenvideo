@@ -133,6 +133,10 @@ public struct VideoPromptProjectionV1: Sendable, Equatable {
 /// reason, and it never invents a camera: a shot without an approved camera is blocked before compile.
 public enum VideoPromptCameraDutyV1 {
     public static func requiresCameraLine(dialect: VideoPromptDialectV1) -> Bool {
-        dialect.id.lowercased().hasPrefix("veo")
+        requiresCameraLine(dialectID: dialect.id)
+    }
+
+    public static func requiresCameraLine(dialectID: String) -> Bool {
+        dialectID.lowercased().hasPrefix("veo")
     }
 }

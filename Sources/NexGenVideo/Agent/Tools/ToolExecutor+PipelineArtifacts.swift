@@ -256,6 +256,12 @@ extension ToolExecutor {
                 throw ToolError("lighting_anchor must be the path copy_project_file returned for an image staged in "
                     + "production_design/lighting/: '\(design.lightingAnchor)'.")
             }
+            // The lookup also accepts the project folder, where no staged image ever lands.
+            guard (try? ProjectLocalFile.resolve(design.lightingAnchor, dataRoot: root))?.path
+                == root.appendingPathComponent(design.lightingAnchor).standardizedFileURL.path else {
+                throw ToolError("lighting_anchor '\(design.lightingAnchor)' is not a regular file in this production's output folder. "
+                    + "Stage the image with copy_project_file and bind the path it returns.")
+            }
         }
         try GeneratedImageGate.require(GeneratedImageGate.uses(design), as: .look, dataRoot: root)
 

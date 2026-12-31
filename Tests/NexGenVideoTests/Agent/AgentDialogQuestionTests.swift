@@ -93,13 +93,14 @@ struct AgentDialogQuestionTests {
     @Test("the card never says where a message is")
     func placesAreRefused() throws {
         for intro in ["My reading of the song is in the message above this card.", "See above.", "This follows the summary below.",
-                      "Read the message above before choosing", "Use the text below.", "Lies die Nachricht oben, bevor du wählst.", "Siehe oben."] {
+                      "Read the message above before choosing", "Use the text below.", "Read my message above this card.",
+                      "Lies die Nachricht oben, bevor du wählst.", "Siehe oben."] {
             #expect(throws: ToolError.self, "\(intro)") { try AgentDialog.parse(card(intro: intro, [written("How does it end?")])) }
         }
         #expect(throws: ToolError.self) { try AgentDialog.parse(card([pick("Is it as described above?")])) }
         for label in ["What does the message above the door say?", "Who lives below this apartment?",
                       "Should the portrait go on top and the text below?", "Should the logo float above this cardboard box?",
-                      "Should the title be shown below?", "Should the sign read “See below”?", "Soll der Text unten stehen?",
+                      "Should she read the message above this card table?", "Should the title be shown below?", "Should the sign read “See below”?", "Soll der Text unten stehen?",
                       "What does the message above Alice's head say?", #"What is written above "EXIT"?"#,
                       "Soll die Kamera über dieser Karte schweben?", "Soll der Autor oben genannt werden?"] {
             #expect(throws: Never.self, "\(label)") { try AgentDialog.parse(card([written(label)])) }
@@ -146,6 +147,10 @@ struct AgentDialogQuestionTests {
         #expect(open.sections[0].kind.options?.map(\.id) == ["courier", "stranger"])
         let closed = try AgentDialog.parse(card([pick("Whose story is it?", ["allowsCustom": false, "options": options])]))
         #expect(closed.sections[0].kind.options?.map(\.id) == ["courier", "stranger", "other"])
+        // The card shows the short label.
+        let short = [options[0], options[1], ["id": "own", "label": "Choose another direction", "shortLabel": "Other…"]]
+        let shown = try AgentDialog.parse(card([pick("Whose story is it?", ["allowsCustom": true, "options": short])]))
+        #expect(shown.sections[0].kind.options?.map(\.id) == ["courier", "stranger"])
     }
 
     @Test("a typed answer replaces the request for suggestions")

@@ -264,7 +264,9 @@ struct AgentInputBox<LeadingTools: View>: View {
             .buttonStyle(.glassProminent)
             .buttonBorderShape(.circle)
             .controlSize(.regular)
-            .tint(AppTheme.Accent.primary)
+            // The glass keeps its bright tint when disabled; the shared disabled look tells both states apart at once.
+            .tint(canSend ? AppTheme.Accent.primary : AppTheme.Background.raisedColor)
+            .opacity(canSend ? AppTheme.Opacity.opaque : AppTheme.Opacity.disabledControl)
             .glassEffectID("sendStop", in: sendStopNamespace)
             .accessibilityLabel("Send")
             .reviewAcceptanceProbe("agent.composer.send")

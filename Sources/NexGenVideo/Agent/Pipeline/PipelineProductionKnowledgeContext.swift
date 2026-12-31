@@ -25,12 +25,14 @@ enum PipelineProductionKnowledgeContext {
             activeProfileIDs: CoreProductionKnowledge.activeProfileIDs)
     }
 
-    private static func revision(dataRoot: URL) throws -> ProductionKnowledgeRevisionV1 {
+    static func revision(dataRoot: URL) throws -> ProductionKnowledgeRevisionV1 {
         do {
             return try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot)
         } catch {
             Log.agent.error("production knowledge pin unavailable error=\(error.localizedDescription)")
-            throw ToolError("NexGenVideo's production knowledge is damaged. Reinstall the app.")
+            let file = ProductionKnowledgePinV1.filename
+            let exists = FileManager.default.fileExists(atPath: ProductionKnowledgePinStoreV1.url(dataRoot: dataRoot).path)
+            throw ToolError("This project's file \(file) \(exists ? "cannot be read" : "is missing"). Restore the project from a backup.")
         }
     }
 
@@ -116,7 +118,8 @@ enum PipelineProductionKnowledgeContext {
                 activeLibraryIDs: activeLibraries,
                 budget: descriptor.budget
             ),
-            preferredLibraryOrder: preferredLibraryOrder
+            preferredLibraryOrder: preferredLibraryOrder,
+            excludingEntryIDs: otherTechniqueChapters(revision: revision, knowledgePhase: knowledgePhase, dataRoot: dataRoot)
         )
         if !assembly.prompt.isEmpty {
             prompt += "\n\nFollow this selected core production knowledge:\n\n\(assembly.prompt)"
@@ -137,6 +140,27 @@ enum PipelineProductionKnowledgeContext {
         return prompt
     }
 
+    /// The chapters of the techniques this project does not use. The medium chapter also guides
+    /// stills, so it stays outside the phases that write or judge video prompts.
+    private static func otherTechniqueChapters(
+        revision: ProductionKnowledgeRevisionV1, knowledgePhase: String, dataRoot: URL
+    ) throws -> Set<String> {
+        guard let chosen = try ProductionTechniqueStoreV1.load(dataRoot: dataRoot)?.current?.technique else { return [] }
+        let videoPhase = ["shotlist", "render", "review"].contains(knowledgePhase)
+        return Set(try archive(revision: revision).techniques
+            .filter { $0.id != chosen.rawValue && (videoPhase || $0.mediumSelection == nil) }
+            .flatMap(\.techniqueEntryIDs))
+    }
+
+    private static func archive(revision: ProductionKnowledgeRevisionV1) throws -> ProductionKnowledgeArchiveV1 {
+        do {
+            return try EngineProductionKnowledgeResourcesV1.loadArchive(revision: revision)
+        } catch {
+            Log.agent.error("production knowledge archive unavailable error=\(error.localizedDescription)")
+            throw ToolError("NexGenVideo's production knowledge is damaged. Reinstall the app.")
+        }
+    }
+
     /// The loading map's reads for `knowledgePhase`, or nil where the phase is not one of its
     /// knowledge phases.
     private static func loadingMap(
@@ -147,13 +171,7 @@ enum PipelineProductionKnowledgeContext {
         metadata: ProductionKnowledgeActivationMetadataV1
     ) throws -> String? {
         guard ProductionKnowledgeLoadingMapV1.knowledgePhases.contains(knowledgePhase) else { return nil }
-        let archive: ProductionKnowledgeArchiveV1
-        do {
-            archive = try EngineProductionKnowledgeResourcesV1.loadArchive(revision: revision)
-        } catch {
-            Log.agent.error("production knowledge archive unavailable error=\(error.localizedDescription)")
-            throw ToolError("NexGenVideo's production knowledge is damaged. Reinstall the app.")
-        }
+        let archive = try archive(revision: revision)
         let brief: Brief?
         do {
             brief = try ProductionKnowledgeLoadingMapV1.brief(dataRoot: dataRoot)

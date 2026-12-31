@@ -180,6 +180,20 @@ struct ProductionStyleAdvisorTests {
         }
     }
 
+    @Test("recipes of another library version are refused, not used")
+    func anotherLibraryVersionIsRefused() throws {
+        let pinned = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .v3_6_0)
+        let other = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .v3_8_2)
+        func reason(_ body: () throws -> Void) -> String? {
+            do { try body(); return nil } catch ProductionKnowledgeErrorV1.invalidValue(_, let reason) { return reason } catch { return "\(error)" }
+        }
+        #expect(reason { _ = try ProductionStyleAdvisorV2.recommend(revision: .v3_6_0, genre: "action", catalog: other) }
+            == "The catalog holds blueprints 3.8.2, not the project's pinned 3.6.0.")
+        let style = try ResolvedProductionStyleV1.resolve(.init(directorID: "director-edgar-wright-comedy-in-the-cut"), catalog: pinned)
+        #expect(reason { _ = try style.assemblyOnlyAuditKeys(catalog: other) }
+            == "The style was resolved against blueprints 3.6.0, not 3.8.2.")
+    }
+
     @Test("assembly-only Verify checks come from the [edit] marker")
     func assemblyOnlyCriteria() throws {
         let selection = ProductionStyleSelectionV1(directorID: "director-edgar-wright-comedy-in-the-cut")

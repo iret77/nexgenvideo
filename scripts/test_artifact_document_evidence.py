@@ -10,7 +10,7 @@ from artifact_document_evidence import FINDINGS, MODELS, PREMISE, validate
 def fixture(directory, scale=1.5):
     directory.mkdir(parents=True, exist_ok=True)
     files = {
-        "treatment.md": ("---\nversion: 1\n---\n## Blue square\n\nThe square stays.\n\n1. Hold the full frame."
+        "treatment.md": ("---\nversion: 1\n---\n## Red circle (0:00–0:06)\n\nThe circle crosses.\n\n## Blue square\n\nThe square stays.\n\n1. Hold the full frame."
                          "\n\n> Keep the final image still.\n\n### Final note (0:12–0:16)\n\nLet the glow fade.\n").encode("utf-8"),
         "brief.yaml": b"frame_image_model: other\nframe_image_model_other: google/nano-banana-3\n",
     }
@@ -40,7 +40,7 @@ def fixture(directory, scale=1.5):
         images.append(name)
     result = {"scale": scale, "viewport": {"width": 960, "height": 640, "textScale": scale}, "shownModels": MODELS.copy(),
               "mission": "Single release", "mode": "Standard", "notesHeadings": 1, "openPointsShown": False,
-              "premise": PREMISE, "sections": ["Keep the final image still.", "The square stays.", "Let the glow fade."],
+              "premise": PREMISE, "sections": ["The circle crosses.", "The square stays.", "Let the glow fade."],
               "shownTimes": {"4": "0:00.00 – 0:06.00", "7": "0:06.00 – 0:12.00"},
               "treatmentSHA256": digest(files["treatment.md"]),
               "briefSHA256": digest(files["brief.yaml"]), "reviewSHA256": digest(files["review.json"]),
@@ -56,7 +56,9 @@ class ArtifactDocumentEvidenceTests(unittest.TestCase):
             result = fixture(directory)
             self.assertEqual(validate(directory, 1.5), result)
             for key, value in (("notesHeadings", 2), ("openPointsShown", True), ("premise", "Other premise"),
-                               ("sections", ["Keep the final image still.", "Other passage", "Let the glow fade."]),
+                               ("sections", ["The circle crosses.", "Other passage", "Let the glow fade."]),
+                               ("sections", ["Keep the final image still.", "The square stays.", "Let the glow fade."]),
+                               ("sections", ["The circle crosses.", "The square stays.", "The square stays."]),
                                ("mission", "single_release"),
                                ("viewport", {"width": 1380, "height": 950, "textScale": 1.5})):
                 changed = copy.deepcopy(result)

@@ -61,6 +61,12 @@ enum GenerationPackageFixture {
 @Suite("Generation package approval binding")
 @MainActor
 struct GenerationPackageTests {
+    @MainActor
+    @Test func aRequestWithoutPromptTextShowsNoPromptRow() {
+        #expect(GenerationPackageReviewView.providerPrompt(" \n") == nil)
+        #expect(GenerationPackageReviewView.providerPrompt(" A red door.\n") == " A red door.\n")
+    }
+
     @Test func referenceDataDoesNotInventALiveCheckAndChecksStayBoundToTheirExactRoute() {
         let target = ResolvedGenerationTarget(modelId: "fixture", provider: .fal, endpoint: "endpoint", binding: nil)
         let reference = GenerationRouteReceipt(target: target, checks: [], capabilitySnapshot: nil)

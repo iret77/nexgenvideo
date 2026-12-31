@@ -35,6 +35,18 @@ enum AspectPreset: CaseIterable {
         case .twoPointFourOne: 1080
         }
     }
+
+    /// This aspect ratio at the current short edge, so a new ratio never changes the chosen resolution.
+    func resolution(currentWidth: Int, currentHeight: Int) -> (width: Int, height: Int) {
+        let scale = Double(min(currentWidth, currentHeight)) / Double(min(width, height))
+        let even = { (edge: Int) in Int((Double(edge) * scale / 2).rounded()) * 2 }
+        return (even(width), even(height))
+    }
+
+    /// Edges are whole pixels, so equal ratios can differ slightly.
+    func matches(width: Int, height: Int) -> Bool {
+        height > 0 && abs(Double(width) / Double(height) - Double(self.width) / Double(self.height)) < 0.01
+    }
 }
 
 enum QualityPreset: CaseIterable {
@@ -60,6 +72,22 @@ enum QualityPreset: CaseIterable {
 
     func matches(width: Int, height: Int) -> Bool {
         min(width, height) == shortEdge
+    }
+
+    /// A production offers what generation and the preferred video model deliver, because no upscale route follows. Larger sizes
+    /// return with the approved Brief, where they only change the export. The current size always stays listed.
+    static func offered(production: Bool, briefApproved: Bool, modelResolutions: [String]?, width: Int, height: Int) -> [QualityPreset] {
+        guard production else { return allCases }
+        let generated = allCases.filter { BriefResolutionBinding.resolution(width: $0.shortEdge, height: $0.shortEdge) != nil }
+        let reached = generated.filter { preset in
+            BriefResolutionBinding.resolution(width: preset.shortEdge, height: preset.shortEdge)
+                .map { BriefResolutionBinding.shortfall($0, offered: modelResolutions) == nil } == true
+        }
+        let deliverable = reached.isEmpty ? generated : reached
+        return allCases.filter { preset in
+            deliverable.contains(preset) || preset.matches(width: width, height: height)
+                || (briefApproved && !generated.contains(preset))
+        }
     }
 
     private var shortEdge: Int {

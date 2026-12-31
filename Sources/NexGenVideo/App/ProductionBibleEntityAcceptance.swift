@@ -89,6 +89,8 @@ enum ProductionBibleEntityAcceptance {
                 "previewID": image.id, "inspectorVisibleBefore": inspectorBefore, "inspectorVisibleAfter": inspectorAfter])
         }
         try await ProductionGeneratedImagesAcceptance.inspectAssigned(context: context, driver: driver)
+        // The inspection restored the window size and text scale just now; the section control moves until the panel has settled.
+        try await driver.waitForPresentation(of: window, control: "bible.section") { !editor.agentService.isStreaming }
         try await driver.choice("bible.section", title: "Look", titles: BiblePanelView.Section.allCases.map(\.rawValue), in: window)
         if editor.inspectorPanelVisible { try await AppNativeMenuAcceptance.choose(["View", "Inspector"], in: window, driver: driver) }
         try await driver.wait("Inspector hidden before Look selection") { !editor.inspectorPanelVisible }
@@ -230,6 +232,7 @@ enum ProductionBibleEntityAcceptance {
         }, in: context)
         try await ProductionGeneratedImagesAcceptance.inspectQuestion(batchID: batch.id, context: context,
             driver: driver, session: session)
+        try await ProductionGeneratedImagesAcceptance.walkBatchPictures(batchID: batch.id, context: context, driver: driver)
         return .init(id: id, role: "bible.reference", path: path, sha256: receipt.output.sha256)
     }
 

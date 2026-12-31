@@ -30,6 +30,34 @@ def parsed_yaml(data):
         raise ValueError("invalid retained Bible YAML") from error
 
 
+def viewer_returns(interactions, control, sha=None):
+    """The records of one picture opened in the image viewer, fitted to its viewport and left with Back to the same scroll."""
+    found = []
+    for row in interactions:
+        value = row.get("evidence")
+        if (row.get("kind") != "verified-state" or row.get("label") != "image viewer real click and return"
+                or not isinstance(value, dict) or value.get("control") != control):
+            continue
+        fit = value.get("fit")
+        keys = ("imageWidthPt", "imageHeightPt", "viewportWidthPt", "viewportHeightPt", "sourcePixelWidth", "sourcePixelHeight")
+        require(value.get("scrollRestored") is True and isinstance(value.get("sourceSHA256"), str)
+                and (sha is None or value["sourceSHA256"] == sha) and isinstance(fit, dict) and fit.get("oneToOne") is False
+                and all(type(fit.get(key)) in (int, float) and fit[key] > 0 for key in keys), "actual image viewer return")
+        factor = min(fit["viewportWidthPt"] / fit["sourcePixelWidth"], fit["viewportHeightPt"] / fit["sourcePixelHeight"])
+        require(abs(fit["imageWidthPt"] - fit["sourcePixelWidth"] * factor) <= 1
+                and abs(fit["imageHeightPt"] - fit["sourcePixelHeight"] * factor) <= 1, "actual fitted image size")
+        found.append(value)
+    return found
+
+
+def picture_walk(interactions, journal):
+    """Tab, then Shift-Tab, stopped at the batch's first four pictures in request order; each stop names the picture it opened."""
+    pictures = [value["outputAssetIDs"][0] for value in journal["executions"][:4]]
+    walked = [row.get("evidence") for row in interactions if row.get("kind") == "verified-state" and row.get("label") == "batch pictures by Tab"]
+    require(len(pictures) == 4 and walked == [dict(batchID=journal["batchID"], forward=pictures, backward=pictures[-2::-1])],
+            "Tab and Shift-Tab reach the batch pictures in request order")
+
+
 def validate(native, directory):
     directory = Path(directory)
 
@@ -160,11 +188,19 @@ def validate(native, directory):
             require(type(entity["member_count"]) is int and entity["member_count"] == 2, "actual ensemble cardinality")
         require("bible.entity.select." + kind + "." + identifier in pointers
                 and "bible.sheet." + kind + "." + identifier + "." + view in pointers, "actual typed selection/source pointers")
+        require(len(viewer_returns(interactions, "bible.sheet." + kind + "." + identifier + "." + view, image_sha)) == 1,
+                "typed sheet opened in the image viewer")
         screenshots = [name for name in native["screenshots"] if name.endswith("-typed-bible-" + kind + ".png")]
         require(len(screenshots) == 1, "actual typed screenshot")
         require(Path(screenshots[0]).name == screenshots[0], "native screenshot path")
         data = (directory / screenshots[0]).read_bytes()
         require(len(data) > 1000 and data.startswith(b"\x89PNG\r\n\x1a\n"), "retained native image")
+    if image_question:
+        picture_walk(interactions, journal)
+        narrow = [row.get("evidence") for row in interactions if row.get("kind") == "verified-state"
+                  and row.get("label") == "image viewer 960pt at 150 percent"]
+        require(narrow == [dict(widthPt=960, interfaceScale=1.5, fourAssignedSheets=True, bothSideColumns=True)],
+                "image viewer at the narrow window with both side columns")
     require(evidence.get("lookInspectorVisibleBefore") is False and evidence.get("lookInspectorVisibleAfter") is True,
             "Look must open a hidden inspector")
     for suffix in ("-typed-bible-look.png", "-typed-bible-generation-approval.png"):

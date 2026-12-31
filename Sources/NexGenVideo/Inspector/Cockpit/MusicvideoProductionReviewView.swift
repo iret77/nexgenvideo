@@ -43,7 +43,8 @@ struct MusicvideoProductionReviewView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
-            Text("Music Video").interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
+            Text(details.map { "Music Video · \(ProductionPlanPresentation.count($0.value.visualArc.sections.count, "section"))" } ?? "Music Video")
+                .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
             if let failure {
                 Text(failure).foregroundStyle(AppTheme.Status.errorColor)
                 Button("Reload music plan") { Task { await load() } }.buttonStyle(InlineActionButtonStyle())
@@ -52,8 +53,8 @@ struct MusicvideoProductionReviewView: View {
                 ForEach(details.value.visualArc.sections, id: \.sectionID) { card($0, details) }
                 WrapLayout(spacing: AppTheme.Spacing.lg) {
                     toggle("Song and final mix", Self.mixID)
-                    toggle("Performance", Self.performanceID)
-                    toggle("Performance coverage", Self.coverageID)
+                    toggle("Performance · \(ProductionPlanPresentation.count(details.value.performanceSegments.count, "audio segment"))", Self.performanceID)
+                    toggle("Performance coverage · \(ProductionPlanPresentation.count(details.value.coverage.count, "group"))", Self.coverageID)
                 }
                 if opened.contains(Self.mixID) { panel { mix(details) } }
                 if opened.contains(Self.performanceID) {
@@ -128,7 +129,7 @@ struct MusicvideoProductionReviewView: View {
             if expanded {
                 if arc.motifs.isEmpty { Text("No recurring motifs are planned.").foregroundStyle(AppTheme.Text.secondaryColor) }
                 ForEach(arc.motifs, id: \.id) { motif in
-                    field("Motif · \(details.name(motif.id))", motif.description)
+                    field("Motif · \(details.name(motif.id))", motif.description, probe: "production.musicvideo.motif." + motif.id)
                     if !motif.setupIDs.isEmpty { field("Setups", motif.setupIDs.map(details.name).joined(separator: ", ")) }
                 }
             }
@@ -163,7 +164,7 @@ struct MusicvideoProductionReviewView: View {
             }
             if opened.contains(detailsID) {
                 field("Visual function", section.visualFunction)
-                field("Musical function", section.musicalFunction)
+                field("Musical function", section.musicalFunction, probe: "production.musicvideo.function." + section.sectionID)
                 field("Lyrics", section.lyricsRelation == .unused ? "Not used visually" : section.lyricsRelation.rawValue.capitalized)
                 if !section.motifIDs.isEmpty { field("Motifs", section.motifIDs.map(details.name).joined(separator: ", ")) }
                 parameters("Preserved", section.constants, details)
@@ -213,7 +214,7 @@ struct MusicvideoProductionReviewView: View {
             ForEach(item.evidence, id: \.roleID) { evidence in
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                     field(Details.readable(evidence.roleID).capitalized,
-                        "\(shotNames(evidence.shotIDs)) · at least \(ProductionPlanPresentation.exactDuration(evidence.minimumContinuousSeconds)) continuously", probe: "production.musicvideo.coverage." + item.id + "." + evidence.roleID)
+                        "\(shotNames(evidence.shotIDs)) · at least \(ProductionPlanPresentation.minimumDuration(evidence.minimumContinuousSeconds)) continuously", probe: "production.musicvideo.coverage." + item.id + "." + evidence.roleID)
                     if !evidence.performerIDs.isEmpty { field("Performers", evidence.performerIDs.map(details.name).joined(separator: ", ")) }
                     if !evidence.setupIDs.isEmpty { field("Setups", evidence.setupIDs.map(details.name).joined(separator: ", ")) }
                     if item.kind == .dance {

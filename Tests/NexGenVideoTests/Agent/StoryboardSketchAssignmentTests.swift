@@ -193,6 +193,24 @@ struct StoryboardSketchAssignmentTests {
         #expect(shown.sketchProblems["moment-1"] == nil)
     }
 
+    @Test func theBoardShowsAnAssignmentOnlyWhileTheStoryStepsBeneathItStand() async throws {
+        let context = try await Fixture.makePromotion(attachingSketches: false)
+        defer { context.document.close() }
+        let root = context.dataRoot
+        let shot = try #require(PlanningWriterIO.storyboard(dataRoot: root, requireVisuals: false).timing.shots.first)
+        let assigned = try await choose("moment-1", shotID: shot.id, index: 0, in: context)
+        #expect(assigned.timing.shots[0].moments[0].asset != nil)
+
+        let url = root.appendingPathComponent(PipelineStoryboardSketchAssignments.path)
+        var record = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let entries = try #require(record["entries"] as? [[String: Any]])
+        record["entries"] = entries.map { $0.merging(["actionsSHA256": String(repeating: "0", count: 64)]) { _, new in new } }
+        try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys, .withoutEscapingSlashes]).write(to: url)
+        let shown = try PlanningWriterIO.sketchedStoryboard(dataRoot: root)
+        #expect(shown.timing.shots[0].moments[0].asset == nil)
+        #expect(shown.sketchProblems.isEmpty)
+    }
+
     @Test func renderReviewTakesTheSketchThatReplacedAnEarlierOne() async throws {
         let context = try await Fixture.makePromotion(attachingSketches: false)
         defer { context.document.close() }

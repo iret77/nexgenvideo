@@ -55,13 +55,17 @@ struct AgentChoiceRecord: Codable, Equatable, Sendable {
     var phase: String? = nil
     var scope: String? = nil
     var generatedImageDecision: GeneratedImageDecision? = nil
+    /// Set by controls whose answer belongs to no question; older records have none.
+    var decisionContextVersion: Int? = nil
+
+    /// False for a record of a build that kept neither the question nor its card.
+    var recordsItsQuestion: Bool {
+        decisionContextVersion != nil || dialogTitle != nil || selections.contains { $0.questionKey != nil || $0.subject != nil }
+    }
 
     /// What the user reads about this record in the chat and as a chat title.
     var summary: String {
-        var parts = selections.map { selection in
-            let shown = selection.values.isEmpty ? [selection.userText].compactMap { $0 } : selection.visibleValues
-            return "\(selection.visibleLabel): \(shown.joined(separator: ", "))"
-        }
+        var parts = selections.map { "\($0.visibleLabel): \($0.shownValues.joined(separator: ", "))" }
         if !attachmentNames.isEmpty {
             parts.append("Attached: " + DecisionText.files(attachmentNames))
         }
@@ -253,7 +257,8 @@ struct AgentControlTurn: Equatable, Sendable {
         let record = selections.isEmpty ? nil : AgentChoiceRecord(
             selections: selections,
             attachmentNames: [],
-            confirmed: false
+            confirmed: false,
+            decisionContextVersion: 1
         )
         self.presentation = AgentUserPresentation(
             choiceRecord: record,
@@ -282,6 +287,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         case treatmentVariant = "treatment_variant"
         case storyboardMode = "storyboard_mode"
         case storyboardInput = "storyboard_input"
+        case scenePlanWaiver = "scene_plan_waiver"
     }
 
     struct Choice: Identifiable, Equatable, Sendable, Codable {
@@ -739,6 +745,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
         let display = canonicalWorkflowDisplay(
             title: title,
             sections: sections,
+            confirmLabel: (args["confirmLabel"] as? String) ?? "Continue",
             workflowDecision: workflowDecision
         )
         let dialog = AgentDialog(
@@ -747,7 +754,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
             symbol: (args["symbol"] as? String) ?? "slider.horizontal.3",
             intro: workflowDecision == .treatmentPath ? nil : args["intro"] as? String,
             costHint: args["costHint"] as? String,
-            confirmLabel: (args["confirmLabel"] as? String) ?? "Continue",
+            confirmLabel: display.confirmLabel,
             textField: nil,
             sections: display.sections,
             fileIntake: fileIntake,
@@ -778,10 +785,19 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
 
     /// The same card with the host's current wording, also for one saved before the host worded it.
     var withHostWording: AgentDialog {
-        let display = Self.canonicalWorkflowDisplay(title: title, sections: sections, workflowDecision: workflowDecision)
-        guard display.title != title || display.sections != sections else { return self }
-        var dialog = AgentDialog(id: id, title: display.title, symbol: symbol, intro: workflowDecision == .treatmentPath ? nil : intro,
-            costHint: costHint, confirmLabel: confirmLabel, textField: textField, sections: display.sections,
+        let display = Self.canonicalWorkflowDisplay(title: title, sections: sections, confirmLabel: confirmLabel, workflowDecision: workflowDecision)
+        guard display.title != title || display.sections != sections || display.confirmLabel != confirmLabel else { return self }
+        return replacing(title: display.title, intro: workflowDecision == .treatmentPath ? nil : intro,
+            confirmLabel: display.confirmLabel, sections: display.sections)
+    }
+
+    func replacingSections(_ sections: [Section]) -> AgentDialog {
+        replacing(title: title, intro: intro, confirmLabel: confirmLabel, sections: sections)
+    }
+
+    private func replacing(title: String, intro: String?, confirmLabel: String, sections: [Section]) -> AgentDialog {
+        var dialog = AgentDialog(id: id, title: title, symbol: symbol, intro: intro,
+            costHint: costHint, confirmLabel: confirmLabel, textField: textField, sections: sections,
             fileIntake: fileIntake, projection: projection, purpose: purpose, workflowDecision: workflowDecision,
             mediaOrganization: mediaOrganization, captionRevision: captionRevision, modelChoice: modelChoice,
             storyDecision: storyDecision, imageBatchID: imageBatchID)
@@ -792,8 +808,9 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
     private static func canonicalWorkflowDisplay(
         title: String,
         sections: [Section],
+        confirmLabel: String,
         workflowDecision: WorkflowDecision?
-    ) -> (title: String, sections: [Section]) {
+    ) -> (title: String, sections: [Section], confirmLabel: String) {
         let canonicalTitle: String, canonicalQuestion: String, canonicalLabels: [String: String]
         switch workflowDecision {
         case .treatmentPath:
@@ -842,8 +859,9 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
                 guard section.id == TreatmentVariants.directionID, case .text = section.kind else { return section }
                 return Section(id: section.id, label: question, kind: section.kind,
                     allowsCustom: section.allowsCustom, required: section.required)
-            })
-        default: return (title, sections)
+            }, confirmLabel)
+        case .scenePlanWaiver: return PipelineScenePlanWaiver.display(sections)
+        default: return (title, sections, confirmLabel)
         }
         let canonicalSections = sections.map { section in
             guard section.id == workflowDecision?.rawValue,
@@ -870,7 +888,7 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
                 required: section.required
             )
         }
-        return (canonicalTitle, canonicalSections)
+        return (canonicalTitle, canonicalSections, confirmLabel)
     }
 
     /// GUARDRAILS for agent-generated dialogs — the vocabulary is fixed and bounded so a card can never
@@ -879,10 +897,13 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
     static let maxOptionsPerSection = 8
     static let maxChoiceDisplayLength = 48
 
+    /// Reads the short label too: that is the one the card shows.
     static func isOtherOption(_ choice: Choice) -> Bool {
-        let label = choice.label.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".…:")))
-        return label.compare(String(localized: "Other"), options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
-            || label.compare("Other", options: [.caseInsensitive]) == .orderedSame
+        [choice.label, choice.shortLabel].contains { text in
+            let label = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".…:")))
+            return label.compare(String(localized: "Other"), options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+                || label.compare("Other", options: [.caseInsensitive]) == .orderedSame
+        }
     }
 
     /// Whether a question is answered by choosing library images, which can go offline after the card was saved.

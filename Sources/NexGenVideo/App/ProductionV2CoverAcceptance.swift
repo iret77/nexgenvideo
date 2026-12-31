@@ -173,7 +173,7 @@ enum ProductionV2CoverAcceptance {
         try await driver.click("generation-batch.approve", in: window)
         var refusal: String?
         try await driver.wait("actual cover download completed", seconds: 60) {
-            refusal = editor.generationBatchCoordinator.pausedBatches[batch.id]?.detail
+            refusal = editor.generationBatchCoordinator.pausedBatches[batch.id].map { "\($0.reason): \($0.detail)" }
             guard refusal == nil else { return true }
             guard let value = try? GenerationBatchStore.load(id: batch.id, home: home), let state = value.journal.executions.first?.state else { return false }
             return [.complete, .blocked, .failed, .canceled].contains(state)

@@ -12,13 +12,16 @@ struct TakeReviewView: View {
     @State private var snapshot: TakeReview.Snapshot?
     @State private var player: AVPlayer?
     @State private var findings: [TakeReview.Finding] = []
+    @State private var requirements: [TakeReview.RequirementResult] = []
+    @State private var saved: TakeReview?
+    /// The review on file, also while it is done again.
+    @State private var recorded: TakeReview?
     @State private var verdict = TakeReview.Verdict.conforms
     @State private var observation = ""
     @State private var start = 0.0
     @State private var end = 0.0
     @State private var message: String?
     @State private var busy = false
-    @State private var canSelect = false
     @State private var canWrite = false
     @State private var queue: TakeReviewQueue?
     @State private var queueHome: URL?
@@ -29,7 +32,9 @@ struct TakeReviewView: View {
     private struct TakeChoice: Identifiable, Sendable {
         let take: PipelineRenderTakeV1
         let title: String
-        let shotLabel: String
+        let shotNumber: Int?
+        /// The heading of its tiles.
+        var shotLabel = ""
         var id: String { take.id }
     }
 
@@ -68,14 +73,17 @@ struct TakeReviewView: View {
                 if let snapshot {
                     NativeVideoPlayer(player: player).frame(minHeight: AppTheme.Layout.previewMinHeight)
                         .reviewAcceptanceProbe("take.preview.player")
+                    if snapshot.requirements != nil {
+                        TakeRequirementsView(results: $requirements, duration: snapshot.durationSeconds).disabled(busy)
+                    }
                     TakeRangeReviewView(snapshot: snapshot, wholeTakePlayer: player, canWrite: canWrite, fitsScrollViewport: false).id(snapshot.take.id)
                     TakeRepairView(snapshot: snapshot, canWrite: canWrite).id(snapshot.take.id)
                     // Scrolls with the sheet: a capped nested region is shorter than one tile at 150 %.
                     DisclosureSection("Submitted direction and image references", probe: "take.references") {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                             PromptTextBlock(text: snapshot.take.generationInput.prompt, subject: snapshot.take.id)
-                            ForEach(Array(snapshot.referenceImages.enumerated()), id: \.offset) { index, reference in
-                                let images = ProductionImage.takeReferences(snapshot)
+                            let images = ProductionImage.takeReferences(snapshot)
+                            ForEach(images.indices, id: \.self) { index in
                                 ProductionImageThumbnail(image: images[index], images: images, backLabel: "Take review",
                                     tileHeight: AppTheme.ComponentSize.toolImagePreviewMaxHeight,
                                     probe: "take.reference.open.\(index)")
@@ -94,8 +102,12 @@ struct TakeReviewView: View {
                     }.buttonStyle(InlineActionButtonStyle(variant: .approval))
                         .reviewAcceptanceProbe("take.use", state: !busy && canSelect && canWrite)
                         .disabled(busy || !canSelect || !canWrite)
+                    if let useProblem {
+                        Text(useProblem).foregroundStyle(AppTheme.Text.secondaryColor)
+                            .reviewAcceptanceProbe("take.use.reason", text: useProblem)
+                    }
                     nextShotView(snapshot)
-                    if findings.count < TakeReview.Pass.allCases.count && findings.last?.verdict != .rejected {
+                    if passesOpen {
                         let pass = TakeReview.Pass.allCases[findings.count]
                         Text("\(findings.count + 1) of 6 · \(pass.label)").fontWeight(AppTheme.FontWeight.semibold)
                             .reviewAcceptanceProbe("take.pass", text: pass.rawValue)
@@ -134,21 +146,27 @@ struct TakeReviewView: View {
                             if finding.pass != findings.first?.pass { AppDivider() }
                             findingRow(finding, snapshot: snapshot)
                         }
+                        if let passHint { Text(passHint).foregroundStyle(AppTheme.Text.secondaryColor) }
+                    }
+                    if snapshot.requirements != nil || !passesOpen {
+                        let canSave = !busy && canWrite && hasRecordableReview(snapshot)
                         Button("Save take review") {
                             busy = true
                             Task {
                                 do {
-                                    try await TakeReview.save(snapshot: snapshot, findings: findings, editor: editor)
+                                    try await TakeReview.save(snapshot: snapshot,
+                                        requirements: snapshot.requirements == nil ? nil : requirements, findings: findings, editor: editor)
                                     await editor.refreshEngineState()
                                     message = "Review saved for this exact take. Rejected takes cannot pass Render approval."
-                                    canSelect = findings.count == TakeReview.Pass.allCases.count && findings.allSatisfy { $0.verdict != .rejected }
+                                    let review = try await savedReview(snapshot)
+                                    if selectedID == snapshot.take.id, editor.workingRoot == snapshot.home { show(review, of: snapshot) }
                                 } catch { message = error.localizedDescription }
                                 busy = false
                             }
                         }.buttonStyle(InlineActionButtonStyle(variant: .approval))
-                            .reviewAcceptanceProbe("take.save", state: !busy && canWrite, text: String(findings.count))
-                            .disabled(busy || !canWrite)
-                        Button("Review again") { findings = []; observation = ""; verdict = .conforms; start = 0; end = snapshot.durationSeconds; canSelect = false }
+                            .reviewAcceptanceProbe("take.save", state: canSave, text: String(findings.count))
+                            .disabled(!canSave)
+                        Button("Review again") { observation = ""; verdict = .conforms; start = 0; end = snapshot.durationSeconds; show(nil, of: snapshot, restarting: true) }
                             .reviewAcceptanceProbe("take.review-again", state: !busy)
                             .buttonStyle(InlineActionButtonStyle()).disabled(busy)
                     }
@@ -167,6 +185,59 @@ struct TakeReviewView: View {
         .task(id: selectedID) { await select() }
         .onDisappear { player?.pause() }
         .onChange(of: editor.workingRoot) { _, _ in presented = false; snapshot = nil; player?.pause(); player = nil }
+    }
+
+    /// The six passes follow the required results: a missing one already rejects the take.
+    private var passesOpen: Bool {
+        findings.count < TakeReview.Pass.allCases.count && findings.last?.verdict != .rejected
+            && requirements.allSatisfy { $0.verdict == .seen && $0.isRecordable(duration: snapshot?.durationSeconds ?? 0) }
+    }
+
+    private var passHint: String? {
+        if requirements.contains(where: { $0.verdict == .missing }) {
+            return String(localized: "A required result is missing, so this take is rejected. Save the review.")
+        }
+        return requirements.contains(where: { $0.verdict == .open })
+            ? String(localized: "The six passes follow once every required result is decided.") : nil
+    }
+
+    private var canSelect: Bool { saved?.accepted == true && useProblem == nil }
+
+    /// Why a take with required results cannot be used yet.
+    private var useProblem: String? {
+        guard let snapshot, snapshot.requirements != nil else { return nil }
+        switch saved?.state {
+        case .accepted?:
+            guard saved?.requirements == requirements, saved?.findings == findings else {
+                return String(localized: "Save the changed review before using this take.")
+            }
+            return saved.flatMap { snapshot.filmRange?.problem(for: $0) }
+        case .rejected?: return String(localized: "This take is rejected. Its reason is in the saved review.")
+        case .planChanged?: return String(localized: "The plan changed after this review. Check the required results again and save the review.")
+        case .open?, nil: return String(localized: "Decide every required result, finish the six passes and save the review before using this take.")
+        }
+    }
+
+    private func hasRecordableReview(_ snapshot: TakeReview.Snapshot) -> Bool {
+        guard snapshot.requirements != nil else { return true }
+        return TakeReview.canSave(requirements, findings: findings, duration: snapshot.durationSeconds, over: recorded)
+    }
+
+    private func savedReview(_ snapshot: TakeReview.Snapshot) async throws -> TakeReview? {
+        try await Task.detached(priority: .userInitiated) {
+            guard let root = DataRootResolver.dataRoot(of: snapshot.home) else { return nil }
+            return try TakeReview.load(take: snapshot.take, dataRoot: root)
+        }.value
+    }
+
+    /// Passes judged against another plan start again; results of unchanged requirements stay.
+    private func show(_ review: TakeReview?, of snapshot: TakeReview.Snapshot, restarting: Bool = false) {
+        saved = review
+        if !restarting { recorded = review }
+        findings = review?.planChanged == true ? [] : review?.findings ?? []
+        requirements = (snapshot.requirements ?? []).map { wanted in
+            review?.requirements?.first { $0.requirement == wanted } ?? TakeReview.RequirementResult(requirement: wanted)
+        }
     }
 
     private func load() async {
@@ -191,15 +262,19 @@ struct TakeReviewView: View {
                     let titles = TakeTilePresentation.titles(takes.map { .init($0) })
                     return takes.map { take -> TakeChoice in
                         let number = projection?.shots.firstIndex { $0.id == take.shotID }
-                        return TakeChoice(take: take, title: titles[take.id] ?? take.id, shotLabel: number.map { String(localized: "Shot \($0 + 1)") }
-                            ?? (productionV2 ? String(localized: "Previous plan shot") : take.shotID))
+                        return TakeChoice(take: take, title: titles[take.id] ?? take.id, shotNumber: number.map { $0 + 1 })
                     }
                 }
                 return choices
             }.value
             guard !Task.isCancelled, loadToken == token, editor.workingRoot == home,
                   editor.openWorkingCopyGeneration == generation, editor.engineStateRevision == revision else { return }
-            takes = values.sorted { $0.take.recordedAt > $1.take.recordedAt }
+            takes = TakeTilePresentation.listed(TakeTilePresentation.shotGroups(values, recording: { .init($0.take) }, shotNumber: \.shotNumber,
+                unplannedTitle: { productionV2 ? String(localized: "Previous plan shot") : $0 })).map { choice, shot in
+                var labeled = choice
+                labeled.shotLabel = shot
+                return labeled
+            }
             guard productionV2 else { return }
             let loadedQueue = try await TakeReviewQueue.load(takes: values.map(\.take), dataRoot: root)
             guard !Task.isCancelled, loadToken == token, editor.workingRoot == home,
@@ -223,26 +298,26 @@ struct TakeReviewView: View {
     }
 
     private func select() async {
-        player?.pause(); player = nil; snapshot = nil; findings = []; observation = ""; message = nil; canSelect = false
+        player?.pause(); player = nil; snapshot = nil; findings = []; requirements = []; saved = nil; observation = ""; message = nil
         guard !selectedID.isEmpty, let home = editor.workingRoot else { return }
         let id = selectedID
         busy = true
         defer { busy = false }
         do {
-            let value = try await TakeReview.capture(takeID: id, home: home)
+            let value = try await TakeReview.capture(takeID: id, home: home, editor: editor)
+            var review: TakeReview?, problem: String?
+            do { review = try await savedReview(value) } catch { problem = error.localizedDescription }
             guard selectedID == id, editor.workingRoot == home else { return }
             snapshot = value; start = 0; end = value.durationSeconds; verdict = .conforms
             player = AVPlayer(url: value.mediaURL)
-            if let root = DataRootResolver.dataRoot(of: home), let review = try TakeReview.load(take: value.take, dataRoot: root) {
-                findings = review.findings; canSelect = review.accepted
-            }
+            show(review, of: value); message = problem
         } catch { if selectedID == id, editor.workingRoot == home { message = error.localizedDescription } }
     }
 
     private func findingRow(_ finding: TakeReview.Finding, snapshot: TakeReview.Snapshot) -> some View {
         let verdict = verdictLabel(finding.verdict)
         return ReviewFindingRow(line: finding.observation,
-            place: PackSurfaceFormat.mmss(finding.startSeconds) + " · " + finding.pass.label,
+            place: SequenceFindingPresentation.second(finding.startSeconds) + " · " + finding.pass.label,
             weight: finding.verdict == .rejected ? .blocking : finding.verdict == .conforms ? .accepted : .note,
             meaning: verdict, detailsProbe: "take.finding.details." + finding.pass.rawValue) {
             ReviewFindingPicture(content: .picture(snapshot.still(finding)), probe: "take.finding.picture." + finding.pass.rawValue)

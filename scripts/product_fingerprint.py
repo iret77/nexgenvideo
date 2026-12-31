@@ -50,6 +50,13 @@ SWITCHED_CALLERS = frozenset({
     'Sources/NexGenVideo/ThreeD/BpyRuntimeSelfTest.swift',
 })
 
+# Start the acceptance run itself, and only when its switch is set.
+SWITCHED_ENTRY_POINTS = frozenset({
+    ('Sources/NexGenVideo/App/SettingsOwnerAcceptance.swift', 'runIfRequested'),
+    ('Sources/NexGenVideo/App/SmartSearchOwnerAcceptance.swift', 'runIfRequested'),
+    ('Sources/NexGenVideo/App/WorkspaceUIAcceptance.swift', 'runIfRequested'),
+})
+
 
 def is_driver(path):
     return fnmatch.fnmatchcase(path, DRIVER_PATTERN) and '/' not in path[len('Sources/NexGenVideo/App/'):]
@@ -150,8 +157,83 @@ def swift_code(text):
     return ''.join(out)
 
 
+SWIFT_TYPE = re.compile(r'\b(?:enum|struct|class|actor|protocol|extension)\s+([A-Za-z_][\w.]*)[^{}()]*\Z')
+SWIFT_MEMBER = re.compile(r'\b(func|var|let)\s+([A-Za-z_]\w*)')
+
+
+def member_bodies(code):
+    """Member name to its declaration texts, for the members of types only: locals of a function are part of its text."""
+    bodies, position, start = {}, 0, 0
+    while position < len(code):
+        character = code[position]
+        if character in '{};':
+            # Only a type's brace opens a scope whose declarations are members.
+            start = position + 1
+            position += 1
+            continue
+        match = SWIFT_MEMBER.match(code, position)
+        if match is None or position and (code[position - 1].isalnum() or code[position - 1] in '_.'):
+            if character == '(':
+                position = balanced(code, position)
+                continue
+            following = code.find('{', position)
+            position += 1
+            if position == following and not SWIFT_TYPE.search(code[start:following]):
+                position = balanced(code, following)
+            continue
+        end = match.end()
+        closed = False
+        while end < len(code) and code[end] != '}':
+            if code[end] in '([{':
+                closed = closed or code[end] == '{'
+                end = balanced(code, end)
+                continue
+            if code[end] == '\n' and (closed or match.group(1) != 'func') and not re.match(r'\s*[.?:&|+=]', code[end:end + 80]):
+                break
+            end += 1
+        bodies.setdefault(match.group(2), []).append(code[match.start():end])
+        position = start = end
+    return bodies
+
+
+def balanced(code, start):
+    """The position after the bracket that closes the one at `start`."""
+    depth, position = 0, start
+    for match in re.compile(r'[(\[{)\]}]').finditer(code, start):
+        depth += 1 if match.group() in '([{' else -1
+        position = match.end()
+        if depth == 0:
+            return position
+    return len(code)
+
+
+def reached_members(sources, owned, callers):
+    """(driver, member) pairs product code uses, followed through the drivers they call in turn."""
+    names = '|'.join(sorted(map(re.escape, owned), key=len, reverse=True))
+    qualified = re.compile(r'\b(' + names + r')\s*\.\s*([A-Za-z_]\w*)')
+    pending = {(owned[name], member) for path in callers for name, member in qualified.findall(sources[path])}
+    bodies, seen = {}, set()
+    while pending:
+        path, member = reference = pending.pop()
+        if reference in seen or reference in SWITCHED_ENTRY_POINTS:
+            continue
+        seen.add(reference)
+        if path not in bodies:
+            bodies[path] = member_bodies(sources[path])
+        for body in bodies[path].get(member, []):
+            pending |= {(owned[name], other) for name, other in qualified.findall(body)}
+            # Without a qualifier the word may name a member of the same driver or its helper type.
+            for word in set(re.findall(r'(?<![\w.])(?:[sS]elf\s*\.\s*)?([A-Za-z_]\w*)(?!\w*\s*:(?!:))', body)):
+                if word in owned and owned[word] != path:
+                    pending.add((owned[word], word))
+                elif word in bodies[path]:
+                    pending.add((path, word))
+    return seen
+
+
 def driver_reach(root=ROOT):
-    """Drivers whose top-level declarations product code names, and driver extensions of non-driver types."""
+    """Drivers whose declarations product code names or reaches through a named driver member, and driver
+    extensions of non-driver types."""
     sources = {str(path.relative_to(root)): swift_code(path.read_text(encoding='utf-8'))
                for path in sorted((root / 'Sources').rglob('*.swift'))}
     declared = {}
@@ -171,6 +253,9 @@ def driver_reach(root=ROOT):
                 continue
             for match in pattern.finditer(text):
                 reached.setdefault(owned[match.group(1)], set()).add(path)
+        callers = [path for path in sources if path not in drivers and path not in SWITCHED_CALLERS]
+        for path, member in reached_members(sources, owned, callers):
+            reached.setdefault(path, {'member ' + member})
     foreign = []
     for path in sorted(drivers):
         for match in SWIFT_EXTENSION.finditer(sources[path]):

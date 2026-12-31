@@ -35,9 +35,15 @@ enum TimelineRenderer {
         let canvas = CGSize(width: timeline.width, height: timeline.height)
         let renderSize = Self.renderSize(canvas: canvas, shortSide: shortSide)
 
+        let source = sourceTimeline(timeline, startFrame: startFrame, endFrame: end.partialValue)
+        // Like the film export: sources of different sample rates would end the range's sound early.
+        let audio = try await includeAudio
+            ? ExportAudioRates.uniform(source, resolveURL: { resolver.resolveURL(for: $0) })
+            : ExportAudioRates.Prepared(timeline: source, copies: [:], originals: [:], directory: nil)
+        defer { audio.remove() }
         let result = try await CompositionBuilder.build(
-            timeline: sourceTimeline(timeline, startFrame: startFrame, endFrame: end.partialValue),
-            resolveURL: { resolver.resolveURL(for: $0) },
+            timeline: audio.timeline,
+            resolveURL: audio.resolveURL { resolver.resolveURL(for: $0) },
             renderSize: renderSize,
             minimumDurationFrames: end.partialValue
         )

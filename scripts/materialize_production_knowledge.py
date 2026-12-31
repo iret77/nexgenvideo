@@ -1,10 +1,11 @@
 """Adapt the preserved ai-film-production corpus to the production-library schema.
 
-Writes the libraries and the manifest of `versions/<version>`, and refreshes the identities and
+Writes the libraries and the manifest of every `versions/<version>`, and refreshes the identities and
 hashes in the manifest of the NGV libraries and profiles every version shares.
 
 Usage: python3 scripts/materialize_production_knowledge.py
 """
+import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -12,13 +13,15 @@ from production_style_verification import bindings, verify_without_edit_markers
 
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "3.6.0"
-SOURCE = ROOT / "docs/production-knowledge/ai-film-production-3.6"
 SHARED = ROOT / "Engine/Sources/NexGenEngine/Resources/ProductionKnowledge"
-DESTINATION = SHARED / "versions" / VERSION
-# All 22 files of the supplied archive (SHA256 in SOURCE/inventory.json) have the same Git blob
-# IDs as tag v3.6.0 of the public source repository, which points at this commit.
-UPSTREAM_COMMIT = "46a02f2038df1944ff58ff435fb406010f76b3e8"
+# Every file of a supplied archive (SHA256 in the corpus inventory) has the same Git blob ID as in
+# the upstream tag of the public source repository, which points at the commit named here.
+REVISIONS = {
+    "3.6.0": {"source": ROOT / "docs/production-knowledge/ai-film-production-3.6",
+              "commit": "46a02f2038df1944ff58ff435fb406010f76b3e8"},
+    "3.8.2": {"source": ROOT / "docs/production-knowledge/ai-film-production-3.8",
+              "commit": "d2b403dd01d8ebe5d51b25cffb836dbc404aa806"},
+}
 PHASES = ["init", "analysis", "brief", "production_design", "treatment", "storyboard",
           "bible", "shotlist", "sanity", "frames", "render", "review", "assembly", "finish", "generic"]
 
@@ -83,22 +86,23 @@ def section_phases(section, contract_id):
     return CONTRACT_PHASES[contract_id]
 
 
-def build():
+def build(version):
     """Every file of the version directory with its exact bytes; writes nothing."""
-    inventory = json.loads((SOURCE / "inventory.json").read_text())
-    if inventory["sourceVersion"] != VERSION:
+    source, upstream_commit = REVISIONS[version]["source"], REVISIONS[version]["commit"]
+    inventory = json.loads((source / "inventory.json").read_text())
+    if inventory["sourceVersion"] != version:
         raise ValueError("Unexpected corpus version: " + inventory["sourceVersion"])
-    contracts = {item["id"]: item for item in json.loads((SOURCE / "application-contracts.json").read_text())}
-    precedence = json.loads((SOURCE / "precedence.json").read_text())
+    contracts = {item["id"]: item for item in json.loads((source / "application-contracts.json").read_text())}
+    precedence = json.loads((source / "precedence.json").read_text())
     adaptation = "\n".join(item["id"] + ": " + item["ngvApplication"] for item in precedence["overrides"])
-    chapters = {Path(item["output"]).stem: json.loads((SOURCE / item["output"]).read_text())
+    chapters = {Path(item["output"]).stem: json.loads((source / item["output"]).read_text())
                 for item in inventory["files"]}
     entry_locations = {section["id"]: "film-production-" + chapter + "/" + section["id"]
                        for chapter, sections in chapters.items() for section in sections}
     provenance_base = {"sourceURL": "https://github.com/iret77/ai-film-production",
-                       "sourceCommit": UPSTREAM_COMMIT}
+                       "sourceCommit": upstream_commit}
     license_value = {"spdxIdentifier": "MIT", "copyrightNotice": "Copyright (c) 2026 iret77",
-                     "sourceURL": "https://github.com/iret77/ai-film-production/blob/" + UPSTREAM_COMMIT + "/LICENSE"}
+                     "sourceURL": "https://github.com/iret77/ai-film-production/blob/" + upstream_commit + "/LICENSE"}
     files = {}
     resources = []
     for source_file in inventory["files"]:
@@ -125,7 +129,7 @@ def build():
             })
         contract_ids = sorted({section["applicationContract"] for section in chapters[chapter]})
         library = {
-            "schemaVersion": "creative-library.v1", "id": library_id, "version": VERSION,
+            "schemaVersion": "creative-library.v1", "id": library_id, "version": version,
             "applicability": {"packIDs": [], "phases": sorted({phase for entry in entries for phase in entry["applicability"]["phases"]}), "intentTags": ordered_unique([chapter] + contract_ids), "activeProfileIDs": []},
             "entries": entries,
             "provenance": dict(provenance_base, sourceSections=[source_file["sourcePath"]],
@@ -133,7 +137,7 @@ def build():
             "license": license_value,
         }
         resources.append(add_library(files, library))
-    recipes = json.loads((SOURCE / "blueprints.json").read_text())
+    recipes = json.loads((source / "blueprints.json").read_text())
     director_sections = {section["id"]: section for section in chapters["director-recipes"]}
     selection_procedure = "".join(director_sections[item]["contentMarkdown"] for item in SELECTION_SECTIONS).rstrip()
     harmony = director_sections[HARMONY_SECTION]["contentMarkdown"].rstrip()
@@ -154,7 +158,7 @@ def build():
             "incompatibilities": ["Do not claim sequence criteria from a still or replace the Musicvideo master song with the recipe's score suggestions."],
         })
     blueprint_library = {
-        "schemaVersion": "creative-library.v1", "id": "film-production-blueprints", "version": VERSION,
+        "schemaVersion": "creative-library.v1", "id": "film-production-blueprints", "version": version,
         "applicability": {"packIDs": [], "phases": CONTRACT_PHASES["blueprints"], "intentTags": ["style", "director", "cinematography", "blueprints"], "activeProfileIDs": []},
         "entries": blueprint_entries,
         "provenance": dict(provenance_base,
@@ -191,12 +195,14 @@ def shared_manifest():
 
 
 def materialize():
-    for relative, data in build().items():
-        path = DESTINATION / relative
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+    for version in REVISIONS:
+        for relative, data in build(version).items():
+            path = SHARED / "versions" / version / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
     (SHARED / "manifest.json").write_bytes(shared_manifest())
 
 
 if __name__ == "__main__":
+    argparse.ArgumentParser(description="Write the runtime production knowledge libraries from the authored corpora.").parse_args()
     materialize()

@@ -195,6 +195,11 @@ struct AnalysisSurfaceData: Decodable, Sendable, Equatable {
         var stage: String
         var status: String
         var detail: String
+
+        var displayName: String {
+            let words = stage.replacingOccurrences(of: "_", with: " ")
+            return words.prefix(1).uppercased() + words.dropFirst()
+        }
     }
 
     enum CodingKeys: String, CodingKey {
@@ -275,6 +280,11 @@ extension AnalysisSurfaceData {
         guard let url = artifactURL(dataRoot: dataRoot),
               let result = load(url: url) else { return nil }
         return result
+    }
+
+    /// The project's analysis while its song file is still the measured one; a replaced track has none.
+    static func loadVerified(dataRoot: URL) -> AnalysisSurfaceData? {
+        load(dataRoot: dataRoot).flatMap { $0.verifiedSourceURL(dataRoot: dataRoot) == nil ? nil : $0 }
     }
 
     static func load(url: URL) -> AnalysisSurfaceData? {

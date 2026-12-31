@@ -395,11 +395,11 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
     from candidate_seal import SEAL_LABELS, TEST_STEP, job_named, release_run, verify_record
     seal = verify_record(original(SEAL_JOB, SEAL_ARTIFACT, SEAL_RECORD, SIGNED_MANIFEST_MAX_BYTES,
                                   labels=SEAL_LABELS), source, run_id, producer_job(SEAL_JOB)['run_attempt'])
-    from internal_release_tests import SCHEMA as INTERNAL_TESTS
+    from internal_release_tests import SCHEMA as INTERNAL_TESTS, binding_gate
     signed_run_id, tests = seal['signedManifestRunID'], seal['tests']
     require(type(signed_run_id) is int and signed_run_id > 0, 'Sealed candidate names no signed build run')
     if tests['schema'] == INTERNAL_TESTS:
-        require(signed_run_id == run_id, 'Original test proof requires a new signed product')
+        require(tests['runID'] == signed_run_id, 'Retained tests are bound to another signed build run')
     else:
         require(tests['schema'] == 'fresh-release-tests/v1' and tests.get('origin', {}).get('runID') == signed_run_id,
                 'Fresh Release tests of the exact signed build run required')
@@ -417,10 +417,14 @@ def internal_image_evidence(run, jobs, source, *, harness_paths=None):
         signed_run, signed_jobs = release_run(signed_run_id, source)
         require(signed_run.get('actor', {}).get('login') == 'iret77' and signed_run.get('status') == 'completed'
                 and signed_run.get('head_branch') == run['head_branch'], 'Continued image has a foreign signed build run')
-        tester = job_named(signed_jobs, 'release-tests', signed_run_id, source, ('macrunner',))
-        require(tester['id'] == tests['origin']['jobID']
-                and {step.get('name'): step.get('conclusion') for step in tester.get('steps', [])}.get(TEST_STEP) == 'success',
-                'Sealed Release tests differ from the signed build run')
+        if tests['schema'] == INTERNAL_TESTS:
+            require(binding_gate(signed_jobs, signed_run_id, source)['id'] == tests['binding']['jobID'],
+                    'Sealed test binding differs from the signed build run')
+        else:
+            tester = job_named(signed_jobs, 'release-tests', signed_run_id, source, ('macrunner',))
+            require(tester['id'] == tests['origin']['jobID']
+                    and {step.get('name'): step.get('conclusion') for step in tester.get('steps', [])}.get(TEST_STEP) == 'success',
+                    'Sealed Release tests differ from the signed build run')
         builder = signed_builder(job_history(api, signed_run), source, signed_run_id)
         manifest = evidence(signed_run, builder, inventory(signed_run_id), *proof)
     manifest = verify_manifest(manifest, source, signed_run_id, builder['run_attempt'])
@@ -587,6 +591,9 @@ def prepare(run_id, root):
     with zipfile.ZipFile(root / "proof.zip") as archive:
         require(archive.namelist() == ["manifest.json"], "Unexpected signed proof entries")
         manifest = verify_manifest(json.loads(signed_manifest_bytes(archive)), source, run_id, builder["run_attempt"])
+    # Without the Release tests of this build its seal would fail only after packaging and notarization.
+    from candidate_seal import release_run, signed_tests
+    signed_tests(*release_run(run_id, source), manifest["identity"])
     binding = {"schema": "release-signed-binding/v1", "sourceSHA": source,
                "producer": producer, "builder": builder, "artifact": selected[prefix], "manifest": manifest}
     write(root / "binding.json", binding)

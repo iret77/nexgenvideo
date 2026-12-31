@@ -26,8 +26,11 @@ def summary(data, index):
     facts = []
     for position, state in enumerate(expanded(data["factStates"])):
         value = "1:51 found by alignment only" if index == 1 and position == 0 else f"Observation {position + 1}"
-        facts.append({"state": state, "kind": "tempo" if audio and position == 0 else "note",
-                      "label": f"Fact {position + 1}", "value": value})
+        fact = {"state": state, "kind": "tempo" if audio and position == 0 else "note",
+                "label": f"Fact {position + 1}", "value": value}
+        if state == "attention":
+            fact["note"] = "Cuts may miss the section change"
+        facts.append(fact)
     return {"title": title, "outcome": "done", "facts": facts}
 
 

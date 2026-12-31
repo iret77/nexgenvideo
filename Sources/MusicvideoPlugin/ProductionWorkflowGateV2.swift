@@ -35,8 +35,8 @@ enum MusicvideoProductionGateV2 {
             try requireMusicTiming(board.timing, dataRoot: dataRoot)
             try promotion.header.requireCurrentInputs(dataRoot: dataRoot)
             _ = try MusicvideoProductionExtensionStoreV2.requireCurrent(projection: projection, dataRoot: dataRoot)
-        case "sanity":
-            _ = try ProductionPlanAuditV1.requireCurrent(projection: ProductionPlanningLineageV2.projection(dataRoot: dataRoot), dataRoot: dataRoot)
+        // The host's gate for this phase runs the audit itself.
+        case "sanity": _ = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
         case "frames":
             _ = try ProductionPlanFramesV1.requireCurrent(projection: ProductionPlanningLineageV2.projection(dataRoot: dataRoot), dataRoot: dataRoot)
         case "render_review":

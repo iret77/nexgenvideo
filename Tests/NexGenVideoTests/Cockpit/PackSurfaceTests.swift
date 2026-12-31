@@ -1,6 +1,8 @@
+import AppKit
 import Foundation
 import MusicvideoPlugin
 import NexGenEngine
+import SwiftUI
 import Testing
 @testable import NexGenVideo
 
@@ -108,6 +110,44 @@ struct PackSurfaceTests {
         )
         let data = try JSONDecoder().decode(AnalysisSurfaceData.self, from: Data(json.utf8))
         #expect(data.nonSuccessStageDiagnostics.map(\.status) == ["unavailable"])
+        #expect(data.failedStageDiagnostics.isEmpty, "A step this version does not include is no problem on the page")
+        #expect(DiagnosticsProjection.analysisFacts(data.nonSuccessStageDiagnostics)
+            == [.plain("Lyrics alignment", "Not available: Anchored all markers.")])
+        let failed = try JSONDecoder().decode(AnalysisSurfaceData.self, from: Data(json.replacingOccurrences(
+            of: "\"status\": \"unavailable\"", with: "\"status\": \"failed\"").utf8))
+        #expect(failed.failedStageDiagnostics.map(\.stage) == ["lyrics_alignment"])
+    }
+
+    @Test("a replaced song has no verified analysis")
+    func replacedSongHasNoVerifiedAnalysis() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("verified-analysis-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        for folder in ["audio", "analysis"] {
+            try FileManager.default.createDirectory(at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        let song = root.appendingPathComponent("audio/song.wav")
+        try Data("measured".utf8).write(to: song)
+        try JSONSerialization.data(withJSONObject: ["song_path": "audio/song.wav", "song_sha256": FileDigest.sha256(of: Data("measured".utf8)),
+            "duration_s": 60, "bpm": 92] as [String: Any]).write(to: root.appendingPathComponent("analysis/song.json"))
+        #expect(AnalysisSurfaceData.loadVerified(dataRoot: root)?.perceivedBpm == 92)
+        try Data("another take".utf8).write(to: song)
+        #expect(AnalysisSurfaceData.load(dataRoot: root) != nil)
+        #expect(AnalysisSurfaceData.loadVerified(dataRoot: root) == nil)
+    }
+
+    @Test("no section colour looks like a status colour")
+    func sectionColoursStayApartFromStatusColours() throws {
+        let status = try [AppTheme.Status.error, AppTheme.Status.warning, AppTheme.Status.success].map {
+            try #require($0.usingColorSpace(.sRGB)).hueComponent
+        }
+        for color in PackSurfacePalette.colors {
+            let shown = try #require(NSColor(color).usingColorSpace(.sRGB))
+            guard shown.saturationComponent > 0.3 else { continue }
+            for hue in status {
+                let distance = abs(shown.hueComponent - hue)
+                #expect(min(distance, 1 - distance) > 1.0 / 12, "\(shown)")
+            }
+        }
     }
 
     @Test("macOS 26 evidence-resolved sections are canonical without a nested hierarchy")
@@ -216,13 +256,15 @@ struct PackSurfaceTests {
         let song = ProductionInputRange(timebase: timebase, startTicks: 0, durationTicks: 18_342)
         #expect(ProductionInputRange.progressText(song, positionTicks: 6_150, wholeSong: true) == "1:02 / 3:03")
         let excerpt = ProductionInputRange(timebase: timebase, startTicks: 1_000, durationTicks: 1_250)
-        #expect(ProductionInputRange.progressText(excerpt, positionTicks: 0, wholeSong: false) == "0 / 12.5 s")
+        #expect(ProductionInputRange.progressText(excerpt, positionTicks: 0, wholeSong: false) == "0:00 / 0:12.50")
+        #expect(ProductionInputRange.progressText(excerpt, positionTicks: excerpt.durationTicks, wholeSong: false) == "0:12 / 0:12.50")
     }
 
     @Test("measured hierarchy timecodes preserve centisecond evidence")
     func measuredHierarchyTimecodes() {
         #expect(PackSurfaceFormat.measuredTimecode(59.999) == "1:00.00")
         #expect(PackSurfaceFormat.measuredTimecode(71.234) == "1:11.23")
+        #expect(PackSurfaceFormat.mmss(1e20) == "0:00" && PackSurfaceFormat.measuredTimecode(1e18) == "0:00.00")
     }
 
     @Test("the analysis panel projects only its active project analysis run over last-known data")

@@ -46,7 +46,7 @@ enum ProductionTakeRepairAcceptance {
         guard let stopped, stopped.plan.operation == .stop, stopped.plan.reason == reason,
               stopped.plan.takeID == snapshot.take.id, stopped.plan.reviewSHA256 == reviewSHA, stopped.plan.policy == policy,
               stopped.plan.decidedBy == "native-user" else { throw failed("The saved stop decision differs from its actual native fields.") }
-        let stoppedTurn = try await continueDecision(stopped.plan, editor: editor, driver: driver, sheet: sheet)
+        let stoppedTurn = try await continueDecision(stopped.plan, shotNumber: shotIndex + 1, editor: editor, driver: driver, sheet: sheet)
         // The same request again, with the check of the reviewed take it repeats.
         var request = snapshot.take.generationInput
         request.retake = GenerationRetake(previousAssetID: snapshot.take.generationEventID, previousSHA256: snapshot.take.output.sha256,
@@ -83,7 +83,7 @@ enum ProductionTakeRepairAcceptance {
                   choice.plan.takeID == snapshot.take.id, choice.plan.reviewSHA256 == reviewSHA, choice.plan.decidedBy == "native-user" else {
                 throw failed("The actual saved repair decision differs from its native fields.")
             }
-            let turn = try await continueDecision(choice.plan, editor: editor, driver: driver, sheet: sheet)
+            let turn = try await continueDecision(choice.plan, shotNumber: shotIndex + 1, editor: editor, driver: driver, sheet: sheet)
             let guardResult: String
             do {
                 let accepted = try await TakeRepairPlan.requireForGeneration(input: request, type: .video, editor: editor)
@@ -118,7 +118,7 @@ enum ProductionTakeRepairAcceptance {
               try await Task.detached(operation: { try TakeRepairPlan.load(id: stopped.id, dataRoot: root) }).value == stopped.plan else {
             throw failed("The explicit rescue decision lost its values or the earlier stop history.")
         }
-        let rescueTurn = try await continueDecision(rescue.plan, editor: editor, driver: driver, sheet: sheet)
+        let rescueTurn = try await continueDecision(rescue.plan, shotNumber: shotIndex + 1, editor: editor, driver: driver, sheet: sheet)
         do {
             _ = try await TakeRepairPlan.requireForGeneration(input: request, type: .video, editor: editor)
             throw failed("A rescue decision permitted an unchanged generation request.")
@@ -166,7 +166,7 @@ enum ProductionTakeRepairAcceptance {
         }
     }
 
-    private static func continueDecision(_ plan: TakeRepairPlan, editor: EditorViewModel,
+    private static func continueDecision(_ plan: TakeRepairPlan, shotNumber: Int, editor: EditorViewModel,
                                          driver: ProductionVisualSourcesDriver, sheet: NSWindow) async throws -> [AgentMessage] {
         let previous = Set(editor.agentService.messages.map(\.id))
         try await driver.click("take.repair.continue", in: sheet)
@@ -180,8 +180,9 @@ enum ProductionTakeRepairAcceptance {
         let messages = editor.agentService.messages.filter { !previous.contains($0.id) }
         guard let user = messages.first(where: { $0.role == .user }), user.hidden,
               user.userPresentation?.typedText == plan.reason,
-              user.userPresentation?.choiceRecord?.selections.contains(where: { $0.label == "Decision" && $0.values == [plan.operation.label] }) == true else {
-            throw failed("The actual repair control turn lost the native decision or its attributed reason.")
+              user.userPresentation?.choiceRecord?.selections.contains(where: { $0.label == "Decision" && $0.values == [plan.operation.label] }) == true,
+              user.userPresentation?.choiceRecord?.selections.filter({ $0.label == "Shot" }).map(\.values) == [[String(shotNumber)]] else {
+            throw failed("The actual repair control turn lost the native decision, its shot or its attributed reason.")
         }
         return messages
     }

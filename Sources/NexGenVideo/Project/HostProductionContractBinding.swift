@@ -96,8 +96,7 @@ extension ProjectPluginSettings {
     /// Early versions kept the production data in `_studio` or directly in the project.
     private static func holdsProductionData(_ projectURL: URL) -> Bool {
         [DataRootResolver.pipelineDirname, "_studio", ""].contains {
-            FileManager.default.fileExists(atPath: projectURL.appendingPathComponent($0)
-                .appendingPathComponent(PipelineLayout.projectFile).path)
+            ProjectScaffold.holdsProductionFiles(in: $0.isEmpty ? projectURL : projectURL.appendingPathComponent($0))
         }
     }
 }

@@ -21,7 +21,8 @@ CORE_SECTIONS = {
     "take": ({"generation-batch.approve", "take.record-pass", "take.save", "take.use", "take.range.play", "take.range.save",
               "take.range.add", "take.repair.save", "take.repair.continue"},
              {"inspected direction bound to submission", "real HTTP generation approved natively", "native take repair stop and rescue",
-              "native whole-take selection", "native reviewed range selected and inserted", "complete native take playback"}, ()),
+              "native whole-take selection", "native reviewed range selected and inserted", "complete native take playback",
+              "native Take Review image remains in its sheet"}, ()),
     "film": ({"production.assembly.keep", "production.assembly.rebuild", "production.assembly.build", "sequence.build",
               "sequence.play", "sequence.pause", "sequence.whole", "sequence.inspect-boundary", "sequence.adjacent",
               "sequence.record", "style.begin", "style.record", "export.start", "export.artwork.frame",
@@ -95,6 +96,42 @@ def _ints(*values):
     return all(type(value) is int for value in values)
 
 
+def _stored_review(directory):
+    """(fingerprint, digest of its inputs, compiled direction per shot) of the input review this project stored."""
+    review = json.loads((directory / "owner-v2-render-review.json").read_text())
+    raw = (directory / "owner-v2-render-review-evidence.json").read_bytes()
+    reviewed, snapshot = hashlib.sha256(raw).hexdigest(), json.loads(raw)["snapshot"]
+    if review["reviewEvidence"]["sha256"] != reviewed or [shot["shotID"] for shot in review["shots"]] != [shot["shotID"] for shot in snapshot["shots"]]:
+        raise ValueError("The stored review does not name its archived inputs")
+    return snapshot["fingerprint"], reviewed, {shot["shotID"]: hashlib.sha256(shot["compiledPrompt"].encode()).hexdigest()
+                                               for shot in snapshot["shots"] if shot.get("compiledPrompt")}
+
+
+def _prerender(states, lists, directory):
+    """The inspected inputs and every read direction are those of the stored review."""
+    fingerprint, reviewed, directions = _stored_review(directory)
+    inspection = states["native pre-render inspection"]
+    read = {str(item.get("id")).removeprefix("render-review.final-direction."): item.get("textSHA256")
+            for item in lists["complete compiled direction inspected"]}
+    return (inspection.get("fingerprint") == fingerprint and inspection.get("reviewEvidenceSHA256") == reviewed
+            and bool(directions) and read == directions)
+
+
+def _submission(states, lists, directory, upload=None):
+    """The submitted direction, its review, output and uploaded timing audio are those of the stored review and take."""
+    fingerprint, _, directions = _stored_review(directory)
+    inspected, generated = states["inspected direction bound to submission"], lists["real HTTP generation approved natively"][0]
+    take = json.loads((directory / "owner-v2-take.json").read_text())
+    package = json.loads((directory / "owner-v2-generation-package.json").read_text())
+    payload, shot = package["payload"], inspected.get("shotID")
+    return (bool(shot) and inspected.get("reviewFingerprint") == fingerprint and inspected.get("promptSHA256") == directions.get(shot)
+            and take["shotID"] == shot and take["takeID"] == generated["takeID"] and take["output"]["sha256"] == generated["outputSHA256"]
+            and package["id"] == generated.get("packageSHA256")
+            and hashlib.sha256(payload["prompt"].encode()).hexdigest() == inspected["promptSHA256"]
+            and (upload is None or [item.get("submittedSHA256") for item in payload["references"] if item.get("type") == "audio"]
+                 == [upload.get("audioSHA256")]))
+
+
 def _planning(section, single, lists, interactions):
     """The planning records of the former whole-chain check, each in the section that makes it."""
     sha = checks.sha256_string
@@ -109,7 +146,16 @@ def _planning(section, single, lists, interactions):
                 and bool(sketches) and len({item.get("momentID") for item in sketches}) == len(sketches)
                 and all(sha(item.get("imageSHA256")) and sha(item.get("sourceSHA256")) for item in sketches))
     if section == "shotplanning":
+        from production_bible_entity_evidence import viewer_returns
         shot, ranges = single["native Shot Planning Undo and Redo"], lists["native source range"]
+        pictures = {item.get("evidence", {}).get("control") for item in interactions
+                    if item.get("kind") == "verified-state" and item.get("label") == "image viewer real click and return"}
+        if len(pictures) != 1 or not str(next(iter(pictures))).startswith("shot-planning.picture."):
+            return False
+        try:
+            viewer_returns(interactions, next(iter(pictures)))
+        except ValueError:
+            return False
         return (_ints(shot.get("before"), shot.get("applied"), shot.get("undone"), shot.get("redone"))
                 and shot["before"] < shot["applied"] < shot["undone"] < shot["redone"]
                 and bool(ranges) and len({item.get("shotID") for item in ranges}) == len(ranges)
@@ -142,11 +188,30 @@ def _planning(section, single, lists, interactions):
     return True
 
 
-def _take(states, directory, native):
+def _take_images(states, interactions, take_id):
+    """The recorded input image opened and returned in the review sheet, then in the take workspace."""
+    from production_bible_entity_evidence import viewer_returns
+    control, image = "take.reference.open.0", states["native Take Review image remains in its sheet"].get("imageSHA256")
+    opened = [index for index, item in enumerate(interactions)
+              if item.get("kind") == "pointer" and item.get("id") == "take.workspace.references"]
+    if len(opened) != 1 or not checks.sha256_string(image):
+        return False
+    before, after = interactions[:opened[0]], interactions[opened[0]:]
+    selected = [item.get("id") for item in before if item.get("kind") == "pointer"
+                and str(item.get("id")).startswith("take.workspace.select.")]
+    try:
+        return (selected[-1:] == ["take.workspace.select." + take_id] and len(viewer_returns(before, control, image)) == 1
+                and len(viewer_returns(after, control, image)) == 1)
+    except ValueError:
+        return False
+
+
+def _take(states, directory, native, take_id):
     from production_take_repair_evidence import validate as validate_repair
     repair, ranged, whole = (states["native take repair stop and rescue"], states["native reviewed range selected and inserted"],
                              states["native whole-take selection"])
-    return (validate_repair(native, directory)
+    take = json.loads((directory / "owner-v2-take.json").read_text())
+    return (validate_repair(native, directory, take) and repair.get("takeID") == take_id
             and all(repair.get(key) is True for key in ("invalidLimitBlocked", "staleContinuationBlocked", "actualGenerationGuardBlocked"))
             and all(checks.sha256_string(repair.get(key)) for key in ("stopSHA256", "rescueSHA256", "reviewSHA256"))
             and repair["stopSHA256"] != repair["rescueSHA256"]
@@ -155,6 +220,7 @@ def _take(states, directory, native):
             and bool(ranged.get("reviewID")) and ranged.get("selectedRangeIDAfterUndo") == ranged["reviewID"]
             and whole.get("passes") == ["identity", "continuity", "timing", "camera", "audio", "style"]
             and whole.get("rejectedSelectionBlocked") is True
+            and _take_images(states, native["interactions"], take_id)
             and states["complete native take playback"].get("input") == "nativePointer"
             and checks.sha256_string(states["inspected direction bound to submission"].get("promptSHA256"))
             and checks.sha256_string(states["inspected direction bound to submission"].get("reviewFingerprint")))
@@ -292,6 +358,38 @@ def _upload(states):
             and bool(upload.get("modeID")) and upload["shotID"] == states["inspected direction bound to submission"].get("shotID"))
 
 
+def _musicvideo_timeline(states, directory):
+    """The archived film plays exactly the recorded song and effect, and its assembly names the song's bytes."""
+    song, effect = states["original Music Video song occurs once"], states["native Music Video audio preserved by assembly"]
+    assembled = json.loads((directory / "owner-v2-assembly.json").read_text())["audio"]
+    if (any(assembled[key] != song.get(key) for key in ("clipID", "startTicks", "sourceInTicks", "durationTicks"))
+            or assembled["trackID"] != song.get("canonicalTrackID") or assembled["source"]["sha256"] != song.get("sourceSHA256")):
+        return False
+    for moment in ("before", "after"):
+        tracks = json.loads((directory / f"owner-v2-picture-{moment}.json").read_text())["tracks"]
+        audible = [(track["id"], clip) for track in tracks if track["type"] == "audio" and not track["muted"] for clip in track["clips"]]
+        if sorted(clip["id"] for _, clip in audible) != sorted([song["clipID"], effect["clipID"]]):
+            return False
+        heard = {clip["id"]: (track, clip) for track, clip in audible}
+        (song_track, song_clip), (effect_track, effect_clip) = heard[song["clipID"]], heard[effect["clipID"]]
+        # The recorded media IDs are the ones whose files the app hashed.
+        if (song_track != song["canonicalTrackID"] or song_clip["startFrame"] != 0 or song_clip["trimStartFrame"] != 0
+                or effect_track != effect["trackID"] or song_clip["mediaRef"] == effect_clip["mediaRef"]
+                or any(song_clip[key] != song.get(key) for key in ("mediaRef", "durationFrames", "volume"))
+                or any(effect_clip[key] != effect.get(key) for key in ("mediaRef", "startFrame", "trimStartFrame", "durationFrames", "volume"))):
+            return False
+    return True
+
+
+def _reopened(row, directory, scale, performance):
+    """The kept selection and the aligned shots are those of the plan and assembly the reopened project shows."""
+    archive = directory / "object-context" / f"object-context-{int(scale * 100)}"
+    shots = [shot["id"] for shot in json.loads((archive / "actual-production-plan.json").read_text())["executionPlan"]["shots"]]
+    placements = [item for item in json.loads((archive / "actual-assembly.json").read_text())["placements"] if item["shotID"] == shots[0]]
+    return (len(placements) == 1 and row["selection"] == [placements[0].get("takeID"), placements[0].get("nativeRange", {}).get("id")]
+            and (not performance or row["reopened"]["alignedShots"] == shots))
+
+
 def _musicvideo_audio(states, row):
     """The song occurs once from film zero, beside exactly the prepared effect with its range and level."""
     song, effect, prepared = (states["original Music Video song occurs once"], states["native Music Video audio preserved by assembly"],
@@ -299,7 +397,9 @@ def _musicvideo_audio(states, row):
     return (bool(song.get("startupTrackID")) and song["startupTrackID"] == song.get("canonicalTrackID") and bool(song.get("clipID"))
             and checks.sha256_string(song.get("sourceSHA256")) and song.get("startTicks") == 0 and song.get("sourceInTicks") == 0
             and type(song.get("durationTicks")) is int and song["durationTicks"] > 0 and song.get("activeAudioClipCount") == 2
+            and type(song.get("durationFrames")) is int and song["durationFrames"] > 0 and song.get("volume") == 1
             and bool(prepared.get("clipID")) and effect.get("clipID") == prepared["clipID"] and effect.get("trackID") == prepared.get("trackID")
+            and bool(prepared.get("mediaID")) and effect.get("mediaRef") == prepared["mediaID"]
             and checks.sha256_string(effect.get("sourceSHA256")) and effect["sourceSHA256"] == prepared.get("sha256")
             and effect.get("startFrame") == 0 and _ints(effect.get("trimStartFrame"), effect.get("durationFrames"))
             and effect["trimStartFrame"] > 0 and effect["durationFrames"] == 2 * effect["trimStartFrame"]
@@ -328,7 +428,7 @@ def validate_section(case, section, rows, output, scale):
     if case == "planning":
         from planning_section_evidence import validate
         return validate(section, rows, output, scale)
-    if case not in SECTIONS or section not in SECTIONS[case] or scale not in checks.SCALES:
+    if case not in SECTIONS or section not in SECTIONS[case] or scale not in checks.case_scales(case):
         return False, []
     variant = VARIANTS[case]
     workflow = "core" if variant == "core" else "musicvideo"
@@ -404,7 +504,8 @@ def validate_section(case, section, rows, output, scale):
                          and checks.sha256_string(compiled.get("textSHA256")) and bool(compiled.get("id"))
                          and isinstance(compiled.get("height"), (int, float)) and compiled["height"] > 0
                          and compiled.get("coveredHeight", 0) >= compiled["height"] - 1
-                         and type(compiled.get("visiblePages")) is int and compiled["visiblePages"] >= 1)
+                         and type(compiled.get("visiblePages")) is int and compiled["visiblePages"] >= 1
+                         and _prerender(states, lists, directory))
             elif section == "take":
                 take_id, range_id = row.get("takeID"), row.get("rangeID")
                 valid = (isinstance(take_id, str) and bool(take_id) and isinstance(range_id, str) and bool(range_id)
@@ -412,7 +513,9 @@ def validate_section(case, section, rows, output, scale):
                          and states["native whole-take selection"].get("takeID") == take_id
                          and states["native reviewed range selected and inserted"].get("takeID") == take_id
                          and states["native reviewed range selected and inserted"].get("reviewID") == range_id
-                         and _take(states, directory, native) and (workflow == "core" or _arc(states))
+                         and _take(states, directory, native, take_id)
+                         and _submission(states, lists, directory, states.get("real performance timing audio uploaded"))
+                         and (workflow == "core" or _arc(states))
                          and (variant != "performance" or _upload(states)))
             elif section == "alignment":
                 from production_performance_evidence import validate as validate_alignment
@@ -421,7 +524,7 @@ def validate_section(case, section, rows, output, scale):
             elif section == "film":
                 valid = (_film(states, interactions, directory, row.get("delivery", {}))
                          and (workflow == "core" or (_musicvideo_film(states, native, directory, row["delivery"])
-                                                     and _musicvideo_audio(states, row))))
+                                                     and _musicvideo_audio(states, row) and _musicvideo_timeline(states, directory))))
             elif section == "cover":
                 valid = _cover(native, directory, row.get("cover", {}), states)
             else:
@@ -436,7 +539,8 @@ def validate_section(case, section, rows, output, scale):
                          and reopened.get("approvedPhases") == phases_expected
                          and reopened.get("selection") == row.get("selection") and isinstance(row.get("selection"), list)
                          and len(row["selection"]) == 2 and all(isinstance(value, str) and value for value in row["selection"])
-                         and (_aligned(reopened.get("alignedShots")) if variant == "performance" else reopened.get("alignedShots") == []))
+                         and (_aligned(reopened.get("alignedShots")) if variant == "performance" else reopened.get("alignedShots") == [])
+                         and _reopened(row, directory, scale, variant == "performance"))
             if not valid:
                 return False, []
     except (KeyError, TypeError, ValueError, OSError, AttributeError, ImportError, IndexError):

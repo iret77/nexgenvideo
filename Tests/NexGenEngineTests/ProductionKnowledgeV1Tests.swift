@@ -6,7 +6,7 @@ import Testing
 struct ProductionKnowledgeV1Tests {
     @Test("bundled catalog loads every initial profile and library")
     func bundledCatalog() throws {
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .v3_6_0)
 
         #expect(catalog.profiles.map(\.id.rawValue) == [
             "generative_film",

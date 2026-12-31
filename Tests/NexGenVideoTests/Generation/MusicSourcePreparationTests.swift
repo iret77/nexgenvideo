@@ -92,6 +92,20 @@ struct MusicSourcePreparationTests {
         #expect(prepared.preflight?() != nil)
         editor.timeline = timeline
         #expect(prepared.preflight?() == nil)
+        guard case .audio(let submission, _) = prepared.submission else {
+            Issue.record("Timeline music must be submitted as audio.")
+            return
+        }
+        let staleSource = try #require(submission.staleSource)
+        // Asked once more after the upload: another selection or an edit outside frames 30–91 keeps the order.
+        editor.selectedClipIds = [clip.id]
+        editor.timeline.tracks[0].clips.append(Fixtures.clip(id: "later-clip", mediaRef: source.id, start: 240, duration: 30))
+        #expect(staleSource() == nil)
+        editor.timeline.tracks[0].clips[0].opacity = 0.4
+        #expect(staleSource() != nil)
+        editor.timeline = timeline
+        editor.selectedClipIds = []
+        #expect(staleSource() == nil)
         let entryIndex = try #require(editor.mediaManifest.entries.firstIndex(where: { $0.id == source.id }))
         let originalSource = editor.mediaManifest.entries[entryIndex].source
         source.url = video

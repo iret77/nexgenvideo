@@ -43,7 +43,7 @@ struct ProductionTechniqueDecisionTests {
     private func expectedCompilerInputs(technique: String?) throws -> String {
         var hashes = [PipelineLayout.ledgerFile: "absent", PipelineLayout.briefFile: "absent"]
         if let technique {
-            hashes["production-technique.json"] = FileDigest.sha256(of: Data("production-technique/v1|3.6.0|\(technique)".utf8))
+            hashes["production-technique.json"] = FileDigest.sha256(of: Data("production-technique/v1|3.8.2|\(technique)".utf8))
         }
         return FileDigest.sha256(of: try GenerationPackageV1.canonicalData(CompilerInputs(
             compositionPolicy: "approved-artifacts/v2", artifactHashes: hashes, directives: [], locked: [])))
@@ -98,7 +98,7 @@ struct ProductionTechniqueDecisionTests {
         #expect(resumed.contains("Technique B, Block structure: ASSUMED"))
         #expect(resumed.contains("get_production_knowledge operation=read_plan plan=technique technique=B"))
         #expect(resumed.contains("video-prompting-711dce0e97b1 ("))
-        #expect(resumed.contains("video-prompting-2754d80e7b56-u14442 ("))
+        #expect(resumed.contains("video-prompting-2754d80e7b56-u16374 ("))
         #expect(!resumed.contains("video-prompting-2754d80e7b56 ("))
         #expect(!resumed.contains("show_dialog"))
     }
@@ -130,6 +130,37 @@ struct ProductionTechniqueDecisionTests {
                 try PipelineTechniqueDecision.record(change, phase: "render", dataRoot: current.root, input: input)
             }
         }
+        let message = AgentMessage(role: .user, blocks: [.text("The first shots are great. Don't change the light. The look  drifts between shots.")])
+        for invented in ["The look drifts between all shots.", "change the light.", "The look drifts"] {
+            var altered = change
+            altered["userDirection"] = invented
+            #expect(throws: ToolError.self) {
+                try PipelineTechniqueDecision.record(altered, phase: "render", dataRoot: current.root, input: message)
+            }
+        }
+        // A line break inside a sentence does not make its rest a whole one.
+        var broken = change
+        broken["userDirection"] = "wechsle den Stil."
+        #expect(throws: ToolError.self) {
+            try PipelineTechniqueDecision.record(broken, phase: "render", dataRoot: current.root,
+                input: AgentMessage(role: .user, blocks: [.text("Auf keinen Fall\nwechsle den Stil.")]))
+        }
+        let mixed = AgentMessage(role: .user, blocks: [.text("The first shots are great. \(direction) Go on.")])
+        let copy = try project()
+        defer { try? FileManager.default.removeItem(at: copy.home) }
+        try PipelineTechniqueDecision.record(recommendation, phase: "treatment", dataRoot: copy.root, input: nil)
+        try PipelineTechniqueDecision.record(change, phase: "render", dataRoot: copy.root, input: mixed)
+        #expect(try ProductionTechniqueStoreV1.load(dataRoot: copy.root)?.current?.answer?.answer == direction)
+
+        let url = ProductionTechniqueStoreV1.url(dataRoot: current.root)
+        let before = try Data(contentsOf: url)
+        do {
+            try PipelineTechniqueDecision.record(change, phase: "render", dataRoot: current.root, input: nil)
+            Issue.record("A change without the user's own chat message must be refused.")
+        } catch let error as ToolError {
+            #expect(error.localizedDescription.contains("ask for the different look in NexGenVideo's chat"))
+        }
+        #expect(try Data(contentsOf: url) == before)
         try PipelineTechniqueDecision.record(change, phase: "render", dataRoot: current.root, input: user)
         let state = try #require(try ProductionTechniqueStoreV1.load(dataRoot: current.root))
         #expect(state.decisions.map(\.status) == [.assumed, .confirmed])

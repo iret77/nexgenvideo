@@ -156,6 +156,9 @@ struct PatternRecommendationsTests {
         let matches = "Can work with the concept type (narrative)."
         #expect(try PatternFitPresentation.strongestReason(recommendation(band: "strong"), ranked: true) == matches)
         #expect(try PatternFitPresentation.strongestReason(recommendation(band: "weak"), ranked: true) == "Works against the tempo.")
+        let lighter = try recommendation(band: "strong", axes: [axis("concept_type", 0.25, "compatible", 0.75, "narrative → compatible"),
+            axis("lyrics_integration", 0.2, "ideal", 1, "metaphorical → ideal")])
+        #expect(PatternFitPresentation.strongestReason(lighter, ranked: true) == "Fits the lyrics integration (metaphorical).")
         let provisional = try recommendation(band: "provisional")
         #expect(PatternFitPresentation.strongestReason(provisional, ranked: true) == "Not ranked: inputs or confidence are incomplete.")
         #expect(PatternFitPresentation.strongestReason(provisional, ranked: false) == matches)
@@ -166,8 +169,10 @@ struct PatternRecommendationsTests {
     @Test func theOneLineNeverFallsBackToTheIndex() throws {
         let stretched = try recommendation(band: "provisional", axes: [axis("figures", 0.1, "stretch", 0.4, "none → stretch")])
         #expect(PatternFitPresentation.strongestReason(stretched, ranked: false) == "A stretch for the figures (none).")
-        let unlisted = try recommendation(band: "weak", axes: [axis("polish", 0.1, "unlisted", 0.4, "raw → unlisted")])
+        let unlisted = try recommendation(band: "weak", axes: [axis("polish", 0.1, "unlisted", 0.5, "raw → unlisted")])
         #expect(PatternFitPresentation.strongestReason(unlisted, ranked: true) == "Says nothing about the polish (raw).")
+        let onsets = try recommendation(band: "weak", axes: [axis("onset_density_hz", 0.1, "conflict", 0, "3.2 → avoid")])
+        #expect(PatternFitPresentation.strongestReason(onsets, ranked: true) == "Works against the onset density.")
         #expect(try PatternFitPresentation.strongestReason(recommendation(band: "provisional", axes: []), ranked: false)
             == "Too little is known to compare this pattern.")
     }

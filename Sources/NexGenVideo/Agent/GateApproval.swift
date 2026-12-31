@@ -51,21 +51,26 @@ struct PhaseReopenRequest: Equatable, Sendable {
     let change: String
     let reason: String
 
-    init(change: String, reason: String) throws {
-        self.change = try Self.sentence(change, field: "change")
-        self.reason = try Self.sentence(reason, field: "reason")
+    /// `viewIDs` are the project's own location views; a hyphenated one reads like prose, so it is only found by name.
+    init(change: String, reason: String, viewIDs: Set<String> = []) throws {
+        self.change = try Self.sentence(change, field: "change", viewIDs: viewIDs)
+        self.reason = try Self.sentence(reason, field: "reason", viewIDs: viewIDs)
     }
 
-    private static func sentence(_ value: String, field: String) throws -> String {
+    private static func sentence(_ value: String, field: String, viewIDs: Set<String>) throws -> String {
         let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
         let identifiers = [
             #"[_/\\`\r\n]|[\p{L}\d]\.\p{L}|\p{L}\.\d"#,
             #"(?i)\b(?:[a-z]{1,4}|beat|shot|step|scene|phase|version|rev|revision|artifact)[-:#]?\d+[\p{L}\d-]*\b"#,
             #"(?i)\b(?:step|beat|phase|version|revision|rev|artifact|v)\s*[-:#]?\s*\d+|#\d+"#,
             #"(?i)\b(?:artifacts?|schema|yaml|json|sha256)\b"#,
+            #"\p{L}-\d|\p{L}\d+-\p{L}"#,
+            #"\b\p{Ll}{2,}\p{Lu}\p{Ll}"#,
         ]
+        let words = Set(text.split { !($0.isLetter || $0.isNumber || $0 == "-") }.map(String.init))
         guard text.count <= maxLength, text.contains(where: { $0.isLetter }),
-              !identifiers.contains(where: { text.range(of: $0, options: .regularExpression) != nil }) else {
+              !identifiers.contains(where: { text.range(of: $0, options: .regularExpression) != nil }),
+              words.filter({ $0.contains("-") }).isDisjoint(with: viewIDs) else {
             throw ToolError("Rewrite rewind.\(field) in plain language in at most \(maxLength) characters. Omit internal IDs, keys, file names and versions. Call rewind again.")
         }
         return text.last.map { ".!?。！？".contains($0) } == true ? text : text + "."

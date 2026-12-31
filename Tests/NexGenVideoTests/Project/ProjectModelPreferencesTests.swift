@@ -155,6 +155,30 @@ struct ProjectModelPreferencesTests {
         #expect(try Data(contentsOf: home.appendingPathComponent(ProjectModelPreferences.filename)) == newer)
     }
 
+    @Test @MainActor func preferencesANewerAppWritesIntoTheOpenCopyStayUntilTheUserReplacesThem() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let package = directory.appendingPathComponent("Open.ngv")
+        try Fixtures.prepareProjectPackage(at: package)
+        let document = try await VideoProject.load(from: package, agentService: AgentService(refreshBackendStatusOnInit: false))
+        document.makeWindowControllers()
+        defer { document.close(); try? FileManager.default.removeItem(at: directory) }
+        let editor = document.editorViewModel
+        let file = try #require(editor.workingRoot).appendingPathComponent(ProjectModelPreferences.filename)
+        let newer = Data(#"{"schema":2,"preferred":{"video_from_text":{"id":"fal-ai/veo3"}}}"#.utf8)
+        try newer.write(to: file)
+        try document.checkpointForProductionUpgrade()
+        #expect(try Data(contentsOf: file) == newer)
+        #expect(editor.projectModelPreferences.isUnreadable)
+        let saved = directory.appendingPathComponent("Saved.ngv")
+        try await save(document, to: saved)
+        #expect(try Data(contentsOf: saved.appendingPathComponent(ProjectModelPreferences.filename)) == newer)
+
+        editor.confirmReplacingUnreadableModelPreferences = { true }
+        #expect(editor.setPreferredModel("fal-ai/veo3", for: .videoFromText))
+        try document.checkpointForProductionUpgrade()
+        #expect(try ProjectModelPreferences.decode(Data(contentsOf: file)) == ProjectModelPreferences([.videoFromText: "fal-ai/veo3"]))
+    }
+
     @Test func preferencesDoNotReadASymlinkTarget() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let package = directory.appendingPathComponent("Project.ngv")

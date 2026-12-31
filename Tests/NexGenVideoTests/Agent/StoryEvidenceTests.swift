@@ -153,6 +153,21 @@ struct StoryEvidenceTests {
         #expect(try context.ledgerSubjects(of: obligation("look", .look, "Easel"), dataRoot: root).isEmpty)
     }
 
+    @Test(arguments: [
+        ("Dr. Smith from the front.", true), ("The 2. Etage seen from the U.S. side, 3.5 m high.", true),
+        ("A sign that reads “Welcome! Come in.” from the front.", true),
+        ("The letter. A hat.", false), ("What a letter! The hat lies beside it.", false), ("Der Brief von vorn. Ein Hut.", false),
+        ("Das Tor im 3. Stock, gesehen am 12. März.", true), ("Die Tür zwischen dem 1. und 2. Stock.", true), ("Ein Zimmer mit ca. drei Betten.", true),
+        ("Das Tor trägt die Nummer 12. Daneben wartet ein Fuchs.", false), ("Das Tor ist die 12. Daneben wartet ein Fuchs.", false),
+        ("The door shows number 7. A fox waits.", false), ("Das Tor von vorn. daneben wartet ein Fuchs.", false),
+    ])
+    func theExpectedLineIsOneSentence(expected: String, passes: Bool) {
+        do {
+            _ = try StoryImageRequestInput.parse(["expected": expected])
+            #expect(passes, "\(expected)")
+        } catch { #expect(!passes && error.localizedDescription.contains("one sentence"), "\(expected)") }
+    }
+
     @Test func aRequestThatFulfilsNoObligationIsRefused() throws {
         let written = [content("letter", "Three lines of handwriting")]
         let plan = check([obligation("letter", .prop, "Letter"), obligation("clay", .geometry, "Main Street"), obligation("skipped", .prop, "Letter")],
@@ -518,8 +533,37 @@ struct StoryEvidenceTests {
         #expect(farewell.shows == "Farewell")
         #expect(try settled("blank", later.text, all, earlier: farewell) == farewell)
         #expect(try settled("Rex", "Rex", all, earlier: answer) == answer)
+        // An answer saved before the card recorded its place still holds against older words, chosen or typed.
+        let saved = content("letter", "blank", .user)
+        for old in [StoryUserTexts.Message(id: UUID(), text: "", isCardAnswer: true, about: "Letter"),
+                    .init(id: UUID(), text: "blank", isCardAnswer: true, about: "Her note")] {
+            #expect(try settled("Dear Alice", before.text, [[before, old]], earlier: saved) == saved)
+            #expect(try settled("Farewell", next.text, [[before, old, next]], earlier: saved).shows == "Farewell")
+        }
         // Without an answer on the card the user's words decide wherever they stand.
         #expect(try settled("Dear Alice", before.text, chats, earlier: content("letter", "blank", .user)).shows == "Dear Alice")
+    }
+
+    @Test func aDeniedBlankIsNoProofOfAnEmptyObject() throws {
+        func source(_ quote: String) throws -> StoryEvidenceV2.Content.Source {
+            try StoryUserTexts(story: quote, others: []).content(.init(entityID: "letter", shows: "blank", userQuote: quote)).source
+        }
+        for denied in ["The letter is not empty.", "The letter isn't quite blank.", "Der Brief ist nicht leer."] {
+            #expect(throws: ToolError.self, "\(denied)") { try source(denied) }
+        }
+        #expect(try source("The canvas is not empty, but leave the letter blank.") == .user)
+        #expect(!StoryPictureSurface.saysUnlettered("The sign is not empty."))
+        #expect(StoryPictureSurface.saysUnlettered("The sign is empty."))
+    }
+
+    @Test func aCardFromAnEarlierVersionIsStillRecognized() {
+        func isAnswer(_ subject: String, _ key: String) -> Bool {
+            StoryDecisionPlan.isAnswer(.init(label: "Letter", values: [], questionKey: key, subject: subject))
+        }
+        #expect(isAnswer("dialog:" + UUID().uuidString, "content-0"))
+        #expect(isAnswer("dialog:story-decision-" + UUID().uuidString, "content-0"))
+        #expect(!isAnswer("dialog:" + UUID().uuidString, "ending"))
+        #expect(!isAnswer("dialog:letter", "content-0"))
     }
 
     private func waiting(_ ideas: [StoryEvidenceV2.Content]) -> StoryEvidenceV2 {

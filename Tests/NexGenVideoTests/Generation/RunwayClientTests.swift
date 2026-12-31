@@ -403,6 +403,14 @@ struct RunwayClientTests {
                 body: #"{"id":"task-refunded","status":"FAILED","failure":"Content moderation","cost":{"credits":0}}"#
             )
         )
+        FixtureURLProtocol.enqueue(
+            method: "GET",
+            pathSuffix: "/tasks/task-refused",
+            result: .response(
+                status: 200,
+                body: #"{"id":"task-refused","status":"FAILED","failure":"Declined.","failureCode":"SAFETY.OUTPUT.VIDEO","cost":{"credits":5}}"#
+            )
+        )
         let testSession = session()
         defer { testSession.invalidateAndCancel() }
         let client = RunwayClient(apiKey: "runway-secret", session: testSession, pollIntervalNanoseconds: 0)
@@ -426,6 +434,15 @@ struct RunwayClientTests {
         } catch let failure as RunwayClient.TaskFailure {
             #expect(failure.message == "Content moderation")
             #expect(failure.cost?.amount == 0)
+            #expect(failure.contentRefusal == nil)
+        }
+        do {
+            _ = try await client.result(taskId: "task-refused")
+            Issue.record("Expected a moderated Runway task to throw")
+        } catch let failure as RunwayClient.TaskFailure {
+            #expect(failure.contentRefusal?.stage == .output)
+            #expect(failure.contentRefusal?.message == "Declined.")
+            #expect(failure.cost?.amount == 5)
         }
     }
 }

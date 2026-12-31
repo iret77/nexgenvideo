@@ -22,8 +22,15 @@ enum MediaInspectorInputs: Equatable, Sendable {
     case notRecorded
     case recorded([MediaInspectorInput])
 
+    /// A Bible subject whose current sheet is a project file.
+    struct Subject: Equatable, Sendable {
+        let id: String
+        let name: String
+    }
+
     static func resolve(input: GenerationInput?, package: GenerationPackageV1?, library: [String: URL],
-                        subjects: [String: String]) -> Self {
+                        projectReferences: [GenerationPackageInputs.ProjectReferenceStatus?] = [],
+                        subjects: [String: [Subject]]) -> Self {
         guard let input else { return .none }
         guard let references = package?.payload.references ?? input.referenceReceipts else { return .notRecorded }
         guard !references.isEmpty else { return .none }
@@ -31,7 +38,12 @@ enum MediaInspectorInputs: Equatable, Sendable {
         let paths = references.map { reference in
             package.flatMap { try? GenerationPackageInputs.projectReferencePath(reference, package: $0) }
         }
-        let labels = Self.labels(subjects: paths.map { $0.flatMap { subjects[$0] } }, roles: roles)
+        let names = references.indices.map { index -> String? in
+            guard let path = paths[index], projectReferences.indices.contains(index) else { return nil }
+            return subject(of: subjects[path] ?? [], status: projectReferences[index],
+                recordedID: package.flatMap { GenerationPackageInputs.recordedSubjectID(references[index], package: $0) })
+        }
+        let labels = Self.labels(subjects: names, roles: roles)
         return .recorded(references.indices.map { index in
             let reference = references[index]
             return .init(id: index, label: labels[index], type: ClipType(rawValue: reference.type), assetID: reference.assetID,
@@ -39,6 +51,12 @@ enum MediaInspectorInputs: Equatable, Sendable {
                     ? .project(path: paths[index], sha256: reference.sourceSHA256)
                     : .library(url: library[reference.assetID], sha256: reference.sourceSHA256))
         })
+    }
+
+    /// Named only while the subject's sheet still has the bytes that were used, and only for the subject the request recorded.
+    static func subject(of current: [Subject], status: GenerationPackageInputs.ProjectReferenceStatus?, recordedID: String?) -> String? {
+        guard case .verified? = status, let recordedID else { return nil }
+        return current.first { $0.id == recordedID }?.name
     }
 
     /// The verified subject, else what the input was used as, else its number.
@@ -229,7 +247,7 @@ private struct MediaInspectorInputTile: View {
                 .foregroundStyle(AppTheme.Text.secondaryColor)
                 .multilineTextAlignment(.center)
             if let original {
-                Button("Relink…") { editor.presentRelinkPanel(for: original) }
+                Button("Relink…", systemImage: "link") { editor.presentRelinkPanel(for: original) }
                     .buttonStyle(InlineActionButtonStyle())
                     .accessibilityLabel("Relink \(input.label)")
                     .reviewAcceptanceProbe("media.asset.input.\(input.id).relink")

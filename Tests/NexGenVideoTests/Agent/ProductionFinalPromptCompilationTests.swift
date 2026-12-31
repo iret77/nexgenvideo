@@ -50,7 +50,8 @@ struct ProductionFinalPromptCompilationTests {
         func arguments(_ shots: [PipelineProductionPlanWriter.ShotProposal]) throws -> [String: Any] {
             ["origin": "agentRevision", "proposal": try ProductionPlanningAcceptanceFixture.object(PipelineProductionPlanWriter.Proposal(
                 expectedDraftFingerprint: inputs.proposal.expectedDraftFingerprint,
-                expectedAssetGraphFingerprint: inputs.proposal.expectedAssetGraphFingerprint, shots: shots))]
+                expectedAssetGraphFingerprint: inputs.proposal.expectedAssetGraphFingerprint, shots: shots,
+                sceneContinuity: inputs.proposal.sceneContinuity))]
         }
         let withoutExtraFootage = await executor.execute(name: "write_shotlist", args: try arguments(proposed(seconds: 4)))
         #expect(withoutExtraFootage.isError)
@@ -68,7 +69,8 @@ struct ProductionFinalPromptCompilationTests {
         // A model below the Brief's resolution is refused for a new choice and kept for a shot that already has it.
         let choices = candidates.map(PipelineProductionPlanWriter.CandidateInput.init)
         let plan = PipelineProductionPlanWriter.Proposal(expectedDraftFingerprint: inputs.proposal.expectedDraftFingerprint,
-            expectedAssetGraphFingerprint: inputs.proposal.expectedAssetGraphFingerprint, shots: shots)
+            expectedAssetGraphFingerprint: inputs.proposal.expectedAssetGraphFingerprint, shots: shots,
+            sceneContinuity: inputs.proposal.sceneContinuity)
         #expect { try BriefResolutionBinding.requireRoutes(in: plan, candidates: choices, brief: .res1080p, inPlace: { inputs.proposal }) }
             throws: { $0.localizedDescription.contains("Shot 1: the selected video model delivers up to 720p, but the Brief asks for 1080p.") }
         try BriefResolutionBinding.requireRoutes(in: plan, candidates: choices, brief: .res1080p, inPlace: { plan })
@@ -98,7 +100,7 @@ struct ProductionFinalPromptCompilationTests {
             expectedAssetGraphFingerprint: head.proposal.expectedAssetGraphFingerprint, shots: head.proposal.shots.map {
                 .init(execution: $0.execution, nativeDurationTicks: 4 * second, sourceInTicks: 0, coreInputs: $0.coreInputs,
                     referenceDemands: $0.referenceDemands, selectedModelID: $0.selectedModelID, selectedOffering: $0.selectedOffering)
-            })
+            }, sceneContinuity: head.proposal.sceneContinuity)
         let editAccess = try PipelineNativeEditAccess(editor: editor, label: "Extra footage")
         let editable = edited.candidates
         await #expect {

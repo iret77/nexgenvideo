@@ -278,6 +278,9 @@ struct GenerationBatchContent: View {
     /// The dock scrolls the tiles itself below its own header; in the AI activity the list around the batches scrolls.
     let scrolls: Bool
     @State private var facts: GenerationBatchFacts?
+    @State private var loadedRequest: GenerationBatchFacts.Request?
+    /// In the list only a row in view reads the project; the dock always shows its batch.
+    @State private var isInView = false
     @State private var showsDetails = false
     @State private var tilesHeight: CGFloat?
     @State private var detailsHeight: CGFloat?
@@ -286,10 +289,12 @@ struct GenerationBatchContent: View {
     private var id: String { snapshot.batch.id }
 
     var body: some View {
-        let library = Dictionary(editor.mediaAssets.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let presentation = GenerationBatchPresentation(snapshot: snapshot, facts: facts, progresses: progresses, library: Set(library.keys),
-            downloads: library.compactMapValues { $0.hasFailedDownload ? .failed : $0.isRetryingDownload ? .running : nil })
-        let request = GenerationBatchFacts.Request(snapshot, editor: editor)
+        let project = coordinator.projectState.state(of: editor)
+        let library = project?.library ?? [:]
+        let presentation = GenerationBatchPresentation(snapshot: snapshot, facts: facts, progresses: progresses,
+            library: project?.libraryIDs ?? [], downloads: project?.downloads ?? [:])
+        let isShown = scrolls || isInView
+        let request = isShown ? GenerationBatchFacts.Request(snapshot, editor: editor) : nil
         VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
             actions(presentation, library: library)
             scrolled($tilesHeight) { tiles(presentation, library: library) }
@@ -302,17 +307,25 @@ struct GenerationBatchContent: View {
                 scrolled($detailsHeight) { details(presentation, library: library) }
             }
         }
-        .task(id: request) {
-            guard let request else { facts = nil; return }
+        .onScrollVisibilityChange(threshold: 0.01) { isInView = $0 }
+        .task(id: FactsKey(request: request, isShown: isShown)) {
+            guard isShown else { return }
+            guard let request else { facts = nil; loadedRequest = nil; return }
+            // Scrolling back to an unchanged batch reads nothing again.
+            guard request != loadedRequest else { return }
             let loaded = await Task.detached(priority: .utility) { GenerationBatchFacts.load(request) }.value
-            if !Task.isCancelled { facts = loaded }
+            if !Task.isCancelled { facts = loaded; loadedRequest = request }
         }
+    }
+
+    private struct FactsKey: Equatable {
+        let request: GenerationBatchFacts.Request?
+        let isShown: Bool
     }
 
     /// A recorded job moves only while this Mac works on the batch.
     private var progresses: Bool {
-        if coordinator.activeBatchID == id { return true }
-        return snapshot.authorityAvailable && coordinator.continuation(for: snapshot, editor: editor) != .recordedJobs
+        coordinator.attends(to: .running, in: snapshot)
     }
 
     @ViewBuilder

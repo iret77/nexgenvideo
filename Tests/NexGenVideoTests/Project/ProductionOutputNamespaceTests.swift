@@ -27,6 +27,22 @@ struct ProductionOutputNamespaceTests {
         }
     }
 
+    @Test func aDamagedRecordIsNotReportedAsATakenPath() throws {
+        let root = try fixture()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dataRoot = root.appendingPathComponent("pipeline")
+        try ProductionOutputNamespace.initialize(dataRoot: dataRoot, workflow: .core(.current))
+        let valid = try record(dataRoot)
+        let foreign = ProductionOutputNamespace.Record(schema: "production-output-namespace/v0", id: valid.id, protectedPaths: [])
+        for damaged in [try JSONEncoder().encode(foreign), Data("{".utf8)] {
+            try damaged.write(to: dataRoot.appendingPathComponent(ProductionOutputNamespace.relativePath))
+            let error = #expect(throws: ProductionOutputNamespace.NamespaceError.self) {
+                try ProductionOutputNamespace.namespacedNewOutput("bible/new.png", dataRoot: dataRoot)
+            }
+            guard case .damagedRecord = error else { Issue.record("Unexpected error \(String(describing: error))"); return }
+        }
+    }
+
     @Test(arguments: [nil, "paid video", "paid vi"] as [String?])
     func aCopyLeftByAnInterruptedRecordingIsTakenOver(leftover: String?) throws {
         let root = try fixture()

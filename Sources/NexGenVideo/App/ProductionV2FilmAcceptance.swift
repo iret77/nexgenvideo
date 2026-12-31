@@ -82,8 +82,14 @@ enum ProductionV2FilmAcceptance {
                     == Set([song.clipID] + (additionalAudio.map { [$0.clip.id] } ?? [])) else {
                 throw failed("Assembly duplicated, moved or changed the original startup song instead of replacing its one track.")
             }
+            let songClip = track.clips[0]
+            guard let media = receipt.media.first(where: { $0.mediaID == songClip.mediaRef }),
+                  try await mediaSHA256(songClip.mediaRef, editor: editor) == media.source.sha256 else {
+                throw failed("The song clip plays another file than the prepared soundtrack.")
+            }
             try driver.record("original Music Video song occurs once", fields: ["startupTrackID": songAnchor.trackID,
                 "canonicalTrackID": song.trackID, "clipID": song.clipID, "sourceSHA256": song.source.sha256,
+                "mediaRef": songClip.mediaRef, "durationFrames": songClip.durationFrames, "volume": songClip.volume,
                 "startTicks": song.startTicks, "sourceInTicks": song.sourceInTicks, "durationTicks": song.durationTicks,
                 "activeAudioClipCount": 1 + (additionalAudio == nil ? 0 : 1)])
         }
@@ -93,14 +99,16 @@ enum ProductionV2FilmAcceptance {
                   track.clips.first(where: { $0.id == additionalAudio.clip.id }) == additionalAudio.clip,
                   let layer = receipt.additionalAudio?.first(where: { $0.clipID == additionalAudio.clip.id }),
                   receipt.additionalAudio?.count == 1, layer.trackID == additionalAudio.trackID,
-                  layer.source.sha256 == additionalAudio.sha256, layer.source.path == additionalAudio.path else {
+                  layer.source.sha256 == additionalAudio.sha256, layer.source.path == additionalAudio.path,
+                  try await mediaSHA256(additionalAudio.clip.mediaRef, editor: editor) == additionalAudio.sha256 else {
                 throw failed("Assembly did not preserve the actual natively inserted and levelled additional audio clip.")
             }
             try driver.record("native Music Video audio preserved by assembly", fields: ["clipID": additionalAudio.clip.id,
-                "trackID": additionalAudio.trackID, "sourceSHA256": additionalAudio.sha256,
+                "trackID": additionalAudio.trackID, "sourceSHA256": additionalAudio.sha256, "mediaRef": additionalAudio.clip.mediaRef,
                 "startFrame": additionalAudio.clip.startFrame, "trimStartFrame": additionalAudio.clip.trimStartFrame,
                 "durationFrames": additionalAudio.clip.durationFrames, "volume": additionalAudio.clip.volume])
         }
+        try PlanningWriterIO.json(proof).write(to: output.appendingPathComponent("owner-v2-assembly.json"), options: .atomic)
         try driver.record("native production assembly", fields: ["fingerprint": assembled.fingerprint,
             "shotIDs": proof.placements.map(\.shotID), "clipIDs": proof.placements.map(\.clipID)])
         try await ProductionV2PlanningAcceptance.approve("render", artifact: PipelineLayout.renderManifestFile(phase: "final"),
@@ -123,6 +131,11 @@ enum ProductionV2FilmAcceptance {
         let result = try await export(context: context, driver: driver, proof: proof, review: review, output: output, finishing: finishing)
         return result.merging(["reviewedBoundaries": review.cutFrames, "reviewFilmSHA256": review.reel.sha256,
             "styleFingerprint": style.fingerprint, "styleFindingCount": style.findings.count]) { _, new in new }
+    }
+
+    private static func mediaSHA256(_ id: String, editor: EditorViewModel) async throws -> String? {
+        guard let url = editor.mediaAssets.first(where: { $0.id == id })?.url else { return nil }
+        return try await Task.detached { try FileDigest.sha256(of: url) }.value
     }
 
     private static func reviewFilm(context: ProductionPlanningAcceptanceFixture.Context,
@@ -222,8 +235,12 @@ enum ProductionV2FilmAcceptance {
                 observation: "The actual cut at frame \(cut) and both adjacent pictures were played and accepted.", draft: draft, driver: driver)
             try driver.capture("review-boundary-\(cut)", target: window)
         }
-        try await driver.click("sequence.adjacent", in: window, enabled: false)
-        try await driver.wait("all picture boundaries explicitly confirmed") { driver.state("sequence.adjacent", in: window) == true }
+        if draft.snapshot?.input.cutScope == nil {
+            try await driver.click("sequence.adjacent", in: window, enabled: false)
+            try await driver.wait("all picture boundaries explicitly confirmed") { driver.state("sequence.adjacent", in: window) == true }
+        } else {
+            try await decideCuts(draft: draft, cuts: cuts, driver: driver)
+        }
         var performanceChecks: [ProductionMusicCoverageRequirementV2] = []
         if editor.declaredPluginBinding?.id == "musicvideo" {
             performanceChecks = try await Task.detached {
@@ -364,6 +381,38 @@ enum ProductionV2FilmAcceptance {
                 && !editor.productionSequenceReviewDraft.stale,
             "timelineUnchanged": reopenTimelineUnchanged])
         return review
+    }
+
+    private static func decideCuts(draft: ProductionSequenceReviewView.Draft, cuts: [Int],
+                                   driver: ProductionVisualSourcesDriver) async throws {
+        let window = driver.window
+        guard draft.cuts.map(\.cut.cutFrame) == cuts, draft.cuts.allSatisfy({ $0.verdict == .open && $0.measurement != nil }) else {
+            throw failed("The film review does not list every actual cut as measured and undecided.")
+        }
+        guard driver.state("sequence.record", in: window) == false else { throw failed("Undecided cuts can be recorded.") }
+        if let lost = draft.snapshot?.input.cutScope?.lostResults.first { throw failed("The edit drops a required result. " + lost.message) }
+        for row in draft.cuts {
+            let key = String(row.cut.cutFrame)
+            guard row.canBeCleared(plan: draft.snapshot?.input.cutScope?.plan) else {
+                throw failed("The cut at frame \(key) repeats almost the same picture (similarity \(row.measurement?.similarity ?? 0)).")
+            }
+            if driver.state("sequence.cut.light." + key, in: window) != nil {
+                try await driver.click("sequence.cut.light." + key, in: window, enabled: false)
+            }
+            try await driver.picker("sequence.cut.verdict." + key, title: "Clear",
+                expected: ProductionCutChecksV1.Verdict.clear.rawValue, in: window)
+            try await driver.fill("sequence.cut.observation." + key,
+                value: "Both pictures at frame \(key) were played; the shape and the light change as this fixture intends.", in: window)
+        }
+        for mirror in draft.mirrors {
+            for point in ProductionCutChecksV1.MirrorPoint.allCases {
+                try await driver.click("sequence.mirror." + point.rawValue + "." + mirror.id, in: window, enabled: false)
+            }
+            try await driver.fill("sequence.mirror.observation." + mirror.id,
+                value: "One plain shape on a pale wall; nothing in the picture has a side.", in: window)
+        }
+        try await driver.wait("every cut decided") { draft.cuts.allSatisfy { $0.verdict == .clear } && draft.mirrors.allSatisfy(\.isAnswered) }
+        try driver.capture("review-cuts-decided", target: window)
     }
 
     private static func reviewStyle(context: ProductionPlanningAcceptanceFixture.Context,

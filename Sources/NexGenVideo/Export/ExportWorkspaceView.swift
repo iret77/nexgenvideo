@@ -9,6 +9,7 @@ struct ExportWorkspaceView: View {
     /// The export whose details are open; opening them selects it, because the evidence belongs to the selected export.
     @State private var detailsID: String?
     @State private var attempt: DeliveryAttemptV1?
+    @State private var isFinal = false
     @State private var artwork: ExportArtworkSnapshot?
     @State private var currentTimelineSHA256: String?
     @State private var evidenceError: String?
@@ -25,10 +26,23 @@ struct ExportWorkspaceView: View {
         "\(editor.openWorkingCopyKey ?? "closed")/\(selected?.id ?? "none")/\(selected?.status.rawValue ?? "none")/\(verificationRevision)"
     }
 
+    private var showsCurrentCut: Bool { attempt.map { $0.finishedTimelineSHA256 == currentTimelineSHA256 } ?? false }
+    /// Changes with the shown export, the cut, the production state and every newly recorded film review.
+    private var finalKey: String {
+        "\(attempt?.id ?? "none")/\(showsCurrentCut)/\(editor.engineStateRevision)/\(editor.productionSequenceReviewDraft.recordings)"
+    }
+
     var body: some View {
         VStack(spacing: AppTheme.Spacing.none) {
             HStack {
                 Text("Exports").interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
+                if !jobs.isEmpty {
+                    Text("\(jobs.count)")
+                        .monospacedDigit()
+                        .foregroundStyle(AppTheme.Text.secondaryColor)
+                        .accessibilityLabel(jobs.count == 1 ? Text("1 export") : Text("\(jobs.count) exports"))
+                        .reviewAcceptanceProbe("export.count", text: String(jobs.count))
+                }
                 Spacer(minLength: AppTheme.Spacing.none)
             }
             .padding(.horizontal, AppTheme.Spacing.md)
@@ -61,6 +75,7 @@ struct ExportWorkspaceView: View {
             currentTimelineSHA256 = try? ExportArtwork.timelineHash(editor.timeline)
         }
         .task(id: evidenceKey) { await loadEvidence() }
+        .task(id: finalKey) { await checkFinal() }
     }
 
     private var filmSummary: some View {
@@ -75,7 +90,7 @@ struct ExportWorkspaceView: View {
     private func jobCard(_ job: ExportJob) -> some View {
         let isSelected = selected?.id == job.id, isOpen = detailsID == job.id && isSelected
         return ExportJobCard(job: job, selected: isSelected, checkFailure: checkFailures[job.id],
-            canRetry: queue.canRetry(jobID: job.id),
+            canRetry: queue.canRetry(jobID: job.id), verification: verificationRevision,
             showsDetails: Binding(get: { detailsID == job.id && selected?.id == job.id }, set: { open in
                 detailsID = open ? job.id : nil
                 if open { selectedID = job.id }
@@ -131,6 +146,10 @@ struct ExportWorkspaceView: View {
             Text("Verified output")
                 .reviewAcceptanceProbe("export.qc.job", text: attempt.id).fontWeight(AppTheme.FontWeight.semibold)
                 .reviewAcceptanceProbe("export.qc", text: qc.passed ? "passed" : "failed")
+            if isFinal, showsCurrentCut {
+                Text("Final").fontWeight(AppTheme.FontWeight.medium)
+                    .reviewAcceptanceProbe("export.final", text: attempt.id)
+            }
             Text("\(qc.width) × \(qc.height) · \(qc.fpsNumerator)/\(qc.fpsDenominator) fps · \(qc.videoCodec)")
             Text("Duration: \(PackSurfaceFormat.totalDuration(value: qc.durationValue, timescale: qc.durationTimescale))")
             Text(qc.audioCodec.map { "Audio: \($0) · \(qc.audioChannels) channels" } ?? "No audio track")
@@ -194,5 +213,16 @@ struct ExportWorkspaceView: View {
         }
         completedVerificationKey = identity
         loadingEvidence = false
+    }
+
+    private func checkFinal() async {
+        isFinal = false
+        guard let attempt, showsCurrentCut, let root = editor.workingRoot.flatMap({ try? ExportDataRoot.resolve(in: $0) }) else { return }
+        let identity = finalKey, timeline = editor.timeline, resolver = editor.mediaResolver.snapshot()
+        let belongsToReview = await Task.detached(priority: .utility) {
+            PipelineDeliveryStore.isFinal(attempt, timeline: timeline, resolver: resolver, dataRoot: root)
+        }.value
+        guard !Task.isCancelled, identity == finalKey else { return }
+        isFinal = belongsToReview
     }
 }

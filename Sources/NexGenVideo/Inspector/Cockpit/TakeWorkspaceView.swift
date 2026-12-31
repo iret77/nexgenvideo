@@ -42,16 +42,27 @@ struct TakeWorkspaceView: View {
         let range: ReviewedTakeRange.Range?
         let rangeProblem: String?
         let still: VideoStill.Request
+        var inEdit = false
         var id: String { take.id }
         var mark: FilmTileView.Mark? {
             if selected { return .chosen }
-            return review.map { $0.accepted ? .reviewed : .rejected }
+            return switch review?.state {
+            case .accepted?: .reviewed
+            case .rejected?: .rejected
+            case .open?, .planChanged?, nil: nil
+            }
         }
         var status: String {
+            if inEdit { return String(localized: "In edit") }
             if selected { return String(localized: "Selected") }
             if outdated { return String(localized: "Selection no longer current") }
             guard let review else { return String(localized: "Needs review") }
-            return review.accepted ? String(localized: "Reviewed") : String(localized: "Rejected")
+            switch review.state {
+            case .accepted: return String(localized: "Reviewed")
+            case .rejected: return String(localized: "Rejected")
+            case .open: return String(localized: "Review not finished")
+            case .planChanged: return String(localized: "Plan changed, review again")
+            }
         }
     }
 
@@ -92,11 +103,11 @@ struct TakeWorkspaceView: View {
                         }
                     }
                     TakeRepairView(snapshot: snapshot, canWrite: writesAvailable).id(snapshot.take.id)
-                    DisclosureSection("Submitted direction and image references") {
+                    DisclosureSection("Submitted direction and image references", probe: "take.workspace.references") {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                             PromptTextBlock(text: snapshot.take.generationInput.prompt, subject: snapshot.take.id)
-                            ForEach(Array(snapshot.referenceImages.enumerated()), id: \.offset) { index, reference in
-                                let images = ProductionImage.takeReferences(snapshot)
+                            let images = ProductionImage.takeReferences(snapshot)
+                            ForEach(images.indices, id: \.self) { index in
                                 ProductionImageThumbnail(image: images[index], images: images, backLabel: "Take review",
                                     tileHeight: AppTheme.ComponentSize.toolImagePreviewMaxHeight,
                                     probe: "take.reference.open.\(index)")
@@ -125,6 +136,10 @@ struct TakeWorkspaceView: View {
         .reviewAcceptanceProbe("take.workspace")
         .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") { await load() }
         .task(id: "\(editor.workingRoot?.path ?? ""):\(selectedID):\(attempt)") { await select() }
+        .task(id: player.map { ObjectIdentifier($0) }) { await openPlayer() }
+        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification).receive(on: DispatchQueue.main)) {
+            if let item = $0.object as? AVPlayerItem { playerFailed(item) }
+        }
         .onDisappear { player?.pause() }
     }
 
@@ -194,8 +209,9 @@ struct TakeWorkspaceView: View {
                             do { range = try TakeTilePresentation.selectedRange(of: take, dataRoot: root) }
                             catch { rangeProblem = String(localized: "The range selected for the film cannot be read. Review the take again and select its range.") }
                         }
+                        let expected = try projection.flatMap { try TakeReview.requiredResults(shotID: take.shotID, projection: $0, dataRoot: root) }
                         return Item(take: take, selected: selected, outdated: indexed && !selected,
-                            review: try TakeReview.load(take: take, dataRoot: root),
+                            review: try TakeReview.recorded(take: take, dataRoot: root)?.checked(against: expected),
                             title: titles[take.id] ?? take.id, shotNumber: number.map { $0 + 1 },
                             shotLabel: number.map { "Shot \($0 + 1)" } ?? (productionV2 ? "Previous plan shot" : take.shotID),
                             shotName: number.flatMap { projection?.shots[$0].primaryAction },
@@ -211,6 +227,10 @@ struct TakeWorkspaceView: View {
             if !takes.contains(where: { $0.id == selectedID }) { selectedID = "" }
             failure = nil
             guard productionV2 else { return }
+            let inEdit = await Self.takesInEdit(dataRoot: root)
+            guard !Task.isCancelled, token == loadGeneration, editor.workingRoot == home,
+                  editor.openWorkingCopyGeneration == generation, editor.engineStateRevision == revision else { return }
+            for index in takes.indices { takes[index].inEdit = inEdit.contains(takes[index].id) }
             let loadedQueue = try await TakeReviewQueue.load(takes: values.map(\.take), dataRoot: root)
             guard !Task.isCancelled, token == loadGeneration, editor.workingRoot == home,
                   editor.openWorkingCopyGeneration == generation, editor.engineStateRevision == revision else { return }
@@ -223,17 +243,43 @@ struct TakeWorkspaceView: View {
         }
     }
 
+    /// The takes the current assembly uses; none while the assembly is missing or out of date.
+    private static func takesInEdit(dataRoot: URL) async -> Set<String> {
+        await Task.detached(priority: .utility) { () -> Set<String> in
+            guard (try? ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine) == true,
+                  let proof = try? PipelineProductionAssemblyWriter.requireCurrent(dataRoot: dataRoot) else { return [] }
+            return Set(proof.placements.compactMap(\.takeID))
+        }.value
+    }
+
     private func select() async {
         player?.pause(); player = nil; snapshot = nil; unavailableID = ""
         let id = selectedID
         guard !id.isEmpty, let home = editor.workingRoot else { return }
         do {
-            let value = try await TakeReview.capture(takeID: id, home: home)
+            let value = try await TakeReview.capture(takeID: id, home: home, editor: editor)
             guard !Task.isCancelled, selectedID == id, editor.workingRoot == home else { return }
             snapshot = value; player = AVPlayer(url: value.mediaURL); failure = nil
         } catch {
             guard !Task.isCancelled, selectedID == id, editor.workingRoot == home else { return }
             unavailableID = id; failure = error.localizedDescription
         }
+    }
+
+    /// A file can pass its check and still not open; the player reports that only after it was handed over.
+    private func openPlayer() async {
+        guard let item = player?.currentItem else { return }
+        while item.status == .unknown {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        }
+        if item.status == .failed { playerFailed(item) }
+    }
+
+    private func playerFailed(_ item: AVPlayerItem) {
+        guard let player, player.currentItem === item, let id = snapshot?.take.id, selectedID == id else { return }
+        player.pause()
+        self.player = nil; snapshot = nil
+        unavailableID = id
+        failure = item.error?.localizedDescription ?? String(localized: "This take cannot be played.")
     }
 }

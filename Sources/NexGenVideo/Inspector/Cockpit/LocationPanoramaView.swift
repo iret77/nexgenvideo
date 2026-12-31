@@ -78,6 +78,7 @@ struct LocationPanoramaView: View {
                         Button("Extract views") { extract() }.buttonStyle(InlineActionButtonStyle()).disabled(!active || specs == nil)
                             .reviewAcceptanceProbe("bible.panorama.extract", state: active && specs != nil)
                     }
+                    if prepared == nil, current?.views.isEmpty == false { AgentWorkBlockNotice() }
                     ForEach(prepared?.views ?? current?.views ?? [], id: \.geometry.name) { view in
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                             Text("\(view.geometry.name) · yaw \(view.geometry.yaw.formatted())° · pitch \(view.geometry.pitch.formatted())° · FOV \(view.geometry.fov.formatted())°")
@@ -90,7 +91,7 @@ struct LocationPanoramaView: View {
                                     .reviewAcceptanceProbe("bible.panorama.inspect.\(view.geometry.name)")
                             }
                             if prepared == nil {
-                                Button("Create appearance sheet…") { requestAppearance(view) }.agentWorkOrderControl()
+                                Button("Create appearance sheet…") { requestAppearance(view) }.agentWorkOrderControl(showsReason: false)
                                     .buttonStyle(InlineActionButtonStyle()).disabled(!active)
                                     .reviewAcceptanceProbe("bible.panorama.restyle.\(view.geometry.name)", state: active)
                             }

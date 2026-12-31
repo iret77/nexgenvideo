@@ -193,7 +193,8 @@ extension ToolExecutor {
             referenceShotID: shotID, obligationID: obligationID, approvedSHA256: digest, checks: checks,
             observation: try text("observation", limit: 1_000), mismatch: mismatch, receiptID: receipt.id,
             transmittedSHA256: receipt.transmittedImageSHA256, recordedAt: currentTimestamp(),
-            recommendation: recommendation.map { .init(reason: $0) }, hiddenLettering: hidden.isEmpty ? nil : hidden)
+            recommendation: recommendation.map { .init(reason: $0) }, hiddenLettering: hidden.isEmpty ? nil : hidden,
+            descriptionSHA256: (try? ImageVerdictDescriptions.saved(dataRoot: dataRoot))?.digest(ofImage: sha256, for: subject))
     }
 
     private static func choices(_ serving: [(shotID: String, obligation: ShotPlanningDraftV1.Obligation)]) -> String {

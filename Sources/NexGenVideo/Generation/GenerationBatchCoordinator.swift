@@ -52,6 +52,8 @@ final class GenerationBatchPreparation {
     var story: StoryImageRequestV1?
     /// Confirmed for this preparation only; the batch confirms it again before the user reviews it.
     var bible: ApprovedBibleCheck?
+    /// Open checks on the raw prompts among the entries.
+    var readingTasks: [String] = []
 }
 
 @MainActor
@@ -65,6 +67,8 @@ final class GenerationBatchCoordinator {
             if oldValue != error { acknowledgedActivityError = nil }
         }
     }
+    /// What every batch of the project is judged against, shared by all views of its batches.
+    @ObservationIgnored let projectState = GenerationBatchFacts.ProjectStateCache()
     private(set) var approving = false
     /// Set while a batch is approved under the user's phase approval, so the dock shows no card.
     private(set) var autoApprovingPhase: String?
@@ -175,6 +179,8 @@ final class GenerationBatchCoordinator {
         let pause: Pause?
         let needsAttention: Bool
         let failed: Bool
+        /// The provider's content check refused one of them.
+        let refused: Bool
         /// The blocked and failed requests.
         var problems: Set<String>
 
@@ -200,7 +206,8 @@ final class GenerationBatchCoordinator {
             guard pause != nil || !problems.isEmpty else { return nil }
             let notice = ActivityNotice(batchID: snapshot.batch.id, revision: snapshot.journal.revision,
                 pause: pause, needsAttention: pause != nil || problems.contains { $0.state == .blocked },
-                failed: problems.contains { $0.state == .failed }, problems: Set(problems.map(\.itemID)))
+                failed: problems.contains { $0.state == .failed }, refused: problems.contains { $0.refusal == .refused },
+                problems: Set(problems.map(\.itemID)))
             return notice.isNew(after: acknowledgedActivity[notice.batchID]) ? notice : nil
         }
     }
@@ -376,16 +383,18 @@ final class GenerationBatchCoordinator {
     /// Under a phase grant, authority is created only while that grant still holds; else the batch stays pending.
     @discardableResult
     func approve(editor: EditorViewModel, expectedBatchID: String, approval: GenerationBatchApproval = .verifiedPrices,
-                 underPhaseApproval grant: PhaseSpendApproval? = nil) async -> Bool {
+                 underPhaseApproval grant: PhaseSpendApproval? = nil, reviewedByUser: Bool = false) async -> Bool {
         var approved = false
+        let approvedAt = Date()
         await prepareOwned(editor: editor) {
-            approved = await self.performApprove(editor: editor, expectedBatchID: expectedBatchID, approval: approval, underPhaseApproval: grant)
+            approved = await self.performApprove(editor: editor, expectedBatchID: expectedBatchID, approval: approval,
+                underPhaseApproval: grant, reviewedByUser: reviewedByUser, at: approvedAt)
         }
         return approved
     }
 
     private func performApprove(editor: EditorViewModel, expectedBatchID: String, approval: GenerationBatchApproval,
-                                underPhaseApproval grant: PhaseSpendApproval?) async -> Bool {
+                                underPhaseApproval grant: PhaseSpendApproval?, reviewedByUser: Bool, at approvedAt: Date) async -> Bool {
         guard let manifest = pending, manifest.id == expectedBatchID, !approving, !isRecovering,
               manifest.totalEUR != nil || approval == .acceptUnknownPrices else { return false }
         approving = true
@@ -395,10 +404,15 @@ final class GenerationBatchCoordinator {
         let confirm: @MainActor () throws -> Void = {
             try Task.checkCancellation()
             try GenerationBatchExecutionLifetime.requireActive()
-            if let grant, !editor.phaseSpendApproval.isActive(grant, editor: editor) { throw PhaseSpendApprovalEnded() }
+            guard let grant else { return }
+            // A phase approval older than a refusal is no decision about it, so the card asks.
+            guard editor.phaseSpendApproval.isActive(grant, editor: editor),
+                  ProviderRefusalLog.permitsAutomaticStart(of: manifest.payload.items.map(\.refusalScope),
+                      approvedAt: grant.grantedAt, home: editor.workingRoot) else { throw PhaseSpendApprovalEnded() }
         }
         do {
-            _ = try await GenerationBatchStore.approve(manifest, editor: editor, approval: approval, confirm: confirm)
+            _ = try await GenerationBatchStore.approve(manifest, editor: editor, approval: approval, at: approvedAt,
+                automatically: grant != nil && !reviewedByUser, confirm: confirm)
             pending = nil
             recoveries = [:]
             error = nil
@@ -419,20 +433,23 @@ final class GenerationBatchCoordinator {
 
     /// The user approves every paid agent run of this batch's phase, starting with this batch.
     func approveForPhase(editor: EditorViewModel, expectedBatchID: String) async {
-        await prepareOwned(editor: editor) { await self.performApproveForPhase(editor: editor, expectedBatchID: expectedBatchID) }
+        let approvedAt = Date()
+        await prepareOwned(editor: editor) {
+            await self.performApproveForPhase(editor: editor, expectedBatchID: expectedBatchID, at: approvedAt)
+        }
     }
 
-    private func performApproveForPhase(editor: EditorViewModel, expectedBatchID: String) async {
+    private func performApproveForPhase(editor: EditorViewModel, expectedBatchID: String, at approvedAt: Date) async {
         guard let manifest = pending, manifest.id == expectedBatchID, let phase = manifest.payload.phase,
               !approving, !isRecovering else { return }
         await preflight(editor: editor, expectedBatchID: expectedBatchID)
         guard pending?.id == expectedBatchID, canApprovePending, !approving, !isRecovering else { return }
         guard let grant = editor.phaseSpendApproval.grant(phase: phase, editor: editor,
-            coversUnknownPrices: manifest.totalEUR == nil) else {
+            coversUnknownPrices: manifest.totalEUR == nil, at: approvedAt) else {
             error = "This phase can't be approved as a whole right now. Approve this batch on its own."
             return
         }
-        await approveRecordingPhaseRun(manifest, editor: editor, grant: grant)
+        await approveRecordingPhaseRun(manifest, editor: editor, grant: grant, reviewedByUser: true)
     }
 
     /// Approves a presented batch under an active phase approval through the same call the approve
@@ -457,15 +474,18 @@ final class GenerationBatchCoordinator {
     }
 
     func approveRecordingPhaseRun(_ manifest: GenerationBatch, editor: EditorViewModel,
-                                  grant: PhaseSpendApproval?) async {
-        await prepareOwned(editor: editor) { await self.performApproveRecordingPhaseRun(manifest, editor: editor, grant: grant) }
+                                  grant: PhaseSpendApproval?, reviewedByUser: Bool = false) async {
+        await prepareOwned(editor: editor) {
+            await self.performApproveRecordingPhaseRun(manifest, editor: editor, grant: grant, reviewedByUser: reviewedByUser)
+        }
     }
 
     private func performApproveRecordingPhaseRun(_ manifest: GenerationBatch, editor: EditorViewModel,
-                                                 grant: PhaseSpendApproval?) async {
+                                                 grant: PhaseSpendApproval?, reviewedByUser: Bool) async {
         if let grant, !PhaseSpendApprovalController.covers(grant, priceKnown: manifest.totalEUR != nil) { return }
         let approved = await approve(editor: editor, expectedBatchID: manifest.id,
-            approval: manifest.totalEUR == nil ? .acceptUnknownPrices : .verifiedPrices, underPhaseApproval: grant)
+            approval: manifest.totalEUR == nil ? .acceptUnknownPrices : .verifiedPrices, underPhaseApproval: grant,
+            reviewedByUser: reviewedByUser)
         guard approved, !Task.isCancelled, GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
         let count = manifest.payload.items.count
         editor.phaseSpendApproval.recordRun(
@@ -626,6 +646,22 @@ final class GenerationBatchCoordinator {
             throw GenerationRequestError.storage("The generation batch is not recorded for this project.")
         }
         return snapshot.journal
+    }
+
+    private func hold(itemID: String, reason: String, snapshot: GenerationBatchStore.Snapshot, editor: EditorViewModel) throws {
+        _ = try GenerationBatchStore.update(snapshot, editor: editor) {
+            try $0.stop(itemID: itemID, state: .blocked, detail: reason, refusal: .held)
+        }
+    }
+
+    /// What the agent learns about refusals when the batch settles; empty without one.
+    static func refusalSummary(_ journal: GenerationBatchJournal) -> String {
+        let refused = journal.executions.filter { $0.refusal == .refused }.count
+        let held = journal.executions.filter { $0.refusal == .held }.count
+        guard refused + held > 0 else { return "" }
+        return (refused > 0 ? " Refused by the provider's content check: \(refused)." : "")
+            + (held > 0 ? " Held and not sent because a refused request belongs to the same shot or asset: \(held)." : "")
+            + " The cause is not known. Do not prepare the same requests again; propose a change of staging or reference, or a separately approved route, to the user."
     }
 
     func cancelRemaining(batchID: String, editor: EditorViewModel) {
@@ -878,6 +914,13 @@ final class GenerationBatchCoordinator {
         return nil
     }
 
+    /// Whether an open request moves on without the user: its batch is running, or it was approved to be sent in its turn.
+    func attends(to state: GenerationBatchJournal.State, in snapshot: GenerationBatchStore.Snapshot) -> Bool {
+        let id = snapshot.batch.id
+        if activeBatchID == id { return true }
+        return snapshot.authorityAvailable && state == .queued && pausedBatches[id] == nil && sendsUnsentRequests.contains(id)
+    }
+
     func canContinue(_ snapshot: GenerationBatchStore.Snapshot, editor: EditorViewModel) -> Bool {
         continuation(for: snapshot, editor: editor) != nil && continueBlockReason(editor: editor) == nil
     }
@@ -965,6 +1008,10 @@ final class GenerationBatchCoordinator {
                 if state.state == .queued, !sendsUnsent { continue }
                 let authorization = GenerationBatchAuthorization(batchID: batchID, itemID: item.id)
                 do {
+                    if state.state == .queued, let reason = try snapshot.refusalHold(itemID: item.id, home: home) {
+                        try hold(itemID: item.id, reason: reason, snapshot: snapshot, editor: editor)
+                        continue
+                    }
                     var lease: (root: URL, id: UUID)?
                     if [.queued, .submitting, .running].contains(state.state) || (state.state == .blocked && resumeBlocked),
                        let root = DataRootResolver.dataRoot(of: home) {
@@ -1012,6 +1059,11 @@ final class GenerationBatchCoordinator {
                     guard isCurrent() else { return }
                     let current = try GenerationBatchStore.load(id: batchID, home: home)
                     if let execution = current.journal.executions.first(where: { $0.itemID == item.id }), execution.state == .queued {
+                        // Another request can be refused while this one is being prepared.
+                        if let reason = try? current.refusalHold(itemID: item.id, home: home) {
+                            try hold(itemID: item.id, reason: reason, snapshot: current, editor: editor)
+                            continue
+                        }
                         let needsNewRequests = await outdatedCheck(error, item.package, editor)
                         guard isCurrent() else { return }
                         // The user may have canceled the request during the check.
@@ -1046,7 +1098,8 @@ final class GenerationBatchCoordinator {
                 clearPauseRecord(batchID: batchID, projectID: projectID)
             }
             editor.agentService.completeGenerationBatch(batchID,
-                message: "Generation batch \(batchID) has settled. Read get_generation_batches for completed outputs and any failed or blocked items before continuing the phase.",
+                message: "Generation batch \(batchID) has settled. Read get_generation_batches for completed outputs and any failed or blocked items before continuing the phase."
+                    + Self.refusalSummary(journal),
                 completedItemIDs: Self.completedItemIDs(journal), openItemIDs: Self.openItemIDs(journal))
             settled = true
         } catch { if isCurrent() { self.error = error.localizedDescription } }

@@ -71,7 +71,7 @@ struct ProductionDesignMaterialsView: View {
                             kCGImageSourceThumbnailMaxPixelSize: 256,
                           ] as CFDictionary) != nil else { throw ToolError("A Production Design image cannot be decoded. Replace it before visual review.") }
                     return ProductionImage(id: "production-design.\(index)", home: home, root: root, path: file.1,
-                                           title: file.0, group: "production_design", sha256: FileDigest.sha256(of: bytes))
+                                           title: file.0, group: Self.imageGroup, sha256: FileDigest.sha256(of: bytes))
                 }
                 let verified = TreatmentDocumentReader.verifiedAnalysis(dataRoot: root)
                 return Snapshot(summary: ProductionDesignSummary.make(design: design, sections: verified?.analysis.sections ?? []),
@@ -83,11 +83,21 @@ struct ProductionDesignMaterialsView: View {
             guard token == generation, editor.workingRoot == home, !Task.isCancelled else { return }
             snapshot = value
             snapshotHome = home
+            followOpenGallery(value?.images ?? [])
         } catch {
             guard token == generation, editor.workingRoot == home, !Task.isCancelled else { return }
             snapshot = nil; failure = error.localizedDescription
+            followOpenGallery([])
         }
     }
+
+    private func followOpenGallery(_ images: [ProductionImage]) {
+        guard let open = editor.productionImagePresentation, open.home == editor.workingRoot else { return }
+        let followed = open.following(images, group: Self.imageGroup)
+        if followed != open { editor.productionImagePresentation = followed }
+    }
+
+    nonisolated private static let imageGroup = "production_design"
 }
 
 /// The Production Design "Design" view: medium and look, song spine with one color line per section,
@@ -111,7 +121,9 @@ struct ProductionDesignSummaryView: View {
                         .interfaceFont(size: AppTheme.Typography.ui)
                         .foregroundStyle(AppTheme.Text.primaryColor)
                         .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(look)
                         .frame(maxWidth: AppTheme.ComponentSize.treatmentReadingMaxWidth, alignment: .leading)
                         .reviewAcceptanceProbe("production-design.look", text: look)
                 }
@@ -169,7 +181,9 @@ struct ProductionDesignSummaryView: View {
                 Text("No reference images in the design yet.")
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.secondaryColor)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help("No reference images in the design yet.")
                     .reviewAcceptanceProbe("production-design.references.empty")
             } else {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.md, alignment: .top), count: columns),
@@ -185,10 +199,10 @@ struct ProductionDesignSummaryView: View {
 
     @ViewBuilder
     private func fullDesign(fillsWidth: Bool) -> some View {
-        if !summary.document.isEmpty {
+        if !summary.document.isEmpty || summary.lead != nil {
             DisclosureSection("Full design", probe: "production-design.full", isExpanded: $expanded) {
-                MarkdownDocumentView(text: summary.document, sections: analysis?.sections ?? [],
-                                     factSections: summary.colorSections, factSectionsHeading: "Color script",
+                MarkdownDocumentView(text: summary.document, lead: summary.lead, sections: analysis?.sections ?? [],
+                                     factSections: summary.colorSections, factSectionsBlock: summary.colorBlock,
                                      probePrefix: "production-design.document",
                                      stripsInternalMarkers: true, fillsWidth: fillsWidth)
             }
@@ -208,10 +222,14 @@ struct ProductionDesignSummary: Equatable, Sendable {
     let medium: String
     let look: String?
     let rows: [Row]
+    /// The opening sentence of the style description; `document` continues after it.
+    let lead: String?
     /// Style description, the whole color script in song order, reference notes and notes, markers removed.
     let document: String
     /// The color-script labels in `document` that name exactly one song section.
     var colorSections: [String: AnalysisSurfaceData.Section] = [:]
+    /// The block of `document` that holds the color script as facts.
+    var colorBlock: Int? = nil
 
     static func make(design: ProductionDesign, sections: [AnalysisSurfaceData.Section]) -> Self {
         let song = sections
@@ -221,7 +239,7 @@ struct ProductionDesignSummary: Equatable, Sendable {
         let rows = song.map { section in
             Row(section: section, line: keys[section.index].flatMap { design.colorScript[$0] }
                 .flatMap { entry in
-                    let line = TreatmentDisplayText.plain(TreatmentDisplayText.withoutRoleLabels(entry))
+                    let line = TreatmentDisplayText.plain(TreatmentDisplayText.design(entry))
                     return line.isEmpty ? nil : line
                 })
         }
@@ -238,49 +256,63 @@ struct ProductionDesignSummary: Equatable, Sendable {
             return plain.prefix(1).uppercased() + plain.dropFirst()
         }
         var parts: [String] = []
-        let style = cleaned(design.visualMediumNotes)
-        if !style.isEmpty { parts.append("## Style\n\n" + style) }
+        let style = TreatmentDisplayText.opening(cleaned(design.visualMediumNotes))
+        if !style.rest.isEmpty { parts.append("## Style\n\n" + style.rest) }
         var colorSections: [String: AnalysisSurfaceData.Section] = [:]
-        let colors = ordered.compactMap { key -> String? in
-            let value = oneLine(design.colorScript[key] ?? "")
-            guard !value.isEmpty else { return nil }
+        var colorBlock: Int?
+        let colors = ordered.map { (label: label($0), value: cleaned(design.colorScript[$0] ?? "")) }.filter { !$0.value.isEmpty }
+        for key in ordered where !cleaned(design.colorScript[key] ?? "").isEmpty {
             let matched = song.filter { keys[$0.index] == key }
             if matched.count == 1 { colorSections[label(key)] = matched[0] }
-            return "**\(label(key)):** \(value)"
         }
-        let labels = ordered.filter { !oneLine(design.colorScript[$0] ?? "").isEmpty }.map(label)
-        for name in Set(labels) where labels.filter({ $0 == name }).count > 1 { colorSections[name] = nil }
-        if !colors.isEmpty { parts.append("## Color script\n\n" + colors.joined(separator: "\n")) }
-        let notes = design.refs.enumerated().compactMap { index, reference -> String? in
-            let value = oneLine(reference.note)
-            return value.isEmpty ? nil : "**Reference \(index + 1):** \(value)"
+        for name in Set(colors.map(\.label)) where colors.filter({ $0.label == name }).count > 1 { colorSections[name] = nil }
+        if !colors.isEmpty {
+            if !isMultiline(colors) { colorBlock = ArtifactDocumentBlock.parse(parts.joined(separator: "\n\n")).count + 1 }
+            parts.append("## Color script\n\n" + entries(colors))
         }
-        if !notes.isEmpty { parts.append("## References\n\n" + notes.joined(separator: "\n")) }
+        let notes = design.refs.enumerated().map { (label: "Reference \($0.offset + 1)", value: cleaned($0.element.note)) }
+            .filter { !$0.value.isEmpty }
+        if !notes.isEmpty { parts.append("## References\n\n" + entries(notes)) }
         let general = cleaned(design.notes ?? "")
         if !general.isEmpty { parts.append("## Notes\n\n" + general) }
 
         return Self(medium: design.visualMedium.rawValue.replacingOccurrences(of: "_", with: " ").capitalized,
-                    look: TreatmentDisplayText.firstSentence(TreatmentDisplayText.withoutRoleLabels(design.visualMediumNotes)),
-                    rows: rows, document: parts.joined(separator: "\n\n"), colorSections: colorSections)
+                    look: TreatmentDisplayText.firstSentence(TreatmentDisplayText.design(design.visualMediumNotes)),
+                    rows: rows, lead: style.sentence, document: parts.joined(separator: "\n\n"), colorSections: colorSections,
+                    colorBlock: colorBlock)
+    }
+
+    private static func isMultiline(_ values: [(label: String, value: String)]) -> Bool {
+        values.contains { $0.value.contains(where: \.isNewline) }
+    }
+
+    /// One fact row per entry; once an entry has several lines, each entry becomes its own block under its label.
+    private static func entries(_ values: [(label: String, value: String)]) -> String {
+        guard isMultiline(values) else { return values.map { "**\($0.label):** \($0.value)" }.joined(separator: "\n") }
+        return values.map { "### \($0.label)\n\n\($0.value)" }.joined(separator: "\n\n")
     }
 
     /// The color-script key for each song section index: the section's label, with its occurrence number when the
-    /// label repeats ("chorus_2"), matched case-, space- and underscore-insensitively.
+    /// label repeats ("chorus_2"), an exact key first, else the only key that matches case-, space- and underscore-insensitively.
     static func colorScriptKeys(_ keys: [String], sections: [AnalysisSurfaceData.Section]) -> [Int: String] {
-        var byName: [String: String] = [:]
-        for key in keys.sorted() {
-            let name = normalized(key)
-            if !name.isEmpty, byName[name] == nil { byName[name] = key }
-        }
+        let exact = Set(keys)
+        let byName = Dictionary(grouping: exact, by: normalized)
         let names = sections.map { $0.label.map(normalized) ?? "" }
+        let spellings = Dictionary(grouping: sections.compactMap(\.label), by: normalized)
+            .mapValues { Set($0.map { $0.lowercased() }).count }
         var seen: [String: Int] = [:]
         var result: [Int: String] = [:]
         for (section, name) in zip(sections, names) where !name.isEmpty {
             let occurrence = (seen[name] ?? 0) + 1
             seen[name] = occurrence
-            let numbered = "\(name) \(occurrence)"
-            let candidates = names.filter { $0 == name }.count > 1 ? [numbered, name] : [name, numbered]
-            if let key = candidates.lazy.compactMap({ byName[$0] }).first { result[section.index] = key }
+            let suffixes = names.filter { $0 == name }.count > 1 ? [" \(occurrence)", ""] : ["", " \(occurrence)"]
+            result[section.index] = suffixes.lazy.compactMap { suffix -> String? in
+                // A numbered key belongs to the section that carries that name itself.
+                guard suffix.isEmpty || !names.contains(name + suffix) else { return nil }
+                if let label = section.label, exact.contains(label + suffix) { return label + suffix }
+                guard spellings[name] == 1, let found = byName[name + suffix], found.count == 1 else { return nil }
+                return found.first
+            }.first
         }
         return result
     }
@@ -292,12 +324,7 @@ struct ProductionDesignSummary: Equatable, Sendable {
     }
 
     private static func cleaned(_ text: String) -> String {
-        TreatmentDisplayText.clean(TreatmentDisplayText.withoutRoleLabels(text)).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private static func oneLine(_ text: String) -> String {
-        cleaned(text).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { !$0.isEmpty }.joined(separator: " ")
+        TreatmentDisplayText.design(text).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 

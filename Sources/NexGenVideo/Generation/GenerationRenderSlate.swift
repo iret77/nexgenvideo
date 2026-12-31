@@ -32,13 +32,14 @@ extension RenderSlateCompileFactsV1 {
     /// The facts of a compiled video prompt. `steering` is nil when the compile is unknown
     /// (a raw prompt), which holds the Crew choices row; `record` is the prompt's entry in the
     /// production store, which alone knows the prompt-package revision; `musicBleed` is a documented
-    /// music-bleed repeat on the shot (video-prompting 12b).
+    /// music-bleed repeat on the shot (video-prompting 12b); `cameraDuty` is a model whose every
+    /// prompt states the approved camera.
     static func compiledVideo(intent: String, steering: [PromptSteeringV1]?,
                               record: ProductionCompiledPromptStore.Record?,
-                              musicBleed: Bool) -> RenderSlateCompileFactsV1 {
+                              musicBleed: Bool, cameraDuty: Bool = false) -> RenderSlateCompileFactsV1 {
         RenderSlateCompileFactsV1(
             intent: GenerationPackageV1.firstLine(intent),
-            crewChoices: steering.map { Self.crewChoices(steering: $0) },
+            crewChoices: steering.map { Self.crewChoices(steering: $0, cameraDuty: cameraDuty) },
             promptRevision: record?.promptRevision,
             assetSubject: nil, operation: nil, inputs: nil, musicBleed: musicBleed, handoff: nil
         )
@@ -46,13 +47,16 @@ extension RenderSlateCompileFactsV1 {
 
     /// Crew choices of the economy doctrine (rule 14): the model-owned axes the prompt leaves out are
     /// left to the model; each steered axis is decided by the crew, with its reason and basis.
-    static func crewChoices(steering: [PromptSteeringV1]) -> RenderSlateV1.CrewChoices {
+    static func crewChoices(steering: [PromptSteeringV1], cameraDuty: Bool = false) -> RenderSlateV1.CrewChoices {
         let steered = Set(steering.map(\.axis))
+        let requiredCamera = cameraDuty && !steered.contains(.camera)
         return RenderSlateV1.CrewChoices(
-            leftToModel: PromptSteeringAxisV1.allCases.filter { !steered.contains($0) }.map { axisLabel($0) },
-            decidedByCrew: steering.map { item in
-                "\(axisLabel(item.axis)) (\(reasonLabel(item.reason)): \(item.basis.trimmingCharacters(in: .whitespacesAndNewlines)))"
-            }
+            leftToModel: PromptSteeringAxisV1.allCases
+                .filter { !steered.contains($0) && !(requiredCamera && $0 == .camera) }.map { axisLabel($0) },
+            decidedByCrew: (requiredCamera ? ["\(axisLabel(.camera)) (approved camera, required by the model)"] : [])
+                + steering.map { item in
+                    "\(axisLabel(item.axis)) (\(reasonLabel(item.reason)): \(item.basis.trimmingCharacters(in: .whitespacesAndNewlines)))"
+                }
         )
     }
 
@@ -86,6 +90,7 @@ extension GenerationController {
     ) throws -> RenderSlateCompileFactsV1? {
         guard request.modality == .video, !compiledPrompt.isEmpty,
               let root = home.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return nil }
+        let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: root)
         let record = try ProductionCompiledPromptStore.recorded(binding: binding, modelID: request.modelId,
                                                                 text: compiledPrompt, dataRoot: root)
         let steering: [PromptSteeringV1]?
@@ -100,35 +105,37 @@ extension GenerationController {
         }
         return RenderSlateCompileFactsV1.compiledVideo(
             intent: recipe?.intent ?? request.intent, steering: steering, record: record,
-            musicBleed: try documentedMusicBleed(shotID: binding.shotId, dataRoot: root)
+            musicBleed: try documentedMusicBleed(shotID: binding.shotId, rules: .init(revision: revision), dataRoot: root),
+            cameraDuty: VideoPromptCameraDutyV1.requiresCameraLine(dialectID: binding.promptDialectID)
         )
     }
 
     /// Video-prompting 12b: the music-bleed escalation (`--music-bleed`) applies only on a documented
     /// repeat, music appearing twice; without one the flag stays off, so a restated exclusion fails.
     /// A take documents music when its review rejects the audio pass with an observation naming music.
-    nonisolated static func musicBleedDocumented(reviewFindings: [[TakeReview.Finding]]) -> Bool {
+    nonisolated static func musicBleedDocumented(reviewFindings: [[TakeReview.Finding]],
+                                                 rules: VideoPromptLintV1.RuleSet = .v3_6_0) -> Bool {
         reviewFindings.filter { findings in
             findings.contains { finding in
                 finding.pass == .audio && finding.verdict == .rejected
-                    && VideoPromptLintV1.mentionsMusic(finding.observation)
+                    && VideoPromptLintV1.mentionsMusic(finding.observation, rules: rules)
             }
         }.count >= 2
     }
 
     /// The reviewed preview and final takes of `shotID` against `musicBleedDocumented`.
-    static func documentedMusicBleed(shotID: String, dataRoot: URL) throws -> Bool {
+    static func documentedMusicBleed(shotID: String, rules: VideoPromptLintV1.RuleSet, dataRoot: URL) throws -> Bool {
         guard shotID != "none" else { return false }
         let project = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile).project
         var reviewFindings: [[TakeReview.Finding]] = []
         for phase in ["preview", "final"] {
             for id in try PipelineRenderTakeStore.load(dataRoot: dataRoot, project: project, phase: phase).takeIDs {
                 let take = try PipelineRenderTakeStore.take(id: id, dataRoot: dataRoot, phase: phase)
-                guard take.shotID == shotID, let review = try TakeReview.load(take: take, dataRoot: dataRoot) else { continue }
+                guard take.shotID == shotID, let review = try TakeReview.recorded(take: take, dataRoot: dataRoot) else { continue }
                 reviewFindings.append(review.findings)
             }
         }
-        return musicBleedDocumented(reviewFindings: reviewFindings)
+        return musicBleedDocumented(reviewFindings: reviewFindings, rules: rules)
     }
 }
 
@@ -194,7 +201,8 @@ extension GenerationPackageV1 {
         modelName: String,
         facts: RenderSlateCompileFactsV1?,
         canonDraft: Bool,
-        authorship: RenderSlateV1.Authorship
+        authorship: RenderSlateV1.Authorship,
+        revision knowledgeRevision: ProductionKnowledgeRevisionV1
     ) throws -> RenderSlateV1? {
         let medium: RenderSlateV1.Medium
         let settings: [RenderSlateV1.Setting]
@@ -236,11 +244,11 @@ extension GenerationPackageV1 {
 
         let line = facts?.intent ?? Self.firstLine(payload.intent) ?? Self.firstLine(payload.prompt) ?? ""
         let intent = !canonDraft ? line : line.isEmpty ? Self.canonDraftPrefix : Self.canonDraftPrefix + ". " + line
-        // The route declaration comes from the package's route receipt; the 3.6.0 evidence only
+        // The route declaration comes from the package's route receipt; the pinned evidence only
         // supplies the stored KEY a not-live-checked route cites (WP10).
         let runIn = try GenerationRouteDeclaration(
             receipt: payload.routeReceipt, modelName: modelName, operation: payload.operation,
-            knowledge: EngineProductionKnowledgeResourcesV1.loadArchive(revision: .v3_6_0)
+            knowledge: EngineProductionKnowledgeResourcesV1.loadArchive(revision: knowledgeRevision)
         ).receiptLine
 
         let inputs = facts?.inputs ?? zip(payload.references, payload.referenceRoles).map { reference, role in
@@ -260,6 +268,7 @@ extension GenerationPackageV1 {
             crewChoices: facts?.crewChoices,
             runIn: runIn,
             settings: settings,
+            lintRules: .init(revision: knowledgeRevision),
             musicBleed: facts?.musicBleed ?? false,
             admitsStyleExclusion: admitsKling4StyleExclusion(payload),
             inputs: inputs,

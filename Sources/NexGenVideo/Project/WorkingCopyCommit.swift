@@ -5,6 +5,7 @@ import Foundation
 /// Applies several files and folders of a working copy as one step. Renaming the staged change to `name` decides it;
 /// a change the app was interrupted in is completed on the next access, an undecided one never takes effect.
 /// A change that can't be installed while the app runs is taken back completely.
+/// No step replaces a file a newer app wrote; every write of the app's own files into an open working copy passes here.
 enum WorkingCopyCommit {
     static let name = ".ngv-commit"
     /// A decided change that is being taken back.
@@ -27,11 +28,14 @@ enum WorkingCopyCommit {
         var files: [(name: String, data: Data?)] = []
         /// Each closure creates the folder's new content at the URL it is given.
         var folders: [(path: String, fill: (URL) throws -> Void)] = []
+        /// Contents of a newer app that the user agreed to replace.
+        var replaceable: [Data] = []
     }
 
     struct Staged {
         fileprivate let root: URL
         fileprivate let directory: URL
+        fileprivate let replaceable: Set<String>
 
         func discard() { try? FileManager.default.removeItem(at: directory) }
     }
@@ -51,13 +55,14 @@ enum WorkingCopyCommit {
 
     static func isInternal(_ component: String) -> Bool { component.hasPrefix(name) }
 
-    static func perform(_ change: Change, in root: URL) throws {
+    static func perform(_ change: Change, in root: URL, beforeInstall: () throws -> Void = {}) throws {
         let staged = try stage(change, in: root)
         do {
             try lock.withLock {
                 try decide(staged)
                 let decided = root.appendingPathComponent(name, isDirectory: true)
                 do {
+                    try beforeInstall()
                     for item in try record(in: decided).items { try install(item, from: decided, in: root) }
                     try retire(decided, in: root)
                 } catch {
@@ -74,7 +79,8 @@ enum WorkingCopyCommit {
 
     static func stage(_ change: Change, in root: URL) throws -> Staged {
         let fm = FileManager.default
-        let staged = Staged(root: root, directory: root.appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true))
+        let staged = Staged(root: root, directory: root.appendingPathComponent("\(name)-\(UUID().uuidString)", isDirectory: true),
+                            replaceable: Set(change.replaceable.map { Data(SHA256.hash(data: $0)).base64EncodedString() }))
         try fm.createDirectory(at: staged.directory, withIntermediateDirectories: false)
         do {
             var record = Record()
@@ -104,8 +110,14 @@ enum WorkingCopyCommit {
         try lock.withLock {
             try finishInterrupted(in: staged.root)
             var decided = try record(in: staged.directory)
-            for index in decided.items.indices {
-                decided.items[index].previous = try digest(of: staged.root.appendingPathComponent(decided.items[index].path))
+            decided.items = try decided.items.compactMap { entry -> Record.Item? in
+                var entry = entry
+                let destination = staged.root.appendingPathComponent(entry.path)
+                entry.previous = try digest(of: destination)
+                guard let previous = entry.previous, previous != entry.digest, !staged.replaceable.contains(previous),
+                      ProjectFileFormat.isNewer(entry.path, at: destination) else { return entry }
+                try requireIndependent(entry)
+                return nil
             }
             try JSONEncoder().encode(decided).write(to: staged.directory.appendingPathComponent(recordName), options: .atomic)
             try FileManager.default.moveItem(at: staged.directory, to: staged.root.appendingPathComponent(name, isDirectory: true))
@@ -125,19 +137,41 @@ enum WorkingCopyCommit {
             }
             abandoned.remove(key)
             if fm.fileExists(atPath: reverting.path) {
-                let installed = try record(in: reverting).items.filter { try needsTakingBack($0, from: reverting, in: root) }
+                let items = try record(in: reverting).items
+                let isOvertaken = try items.contains {
+                    try ProjectFileFormat.required.contains($0.path) && isNewer(root.appendingPathComponent($0.path), than: $0)
+                }
+                let installed = try items.filter { try needsTakingBack($0, from: reverting, in: root, isOvertaken: isOvertaken) }
                 for item in installed.reversed() { try takeBack(item, into: reverting, in: root) }
                 try retire(reverting, in: root)
             }
             guard fm.fileExists(atPath: decided.path) else { return }
-            let pending = try record(in: decided).items.filter { item in
+            let items = try record(in: decided).items
+            let newer = try items.filter { try isNewer(root.appendingPathComponent($0.path), than: $0) }
+            func takeBackAll() throws {
+                try fm.moveItem(at: decided, to: reverting)
+                try finishInterrupted(in: root)
+            }
+            if newer.contains(where: { ProjectFileFormat.required.contains($0.path) }) {
+                // A newer app went on from the finished change, or the change never got that far.
+                let isInstalled = try items.allSatisfy { item in
+                    try newer.contains { $0.path == item.path } || digest(of: root.appendingPathComponent(item.path)) == item.digest
+                }
+                return try isInstalled ? retire(decided, in: root) : takeBackAll()
+            }
+            let pending = try items.filter { item in
+                if newer.contains(where: { $0.path == item.path }) { return false }
                 let current = try digest(of: root.appendingPathComponent(item.path))
                 guard current != item.digest else { return false }
                 guard let expected = item.digest else { return true }
                 guard try digest(of: decided.appendingPathComponent(item.item)) == expected else { throw CommitError.unrecoverable }
                 return true
             }
-            for item in pending { try install(item, from: decided, in: root) }
+            do {
+                for item in pending { try install(item, from: decided, in: root) }
+            } catch ProjectWorkingCopy.PersistError.newerProjectFiles {
+                return try takeBackAll()
+            }
             try retire(decided, in: root)
         }
     }
@@ -187,19 +221,47 @@ enum WorkingCopyCommit {
         let fm = FileManager.default
         let item = directory.appendingPathComponent(entry.item), destination = root.appendingPathComponent(entry.path)
         let exists = fm.fileExists(atPath: destination.path)
+        // Checked on the content that was moved out, so nothing can be written between the check and the exchange.
         if entry.digest == nil {
-            if exists { try move(destination, to: item) }
+            guard exists else { return }
+            try move(destination, to: item)
+            if try isNewer(item, than: entry) {
+                try move(item, to: destination)
+                try requireIndependent(entry)
+            }
         } else if exists {
-            guard renameatx_np(AT_FDCWD, destination.path, AT_FDCWD, item.path, UInt32(RENAME_SWAP)) == 0 else { throw failure() }
+            try exchange(destination, item)
+            if try isNewer(item, than: entry) {
+                try exchange(destination, item)
+                try requireIndependent(entry)
+            }
         } else {
-            try move(item, to: destination)
+            do { try move(item, to: destination) } catch let error as POSIXError where error.code == .EEXIST {
+                guard try isNewer(destination, than: entry) else { throw error }
+                try requireIndependent(entry)
+            }
         }
     }
 
+    /// Content a newer app wrote, other than what the change replaces or installs.
+    private static func isNewer(_ url: URL, than entry: Record.Item) throws -> Bool {
+        guard ProjectFileFormat.isVersioned(entry.path), let current = try digest(of: url),
+              current != entry.digest, current != entry.previous else { return false }
+        return ProjectFileFormat.isNewer(entry.path, at: url)
+    }
+
+    /// Only a file the rest of the change doesn't depend on may stay as a newer app wrote it.
+    private static func requireIndependent(_ entry: Record.Item) throws {
+        if ProjectFileFormat.required.contains(entry.path) { throw ProjectWorkingCopy.PersistError.newerProjectFiles }
+    }
+
     /// Throws when the previous content is neither in place nor kept with the change.
-    private static func needsTakingBack(_ entry: Record.Item, from directory: URL, in root: URL) throws -> Bool {
+    /// In a copy a newer app went on with (`isOvertaken`), everything but the change itself is that app's.
+    private static func needsTakingBack(_ entry: Record.Item, from directory: URL, in root: URL, isOvertaken: Bool) throws -> Bool {
         let current = try digest(of: root.appendingPathComponent(entry.path))
         guard current != entry.previous else { return false }
+        if isOvertaken, current != entry.digest { return false }
+        if try isNewer(root.appendingPathComponent(entry.path), than: entry) { return false }
         let kept = try digest(of: directory.appendingPathComponent(entry.item))
         if current == entry.digest, kept == entry.previous { return true }
         // Never installed, and written to since by something else.
@@ -210,16 +272,25 @@ enum WorkingCopyCommit {
     private static func takeBack(_ entry: Record.Item, into directory: URL, in root: URL) throws {
         let item = directory.appendingPathComponent(entry.item), destination = root.appendingPathComponent(entry.path)
         if entry.digest == nil {
-            try move(item, to: destination)
+            do { try move(item, to: destination) } catch let error as POSIXError where error.code == .EEXIST {
+                guard try isNewer(destination, than: entry) else { throw error }
+            }
         } else if entry.previous == nil {
             try move(destination, to: item)
+            if try isNewer(item, than: entry) { try move(item, to: destination) }
         } else {
-            guard renameatx_np(AT_FDCWD, destination.path, AT_FDCWD, item.path, UInt32(RENAME_SWAP)) == 0 else { throw failure() }
+            try exchange(destination, item)
+            if try isNewer(item, than: entry) { try exchange(destination, item) }
         }
     }
 
+    /// Never replaces what is at `destination`.
     private static func move(_ source: URL, to destination: URL) throws {
-        guard rename(source.path, destination.path) == 0 else { throw failure() }
+        guard renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 else { throw failure() }
+    }
+
+    private static func exchange(_ first: URL, _ second: URL) throws {
+        guard renameatx_np(AT_FDCWD, first.path, AT_FDCWD, second.path, UInt32(RENAME_SWAP)) == 0 else { throw failure() }
     }
 
     /// Content of a file or folder; nil when nothing is there.

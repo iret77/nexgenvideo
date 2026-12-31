@@ -214,12 +214,11 @@ final class AnthropicRuntimeAdapter: AgentRuntimeAdapter {
                 for call in toolCalls {
                     let result: ToolResult
                     if suspended {
-                        result = .error(
-                            "Not executed: an earlier tool opened a host decision and suspended this turn."
-                        )
+                        result = .error(AgentToolOutcome.notExecuted)
                     } else if Task.isCancelled {
-                        result = .error("Cancelled")
+                        result = .error(AgentToolOutcome.cancelled)
                     } else {
+                        relay.yield(.toolStarted(id: call.id))
                         result = await session.executeTool(call.id, call.name, call.inputJSON)
                     }
                     resultContent.append(.toolResult(

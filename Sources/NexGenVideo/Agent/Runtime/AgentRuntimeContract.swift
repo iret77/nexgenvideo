@@ -145,13 +145,14 @@ struct AgentRuntimeHostContext: Sendable {
 
     static func hostOwned(
         interfaceLanguage: AgentInterfaceLanguage = .current,
+        knowledgeRevision: ProductionKnowledgeRevisionV1? = nil,
         pack: AgentRuntimePackContext? = nil,
         phaseInstructions: String? = nil,
         tools: [AgentTool] = ToolDefinitions.all
     ) -> AgentRuntimeHostContext {
         AgentRuntimeHostContext(
             interfaceLanguage: interfaceLanguage,
-            baseInstructions: AgentInstructions.serverInstructions(language: interfaceLanguage),
+            baseInstructions: AgentInstructions.serverInstructions(language: interfaceLanguage, knowledgeRevision: knowledgeRevision),
             pack: pack,
             phaseInstructions: phaseInstructions,
             toolSchemas: tools.map {
@@ -277,6 +278,8 @@ enum AgentRuntimeEvent: Equatable, Sendable {
     case thinking(messageID: String?, block: AnthropicThinkingBlock)
     case serverTool(messageID: String?, block: AnthropicServerToolBlock)
     case toolCall(messageID: String?, id: String, name: String, inputJSON: String)
+    /// An announced call starts to run; only runtimes that run announced calls one after another report it.
+    case toolStarted(id: String)
     case toolResult(id: String, content: [ToolResult.Block], isError: Bool)
     case usage(AgentRuntimeUsage)
     /// The exact model ID the provider named for this turn.

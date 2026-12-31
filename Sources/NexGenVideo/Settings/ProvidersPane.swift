@@ -137,10 +137,17 @@ struct ProvidersPane: View {
     }
 
     private func providerHeader(_ provider: GenerationProvider) -> some View {
-        SettingsRow(title: provider.displayName, subtitle: provider.modalities ?? catalog.discoveredModalities(for: provider)) {
+        SettingsRow(title: provider.displayName, subtitle: modalities(provider)) {
             linkButton(provider)
             statusPill(provider)
         }
+    }
+
+    /// A local app that offers nothing to run promises no kinds.
+    private func modalities(_ provider: GenerationProvider) -> String? {
+        if primaryStyle(provider) == .localApp, connectionState(provider).localEnabled,
+           case .unavailable = catalog.providerDiscovery[provider] { return nil }
+        return provider.modalities ?? catalog.discoveredModalities(for: provider)
     }
 
     private func linkButton(_ provider: GenerationProvider) -> some View {

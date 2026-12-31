@@ -60,6 +60,11 @@ enum TakeTilePresentation {
         }
     }
 
+    /// The tiles as one list, each with the heading it stands under.
+    static func listed<Item>(_ groups: [Group<Item>]) -> [(item: Item, shot: String)] {
+        groups.flatMap { group in group.items.map { ($0, group.title) } }
+    }
+
     static func newestFirst<Item>(_ items: [Item], recording: (Item) -> Recording) -> [Item] {
         items.enumerated().sorted {
             (recording($0.element).recordedAt, $0.offset) > (recording($1.element).recordedAt, $1.offset)
@@ -94,7 +99,8 @@ enum TakeTilePresentation {
 
     static func still(of output: RenderPublishedArtifactV1, range: ReviewedTakeRange.Range?, home: URL) -> VideoStill.Request {
         VideoStill.Request(dataRoot: home, path: output.path, sha256: output.sha256,
-            startValue: Int64(range?.startFrame ?? 0), startTimescale: Int32(range?.fps ?? 1))
+            startValue: Int64(range?.startFrame ?? 0), startTimescale: Int32(range?.fps ?? 1),
+            endValue: range.map { Int64($0.endFrame) })
     }
 
     static func date(_ recordedAt: String) -> String {

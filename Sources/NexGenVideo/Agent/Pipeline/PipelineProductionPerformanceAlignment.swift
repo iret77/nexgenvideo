@@ -305,7 +305,7 @@ enum PipelineProductionPerformanceAlignment {
         return byPath.values.sorted { $0.path < $1.path }
     }
 
-    private static func changed() -> GateBlocked {
+    static func changed() -> GateBlocked {
         GateBlocked("Review the selected shot range with its original performance phrase, then explicitly confirm their alignment. Changed takes, ranges or phrase inputs need a new review.")
     }
 }

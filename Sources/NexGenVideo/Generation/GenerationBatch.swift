@@ -17,6 +17,8 @@ struct GenerationBatch: Codable, Sendable, Equatable, Identifiable {
             package.payload.binding.shotId != "none" || package.payload.generationInput.storyboardCompileReceipt != nil
         }
         var needsTitle: Bool { title == nil && sheetSubject == nil && !isShotBound }
+
+        var refusalScope: ProviderRefusalScope { package.refusalScope(sheetSubject: sheetSubject) }
     }
     struct Payload: Codable, Sendable, Equatable {
         let nonce: UUID
@@ -102,6 +104,13 @@ extension GenerationBatch {
         GenerationResultSurface.phase(requestPhase: payload.phase,
             storyboardSketch: payload.items.allSatisfy { $0.package.payload.generationInput.storyboardCompileReceipt != nil })
     }
+
+    /// The refused item that keeps `itemID` from being sent; unrelated items continue.
+    func refusedItem(holding itemID: String, journal: GenerationBatchJournal) -> Item? {
+        guard let item = payload.items.first(where: { $0.id == itemID }) else { return nil }
+        let refused = Set(journal.executions.filter { $0.refusal == .refused }.map(\.itemID))
+        return payload.items.first { refused.contains($0.id) && $0.refusalScope.shares(with: item.refusalScope) }
+    }
 }
 
 enum GenerationBatchApproval: Sendable, Equatable {
@@ -113,6 +122,8 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
     enum State: String, Codable, Sendable {
         case queued, submitting, running, complete, failed, canceled, blocked
     }
+    /// `refused`: the provider's content check declined the item; it stays blocked while other jobs of the request may still run. `held`: never sent because of such a refusal.
+    enum Refusal: String, Codable, Sendable { case refused, held }
     struct Execution: Codable, Sendable, Equatable {
         let itemID: String
         var state: State
@@ -127,16 +138,40 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
 
         /// Results a finished job was ordered for and did not deliver.
         var undeliveredCount: Int { state == .complete ? placeholders.count - outputAssetIDs.count : 0 }
+        /// Written only in 3.8.2 projects; absent from the bytes otherwise.
+        var refusal: Refusal? = nil
+        /// When a `refused` item was closed. Missing in older journals.
+        var refusedAt: Date? = nil
+        /// Every job of a request that started several; `providerRequestID` names the first. Missing otherwise and in older journals.
+        var providerJobIDs: [String]? = nil
     }
     let batchID: String
     let authorityID: String?
     let approvedAt: Date
+    /// True when a phase approval released this batch without its own card. Missing otherwise and in older journals.
+    let startedAutomatically: Bool?
     let pricingOverrideItemIDs: [String]?
     private(set) var revision: Int
     private(set) var executions: [Execution]
 
+    private static let refusalMarker = Data(#""refusal":"refused""#.utf8)
+
+    private struct RefusalScan: Decodable {
+        struct Item: Decodable { let itemID: String; let refusal: Refusal? }
+        let executions: [Item]
+    }
+    private struct RecordScan: Decodable { let journal: RefusalScan }
+
+    /// Whether canonical bytes can hold a refused item; nil when damaged bytes cannot tell.
+    static func mentionsRefusal(_ bytes: Data, inRecord: Bool = false) -> Bool? {
+        if bytes.range(of: refusalMarker) != nil { return true }
+        let decoder = JSONDecoder()
+        let scan = inRecord ? (try? decoder.decode(RecordScan.self, from: bytes))?.journal : try? decoder.decode(RefusalScan.self, from: bytes)
+        return scan.map { $0.executions.contains { $0.refusal == .refused } }
+    }
+
     init(approving batch: GenerationBatch, authorityID: String,
-         approval: GenerationBatchApproval = .verifiedPrices, at date: Date = Date()) throws {
+         approval: GenerationBatchApproval = .verifiedPrices, at date: Date = Date(), automatically: Bool = false) throws {
         try batch.validate()
         let unpriced = batch.payload.items.filter { $0.package.payload.estimate == nil }.map(\.id).sorted()
         guard !authorityID.isEmpty,
@@ -146,6 +181,7 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
         batchID = batch.id
         self.authorityID = authorityID
         approvedAt = date
+        startedAutomatically = automatically ? true : nil
         pricingOverrideItemIDs = approval == .acceptUnknownPrices && !unpriced.isEmpty ? unpriced : nil
         revision = 0
         executions = batch.payload.items.map {
@@ -191,6 +227,18 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
             guard Set(execution.outputAssetIDs).count == execution.outputAssetIDs.count,
                   execution.outputAssetIDs.allSatisfy({ !$0.isEmpty }),
                   Set(execution.undeliveredAssetIDs ?? []).isSubset(of: execution.placeholders.map(\.id)) else { throw invalidState() }
+            switch execution.refusal {
+            case .refused?: guard [.failed, .blocked].contains(execution.state), execution.transactionID != nil else { throw invalidState() }
+            case .held?: guard execution.state == .blocked, execution.transactionID == nil else { throw invalidState() }
+            case nil: break
+            }
+            if let jobs = execution.providerJobIDs {
+                guard jobs.count > 1, Set(jobs).count == jobs.count, !jobs.contains(""),
+                      let request = execution.providerRequestID, jobs.contains(request) else { throw invalidState() }
+            }
+            if let refusedAt = execution.refusedAt {
+                guard execution.refusal == .refused, refusedAt.timeIntervalSince1970.isFinite else { throw invalidState() }
+            }
             switch execution.state {
             case .queued, .canceled:
                 guard execution.transactionID == nil, execution.providerRequestID == nil,
@@ -233,7 +281,8 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
         self = updated
     }
 
-    mutating func recordProviderRequest(itemID: String, transactionID: String, requestID: String, resumable: Bool = false) throws {
+    mutating func recordProviderRequest(itemID: String, transactionID: String, requestID: String, resumable: Bool = false,
+                                        jobIDs: [String] = []) throws {
         let index = try index(of: itemID)
         let existing = executions[index]
         guard existing.transactionID == transactionID, !requestID.isEmpty else { throw invalidState() }
@@ -241,6 +290,7 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
         guard existing.state == .submitting, existing.providerRequestID == nil else { throw invalidState() }
         executions[index].providerRequestID = requestID
         executions[index].providerRequestResumable = resumable
+        executions[index].providerJobIDs = jobIDs.count > 1 ? jobIDs : nil
         executions[index].state = .running
         revision += 1
     }
@@ -283,13 +333,15 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
         revision += 1
     }
 
-    mutating func stop(itemID: String, state: State, detail: String) throws {
+    mutating func stop(itemID: String, state: State, detail: String, refusal: Refusal? = nil, at date: Date = Date()) throws {
         let index = try index(of: itemID)
         guard state == .failed || state == .blocked,
               [.queued, .submitting, .running].contains(executions[index].state),
               !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw invalidState() }
         executions[index].state = state
         executions[index].detail = detail
+        executions[index].refusal = refusal
+        executions[index].refusedAt = refusal == .refused ? date : nil
         revision += 1
     }
 

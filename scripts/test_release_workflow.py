@@ -315,6 +315,17 @@ class ReleaseWorkflowTests(unittest.TestCase):
             ("publish", "Promote stable plugin catalog"),
         })
 
+    def test_public_source_is_proven_before_the_catalog_and_the_completion_marker(self):
+        jobs = self.workflow()["jobs"]
+        resumed = next(step["run"] for step in jobs["release-gate"]["steps"]
+                       if step.get("name") == "Inspect or resume release publication")
+        first = "\n".join(step.get("run", "") for step in jobs["publish"]["steps"])
+        for path, script in (("first", first), ("resumed", resumed)):
+            with self.subTest(path=path):
+                order = [script.rindex(text) for text in (
+                    "scripts/publish_release_metadata.sh", "--published-tag", "/catalog.json", '/$COMPLETE_ASSET"')]
+                self.assertEqual(order, sorted(order))
+
     def test_publication_discovery_catches_new_steps_and_lost_guards(self):
         workflow = self.workflow()
         workflow["jobs"]["release"]["steps"].append({"run": "gh release create unexpected"})
@@ -538,14 +549,38 @@ class ReleaseWorkflowTests(unittest.TestCase):
         step = next(step for step in steps if step.get('name') == 'Refuse to continue a candidate whose seal failed')
         with tempfile.TemporaryDirectory() as directory:
             fake = Path(directory) / 'gh'
-            fake.write_text('#!/bin/bash\necho "$SEAL"\n')
+            fake.write_text('#!/bin/bash\necho "$VERDICTS"\n')
             fake.chmod(0o755)
-            for seal, accepted in (('failure', False), ('cancelled', False), ('timed_out', False), ('unfinished', False), ('success', True), ('skipped', True), ('', True)):
-                with self.subTest(seal=seal):
+            # The seal and the signing job; without a seal the run may only continue when its signing itself broke off.
+            for seal, release, accepted in (('failure', 'success', False), ('cancelled', 'success', False), ('timed_out', 'success', False),
+                                            ('unfinished', 'success', False), ('success', 'success', True), ('skipped', 'failure', True),
+                                            ('', 'failure', True), ('skipped', 'timed_out', True), ('', 'cancelled', True),
+                                            ('skipped', 'success', False), ('', 'success', False), ('', '', False)):
+                with self.subTest(seal=seal, release=release):
                     result = subprocess.run(['bash', '-c', step['run']], capture_output=True, text=True, timeout=5,
-                        env={**os.environ, 'PATH': directory + ':' + os.environ['PATH'], 'SEAL': seal,
+                        env={**os.environ, 'PATH': directory + ':' + os.environ['PATH'], 'VERDICTS': seal + ' ' + release,
                              'SOURCE_RUNS': ' 345', 'GITHUB_REPOSITORY': 'example/app'})
                     self.assertEqual(result.returncode == 0, accepted, result.stderr)
+
+    def test_only_a_job_behind_the_seal_hands_out_the_image_under_its_final_name(self):
+        jobs = self.workflow()['jobs']
+        uploads = {step['with']['name']: name for name, job in jobs.items() for step in job.get('steps', [])
+                   if 'upload-artifact' in step.get('uses', '') and 'artifact-only' in step['with']['name']}
+        self.assertEqual(uploads, {'NexGenVideo-${{ env.REL_VERSION }}-artifact-only-unsealed': 'release',
+                                   'NexGenVideo-${{ inputs.version }}-artifact-only': 'sealed-image'})
+        for name in ('sealed-image', 'external-user-acceptance'):
+            self.assertIn('candidate-seal', jobs[name]['needs'])
+            self.assertFalse(condition_enabled(jobs[name]['if'], True, True, needs_results={'candidate-seal': 'failure'}))
+        check = next(step for step in jobs['sealed-image']['steps'] if step.get('name') == 'Require the image bytes the seal names')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'image').mkdir(); (root / 'seal').mkdir()
+            (root / 'image/NexGenVideo.dmg').write_bytes(b'image')
+            for sealed, accepted in ((b'image', True), (b'other', False)):
+                (root / 'seal/release-candidate-seal.json').write_text(json.dumps({'dmgSHA256': hashlib.sha256(sealed).hexdigest()}))
+                result = subprocess.run(['bash', '-c', check['run']], env=os.environ | {'RUNNER_TEMP': directory},
+                                        capture_output=True, timeout=10)
+                self.assertEqual(result.returncode == 0, accepted, result.stderr)
 
     def test_internal_test_producer_cannot_sign_or_publish(self):
         jobs = self.workflow()['jobs']
@@ -1021,7 +1056,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 shim.chmod(0o755)
                 environment = dict(os.environ, PATH=str(root) + os.pathsep + os.environ["PATH"],
                                    ARG_LOG=str(root / "args.jsonl"), TEST_STATUS=str(status),
-                                   INTERNAL_TEST_BASELINE="", RUNNER_TEMP=str(root / "runtime with spaces"),
+                                   RUNNER_TEMP=str(root / "runtime with spaces"),
                                    NGV_SWIFTPM_CACHE_PATH="dependency cache with spaces")
                 result = subprocess.run(["bash", "-c", shell], env=environment, cwd=root,
                                         capture_output=True, text=True, timeout=10)

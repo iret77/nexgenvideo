@@ -5,6 +5,19 @@ import Testing
 
 @Suite("Immutable render takes and attributed review")
 struct PipelineRenderTakeTests {
+    @Test("a take review written while the renders are read is noticed", arguments: [false, true])
+    func reviewWrittenDuringTheReadIsNoticed(replaces: Bool) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let review = root.appendingPathComponent(TakeReview.path(takeID: "take-1"))
+        try FileManager.default.createDirectory(at: review.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if replaces { try Data("pending".utf8).write(to: review) }
+        #expect(try ToolExecutor.readingUnchangedRenders(phase: "final", dataRoot: root) { 1 } == 1)
+        #expect(throws: ToolError.self) {
+            try ToolExecutor.readingUnchangedRenders(phase: "final", dataRoot: root) { try Data("accepted".utf8).write(to: review) }
+        }
+    }
+
     private func input(date: Date, transaction: String) -> GenerationInput {
         var value = GenerationInput(prompt: "A fixed wide view of the empty courtyard.", model: "fixture-model", duration: 4, aspectRatio: "16:9")
         value.promptShotId = "s001"

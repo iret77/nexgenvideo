@@ -313,7 +313,7 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertIn("needs: [source, runtime]", lanes)
         self.assertIn("runs-on: " + FALLBACK_MAC_RUNNER, lanes)
         self.assertIn("uses: ./.github/actions/prepare-native-runtime", lanes)
-        self.assertIn("artifact-id: ${{ needs.runtime.outputs.artifact_id }}", lanes)
+        self.assertIn("identity-sha: ${{ needs.runtime.outputs.identity_sha }}", lanes)
         self.assertIn("scripts/workspace_native_ci.py run-lane", lanes)
         self.assertNotIn("continue-on-error", lanes)
         runner = (ROOT / "scripts/workspace_native_ci.py").read_text()
@@ -340,8 +340,8 @@ class CIWorkflowTests(unittest.TestCase):
         def minutes(block):
             return int(re.search(r"^    timeout-minutes: (\d+)$", block, re.MULTILINE).group(1))
         # Largest retained runtime download observed on macrunner: 873 s for 1.68 GB; teardown is terminate plus kill.
-        restore, setup, teardown, install = 20, 8, 20, 20
-        self.assertGreater(restore * 60, 873)
+        restore, setup, teardown, install = 45, 8, 20, 20
+        self.assertGreater(restore * 60, 2 * 873)
         limits = {case: timeout_for(case) + teardown for case in ALL_CASES}
         limits["generationrecovery"] = len(generation.STAGES) * (generation.STAGE_LIMIT_SECONDS + teardown)
         limits["exportrecovery"] = export.PREPARE_LIMIT_SECONDS + export.STAGE_LIMIT_SECONDS + len(export.STAGES) * teardown
@@ -668,7 +668,7 @@ class CIWorkflowTests(unittest.TestCase):
                     for case in selected:
                         self.assertEqual(case["scale"], scales[case["id"]])
                         self.assertGreaterEqual(case["native_minutes"] * 60, settings_limit + 60)
-                        # The slowest finished restore (runtime plus bpy corresponding source) took 1200 s on macrunner.
+                        # The slowest restore (runtime plus bpy corresponding source) needed about 1200 s on macrunner.
                         self.assertGreaterEqual(case["restore_minutes"] * 60, 2 * 1200)
                         self.assertGreater(case["timeout_minutes"],
                                            case["restore_minutes"] + case["native_minutes"] + case["restart_minutes"])
@@ -691,6 +691,8 @@ class CIWorkflowTests(unittest.TestCase):
         acceptance = (WORKFLOWS / "settings-owner-acceptance.yml").read_text()
         self.assertIn('--built-baseline "$RUNNER_TEMP/settings-runtime/plugins/acceptance-baseline/musicvideo.ngvpack"', acceptance)
         self.assertIn('bash scripts/relaunch_selftest.sh "$RUNNER_TEMP/settings-runtime/NexGenVideo.app" "$NGV_BASELINE_BUNDLE"', acceptance)
+        # The Settings button itself starts this restart; ci.yml and release.yml press the one on Home.
+        self.assertIn('"$RUNNER_TEMP/settings-runtime/plugins/musicvideo.ngvpack" settings 2>&1', acceptance)
 
     def test_the_restart_check_runs_without_an_accepted_published_pack(self):
         for name in ("ci.yml", "release.yml"):
@@ -698,6 +700,15 @@ class CIWorkflowTests(unittest.TestCase):
                 lines = (WORKFLOWS / name).read_text().splitlines()
                 start = next(i for i, line in enumerate(lines) if "bash scripts/relaunch_selftest.sh" in line)
                 call = "\n".join(line.strip() for line in lines[start:start + 4])
+                self.assertTrue(call.startswith("bash scripts/relaunch_selftest.sh"), "The restart check depends on another command.")
+                run = max(i for i, line in enumerate(lines[:start]) if line.strip() == "run: |")
+                name_line = max(i for i, line in enumerate(lines[:run]) if line.lstrip().startswith("- "))
+                self.assertFalse([line for line in lines[name_line:run] if line.strip().startswith("if:") and "previous" in line.lower()])
+                # A condition or loop still open at the call leaves the lines before it incomplete.
+                before = "\n".join(line[10:] for line in lines[run + 1:start])
+                complete = subprocess.run(["bash", "-n"], input=before, capture_output=True, text=True, timeout=10)
+                self.assertEqual(complete.returncode, 0, "The restart check is conditional: " + complete.stderr)
+                self.assertNotRegex(before, r"(?m)^\s*exit 0\b")
                 with tempfile.TemporaryDirectory() as directory:
                     script = Path(directory) / "scripts/relaunch_selftest.sh"
                     script.parent.mkdir()

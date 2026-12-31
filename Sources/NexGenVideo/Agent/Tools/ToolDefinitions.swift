@@ -88,7 +88,6 @@ enum ToolName: String, CaseIterable, Sendable {
     case setLedgerAttribute = "set_ledger_attribute"
     case lockLedgerAttribute = "lock_ledger_attribute"
     case removeLedgerAttribute = "remove_ledger_attribute"
-    case resolveModel = "resolve_model"
     case getUIContract = "get_ui_contract"
     case setGateState = "set_gate_state"
     case runProviderTool = "run_provider_tool"
@@ -299,8 +298,9 @@ enum ToolDefinitions {
                             "treatment_variant",
                             "storyboard_mode",
                             "storyboard_input",
+                            "scene_plan_waiver",
                         ],
-                        "description": "Declares a phase-owned bounded decision. No decision asks whether the audio analysis or its interpretation is right: approve_gate asks that. Required for Audio Analysis decisions, the initial Treatment path choice, the Treatment story-variant choice after record_story_variants, the initial Storyboard creation-mode choice and the single Storyboard text intake after user_supplied.",
+                        "description": "Declares a phase-owned bounded decision. No decision asks whether the audio analysis or its interpretation is right: approve_gate asks that. Required for Audio Analysis decisions, the initial Treatment path choice, the Treatment story-variant choice after record_story_variants, the initial Storyboard creation-mode choice, the single Storyboard text intake after user_supplied, and the scene plan waiver after the director asked to skip a scene's continuity plan.",
                     ],
                     "fileIntake": [
                         "type": "object",
@@ -410,7 +410,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .showResultSummary,
-            description: "Present the outcome of the phase step or task you just finished as one native result card in AI activity. Call it once whenever a phase step ends or a task changed the project, before any approval request and before your closing reply; then close with one short sentence that does not repeat its facts, or with nothing when an approval request ends the turn. title is the short outcome, e.g. 'Project set up'. outcome is done, needs_review, or blocked; an open approval is needs_review, and no title or fact asks for approval, because the approval card does. Each fact is one checked result row: kind classifies it, label names it in everyday words, value is the measured or chosen value in words (file names verbatim). The kinds duration, time_range and tempo take numbers instead of value: seconds; startSeconds and endSeconds; or bpm, the perceived tempo. The app writes them as m:ss, m:ss–m:ss and BPM; write a time inside a text as m:ss. state is ok, info, attention, missing, or failed, and the optional note is a short qualifier such as 'from file name'. Use attention only for a finding that degrades the video and that the user should act on, with the note stating the consequence, e.g. 'cuts follow sections, not beats'; a normal pending state such as a model not yet chosen or an item settled in a later step is info; a measurement or analysis step that could not run is missing, or attention when its absence degrades the video. Say what a finding means for the video, e.g. 'Section names are estimates'; never show analyzer names, internal statuses, identifiers, paths or macOS versions. Technical detail belongs in your closing message. Write in the interface language. Presentation only: it never writes project files, approves a gate, or replaces show_dialog. Unknown fields and out-of-range values are rejected with the exact violation; fix and re-call.",
+            description: "Present the outcome of the phase step or task you just finished as one native result card in AI activity. Call it once whenever a phase step ends or a task changed the project, before any approval request and before your closing reply; then close with one short sentence that does not repeat its facts, or with nothing when an approval request ends the turn. title is the short outcome, e.g. 'Project set up'. outcome is done, needs_review, or blocked; an open approval is needs_review, and no title or fact asks for approval, because the approval card does. Each fact is one checked result row: kind classifies it, label names it in everyday words, value is the measured or chosen value in words (file names verbatim). The kinds duration, time_range and tempo take numbers instead of value: seconds; startSeconds and endSeconds; or bpm, the perceived tempo. The app writes them as m:ss, m:ss–m:ss and BPM; write a time inside a text as m:ss. state is ok, info, attention, missing, or failed, and the optional note is a short qualifier such as 'from file name'. Use attention only for a finding that degrades the video and that the user should act on, with the note stating the consequence, e.g. 'cuts follow sections, not beats' (required with attention); a normal pending state such as a model not yet chosen or an item settled in a later step is info; a measurement or analysis step that could not run is missing, or attention when its absence degrades the video. Say what a finding means for the video, e.g. 'Section names are estimates'; never show analyzer names, internal statuses, identifiers, paths or macOS versions. Technical detail belongs in your closing message. Write in the interface language. Presentation only: it never writes project files, approves a gate, or replaces show_dialog. Unknown fields and out-of-range values are rejected with the exact violation; fix and re-call.",
             inputSchema: objectSchema(
                 properties: [
                     "title": ["type": "string", "minLength": 1, "maxLength": AgentResultSummary.maxTitleLength],
@@ -431,7 +431,7 @@ enum ToolDefinitions {
             inputSchema: objectSchema(properties: [
                 "technique": ["type": "string", "enum": ProductionTechniqueV1.allCases.map(\.rawValue)],
                 "reason": ["type": "string", "minLength": 1, "maxLength": 180, "description": "One plain sentence explaining the visual choice for Decisions."],
-                "userDirection": ["type": "string", "minLength": 1, "description": "Only for a later change. Copy the user's current instruction verbatim."],
+                "userDirection": ["type": "string", "minLength": 1, "description": "Only for a later change: the user's full message of this turn, or its whole sentences that ask for the change, unaltered. Only a message written in NexGenVideo's own chat counts."],
             ], required: ["technique", "reason"])
         ),
         AgentTool(
@@ -1587,7 +1587,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .writeShotlist,
-            description: "Write the next validated Shot List and its execution plan as one transaction. Supply `origin` and `proposal` with `expectedDraftFingerprint`, `expectedAssetGraphFingerprint`, and `shots`; Music Video also requires `proposal.musicvideoPlan`. Each proposal shot uses `execution`, `sourceInTicks`, and `referenceDemands`, with `coreInputs` where required by the approved draft. The host derives source input ranges from the approved draft or its resolved source obligation: omit `sourceInputRange` for imported and unsourced shots; for AI-enhanced shots omit it or echo the exact projected range. A missing approved source range must be resolved in the draft before promotion, not supplied through this proposal. Its generation requirements belong in `execution.generation_requirement`. With continuity rows, the start_state and end_state entity_state_ids of a generated shot name exactly the Bible elements and states its row shows at that boundary, blocking places every character and ensemble it shows, and a prop that blocking places has its holder named at each boundary. The host validates the proposal against the current approved draft and assets, derives project metadata, hashes and provenance, and publishes only a complete valid plan. It also sets the length to order for a generated video when you give none, adds the extra footage the Brief asks for, reports it in `ordered_lengths`, and returns a given length that leaves that footage out although the model allows it. Generated and AI-enhanced shots carry generation requirements; imported shots keep directorial execution semantics without generation requirements. Read get_project_state.execution_input_contract and list_models.production_routes before authoring execution: bind required references, core inputs and generation_requirement.mode_ids to one activated route within its input limits. Every generated or AI-enhanced video shot sets `coreInputs` and names that route: `selectedModelID` is its model and `selectedOffering` its offering, both copied unchanged. Every optional demand must also use an offered slot and mode. Entity kinds (location, character, prop) are not semantic_job_id values. Resolve validation errors from these host contracts; never guess internal identifiers or ask the user to supply them.",
+            description: "Write the next validated Shot List and its execution plan as one transaction. Supply `origin` and `proposal` with `expectedDraftFingerprint`, `expectedAssetGraphFingerprint`, and `shots`; Music Video also requires `proposal.musicvideoPlan`, and production knowledge 3.8.2 requires `proposal.sceneContinuity`. Each proposal shot uses `execution`, `sourceInTicks`, and `referenceDemands`, with `coreInputs` where required by the approved draft. The host derives source input ranges from the approved draft or its resolved source obligation: omit `sourceInputRange` for imported and unsourced shots; for AI-enhanced shots omit it or echo the exact projected range. A missing approved source range must be resolved in the draft before promotion, not supplied through this proposal. Its generation requirements belong in `execution.generation_requirement`. With continuity rows, the start_state and end_state entity_state_ids of a generated shot name exactly the Bible elements and states its row shows at that boundary, blocking places every character and ensemble it shows, and a prop that blocking places has its holder named at each boundary. The host validates the proposal against the current approved draft and assets, derives project metadata, hashes and provenance, and publishes only a complete valid plan. It also sets the length to order for a generated video when you give none, adds the extra footage the Brief asks for, reports it in `ordered_lengths`, and returns a given length that leaves that footage out although the model allows it. Generated and AI-enhanced shots carry generation requirements; imported shots keep directorial execution semantics without generation requirements. Read get_project_state.execution_input_contract and list_models.production_routes before authoring execution: bind required references, core inputs and generation_requirement.mode_ids to one activated route within its input limits. Every generated or AI-enhanced video shot sets `coreInputs` and names that route: `selectedModelID` is its model and `selectedOffering` its offering, both copied unchanged. Every optional demand must also use an offered slot and mode. Entity kinds (location, character, prop) are not semantic_job_id values. Resolve validation errors from these host contracts; never guess internal identifiers or ask the user to supply them.",
             inputSchema: ProductionPlanToolContract.write
         ),
         AgentTool(
@@ -1644,7 +1644,7 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .copyProjectFile,
-            description: "Stage one image asset for Production Design or Bible use (copy, never move). WRITES. Pass exactly one source: `from` for an uploaded image under `import/`, or `media` for a ready image asset returned by get_media/generate_image. Production Design accepts loose style images from `import/`, unassigned/generated media, and images the user confirmed as character or location identity: such a copy becomes a look reference with its own `identity_look_reference` source record, while the image keeps its Bible identity role, confirmation and approvals. A generated look test image is staged directly through `media` and needs no identity copy. Destinations are limited to `production_design/refs/`, the lighting anchor `production_design/lighting_anchor.png`, or image paths under `bible/`; canonical YAML/JSON artifacts are refused. When the production keeps a per-project output folder, the host places the copy inside it and returns the actual path in `to`; a lighting anchor then lands under `production_design/lighting/`, and a replacement anchor takes a new file name there. Bind exactly the returned path in write_bible or write_production_design, never the requested one. Generated media receives an exact hash, compiled prompt, and model in the scope's provenance sidecar. A current confirmed identity copied into Bible retains its original confirmation and records a separate exact source/target hash proof. A refusal states its reason; never offer the same call again unless its inputs change. Returns `{from, media, to, generated_provenance, confirmed_identity_provenance, identity_look_reference_provenance}`.",
+            description: "Stage one image asset for Production Design or Bible use (copy, never move). WRITES. Pass exactly one source: `from` for an uploaded image under `import/`, or `media` for a ready image asset returned by get_media/generate_image. Production Design accepts loose style images from `import/`, unassigned/generated media, and images the user confirmed as character or location identity: such a copy becomes a look reference with its own `identity_look_reference` source record, while the image keeps its Bible identity role, confirmation and approvals. A generated look test image is staged directly through `media` and needs no identity copy. Destinations are limited to `production_design/refs/`, the lighting anchor `production_design/lighting_anchor.png`, `production_design/lighting/`, or image paths under `bible/`; canonical YAML/JSON artifacts are refused. When the production keeps a per-project output folder, the host places the copy inside it and returns the actual path in `to`; a lighting anchor then lands under `production_design/lighting/`, and a replacement anchor takes a new file name there. Bind exactly the returned path in write_bible or write_production_design, never the requested one. Generated media receives an exact hash, compiled prompt, and model in the scope's provenance sidecar. A current confirmed identity copied into Bible retains its original confirmation and records a separate exact source/target hash proof. A refusal states its reason: tell the user the reason and the alternative it names, and never offer the same call again unless its inputs change. Returns `{from, media, to, generated_provenance, confirmed_identity_provenance, identity_look_reference_provenance}`.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
@@ -1698,7 +1698,7 @@ enum ToolDefinitions {
                     "phase": ["type": "string", "enum": ["frames", "final"], "description": "The render phase."],
                     "shot_id": ["type": "string", "description": "The shot id to record."],
                     "role": ["type": "string", "enum": ["start", "end"], "description": "Frame role for phase=frames (default start). Omit for phase=final."],
-                    "output": ["type": "string", "description": "Completed project media asset id or project path. Omit for a timeline_animated_still shot."],
+                    "output": ["type": "string", "description": "Completed project media asset id or project path. Required for phase=frames. Omit only for phase=final of a timeline_animated_still shot."],
                 ],
                 required: ["phase", "shot_id"]
             )
@@ -1739,7 +1739,7 @@ enum ToolDefinitions {
                         "description": "Aggregate verdict — must match the worst check status.",
                     ],
                     "auto_rerender_patch": ["type": "string", "description": "STRICT/MUST/NOT correction instructions for the next re-render; set when overall=blocking."],
-                    "path": ["type": "string", "description": "Explicit image path (project-home-relative or absolute) to audit — only needed when the frame isn't in the frames manifest yet."],
+                    "path": ["type": "string", "description": "Explicit image path (project-home-relative or absolute) to audit — only needed when the frame isn't in the frames manifest yet, or for a recorded candidate that is not the current frame: pass the output of record_render."],
                     "checks": frameAuditChecksSchema,
                 ],
                 required: ["shot_id", "observation_receipt", "auditor", "overall", "checks"]
@@ -1753,7 +1753,7 @@ enum ToolDefinitions {
                     "project_dir": projectDirProperty,
                     "shot_id": ["type": "string", "description": "The shot id."],
                     "role": ["type": "string", "enum": ["start", "end"], "description": "Keyframe role (default \"start\")."],
-                    "path": ["type": "string", "description": "Image path (project-home-relative or absolute) of a candidate that is not the recorded frame."],
+                    "path": ["type": "string", "description": "Image path (project-home-relative or absolute) of a candidate that is not the recorded frame. On production knowledge 3.8.2 pass the output of record_render."],
                 ],
                 required: ["shot_id"]
             )
@@ -1803,13 +1803,13 @@ enum ToolDefinitions {
         ),
         AgentTool(
             name: .assembleTimeline,
-            description: "Build the final timeline from the approved production plan. WRITES.\n\nEvery generated shot needs its natively selected take, every animated still its recorded delivery, and every imported shot its approved source, all unchanged on disk. The host places them at the plan's exact times and source ranges; Music Video projects also get the approved song. The timeline frame rate must match the plan. Use `reviewed_ranges` to assign separately reviewed frame ranges from a multi-shot take; the original take remains untrimmed. Repeating the call on an unchanged assembly changes nothing. If the assembled tracks were edited, the call is refused and the edits stay; pass `drift_action=rebuild` only to replace those tracks from the plan. Returns `shots_placed` and `assembly`, the path of the assembly proof. `project_dir` is the `pipeline/` data root; omit to use the open project.",
+            description: "Build the final timeline from the approved production plan. WRITES.\n\nEvery generated shot needs its natively selected take, every animated still its recorded delivery, and every imported shot its approved source, all unchanged on disk. The host places them at the plan's exact times and source ranges; Music Video projects also get the approved song. The timeline frame rate must match the plan. Use `reviewed_ranges` only to confirm the reviewed frame ranges the user chose for a multi-shot take; any other range is refused, and the original take remains untrimmed. Repeating the call on an unchanged assembly changes nothing. If the assembled tracks were edited, the call is refused and the edits stay; pass `drift_action=rebuild` only to replace those tracks from the plan. Returns `shots_placed` and `assembly`, the path of the assembly proof. `project_dir` is the `pipeline/` data root; omit to use the open project.",
             inputSchema: objectSchema(
                 properties: [
                     "project_dir": projectDirProperty,
                     "reviewed_ranges": [
                         "type": "array",
-                        "description": "Optional exact reviewed take range for each shot in a multi-shot generation.",
+                        "description": "Optional confirmation of the reviewed take range the user chose for each shot in a multi-shot generation.",
                         "items": objectSchema(
                             properties: [
                                 "shot_id": ["type": "string"],
@@ -1876,20 +1876,8 @@ enum ToolDefinitions {
             )
         ),
         AgentTool(
-            name: .resolveModel,
-            description: "Which model + effort a task gets. Read-only.\n\n`task_class` is one of distill/classification/assembly/review/planning/interpretation. Returns `{task_class, tier, model, effort, escalated}` — the fixed floor, or with `escalate=true` exactly ONE tier up (use only after a concrete gate failure: lint error, schema violation, user reject; never speculatively). Optional `project_dir` (the `pipeline/` data root) applies the project's models.yaml manifest override; omit to use the open project.",
-            inputSchema: objectSchema(
-                properties: [
-                    "task_class": ["type": "string", "description": "distill/classification/assembly/review/planning/interpretation."],
-                    "escalate": ["type": "boolean", "description": "Bump exactly one tier up (default false)."],
-                    "project_dir": projectDirProperty,
-                ],
-                required: ["task_class"]
-            )
-        ),
-        AgentTool(
             name: .getUIContract,
-            description: "Per-phase UI contract: the default interaction surface (choice/prose/review) and router task class for every phase (engine core + installed packs). Read-only.",
+            description: "Per-phase UI contract: the default interaction surface (choice/prose/review) for every phase (engine core + installed packs). Read-only.",
             inputSchema: objectSchema()
         ),
         AgentTool(
@@ -2216,29 +2204,7 @@ enum ToolDefinitions {
 
 extension AgentTool {
     var mcpSchemaValue: Value {
-        Self.valueFromJSON(inputSchema)
-    }
-
-    private static func valueFromJSON(_ any: Any) -> Value {
-        switch any {
-        case let v as Value: return v
-        case let s as String: return .string(s)
-        case let b as Bool: return .bool(b)
-        case let i as Int: return .int(i)
-        case let d as Double: return .double(d)
-        case let i as any BinaryInteger:
-            return Int(exactly: i).map(Value.int) ?? .double(Double(i))
-        case let f as any BinaryFloatingPoint: return .double(Double(f))
-        case let n as NSNumber:
-            return ToolIntegerArgument.exact(n).map(Value.int) ?? .double(n.doubleValue)
-        case let arr as [Any]: return .array(arr.map(valueFromJSON))
-        case let dict as [String: Any]:
-            var out: [String: Value] = [:]
-            out.reserveCapacity(dict.count)
-            for (k, v) in dict { out[k] = valueFromJSON(v) }
-            return .object(out)
-        default: return .null
-        }
+        get throws { try MCP20260728.WireValue.fromAny(inputSchema).mcpValue }
     }
 }
 

@@ -792,13 +792,14 @@ struct WorkflowToolsTests {
                 "import/characters/mouse/face.png",
                 dataRoot: dataRoot
             ))
+            let expectedLookPath = try ProductionOutputNamespace.outputPath(area: "production_design/refs", leaf: "mouse.png", dataRoot: dataRoot)
             let identityAsLook = try #require(try await h.runOK("copy_project_file", args: [
                 "project_dir": dataRoot.path,
                 "from": "import/characters/mouse/face.png",
                 "to": "production_design/refs/mouse.png",
             ]) as? [String: Any])
             let lookPath = try #require(identityAsLook["to"] as? String)
-            #expect(lookPath.hasPrefix("production_design/refs/") && lookPath.hasSuffix("/mouse.png"))
+            #expect(lookPath == expectedLookPath)
             #expect(lookPath != "production_design/refs/mouse.png")
             #expect(!FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent("production_design/refs/mouse.png").path))
             #expect(identityAsLook["identity_look_reference_provenance"] as? Bool == true)
@@ -849,6 +850,59 @@ struct WorkflowToolsTests {
             ])
             #expect(try Data(contentsOf: dataRoot.appendingPathComponent(stylePath)) == styleBytes)
 
+            // The same confirmed image as Media with an assigned role.
+            let mediaURL = FrameInventory.projectHome(of: dataRoot).appendingPathComponent("mouse-media.png")
+            try FileManager.default.copyItem(at: importDir.appendingPathComponent("face.png"), to: mediaURL)
+            context.editor.mediaAssets.append(MediaAsset(id: "mouse-media", url: mediaURL, type: .image, name: "Mouse"))
+            let proofURL = dataRoot.appendingPathComponent(PipelineLayout.assetProofFile(scope: "production_design"))
+            let mediaArgs: [String: Any] = ["project_dir": dataRoot.path, "media": "mouse-media", "to": "production_design/refs/mouse-media.png"]
+            let mediaPath = try ProductionOutputNamespace.outputPath(area: "production_design/refs", leaf: "mouse-media.png", dataRoot: dataRoot)
+            let proofBefore = try Data(contentsOf: proofURL)
+            for role in ["song", "lyrics", "script"] {
+                context.editor.mediaManifest.intakeRoleByAssetID["mouse-media"] = role
+                let refused = await h.runRaw("copy_project_file", args: mediaArgs)
+                #expect(refused.isError)
+                #expect(ToolHarness.textOf(refused).contains("is assigned as \(role), which cannot become a look reference"))
+            }
+            #expect(!FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(mediaPath).path))
+            #expect(try Data(contentsOf: proofURL) == proofBefore)
+            context.editor.mediaManifest.intakeRoleByAssetID["mouse-media"] = "character"
+            let fromMedia = try #require(try await h.runOK("copy_project_file", args: mediaArgs) as? [String: Any])
+            #expect(fromMedia["to"] as? String == mediaPath)
+            #expect(fromMedia["identity_look_reference_provenance"] as? Bool == true)
+            let mediaRecord = try #require(try PipelineAssetProofDocument.load(dataRoot: dataRoot, scope: "production_design").sourceRecords[mediaPath])
+            #expect(mediaRecord.sourceConfirmationID == confirmed.id)
+            #expect(mediaRecord.role == .character)
+
+            // An unrelated confirmation without its file doesn't matter, the same image for a second character does.
+            let otherDir = dataRoot.appendingPathComponent("import/characters/cat", isDirectory: true)
+            try FileManager.default.createDirectory(at: otherDir, withIntermediateDirectories: true)
+            let faceBytes = try Data(contentsOf: importDir.appendingPathComponent("face.png"))
+            try faceBytes.write(to: otherDir.appendingPathComponent("face.png"))
+            try (faceBytes + Data([0])).write(to: otherDir.appendingPathComponent("back.png"))
+            try ConfirmedIdentityAssetStoreV1.recordIntake(
+                role: .character, identityName: "Cat", identitySlug: "cat",
+                paths: ["import/characters/cat/back.png", "import/characters/cat/face.png"], dataRoot: dataRoot
+            )
+            try FileManager.default.removeItem(at: otherDir.appendingPathComponent("back.png"))
+            var secondArgs = mediaArgs
+            secondArgs["to"] = "production_design/refs/mouse-second.png"
+            let ambiguous = await h.runRaw("copy_project_file", args: secondArgs)
+            #expect(ambiguous.isError)
+            #expect(ToolHarness.textOf(ambiguous).contains("Cat (import/characters/cat/face.png), Mouse (import/characters/mouse/face.png)"))
+            try FileManager.default.removeItem(at: otherDir)
+            let second = try #require(try await h.runOK("copy_project_file", args: secondArgs) as? [String: Any])
+            let secondPath = try #require(second["to"] as? String)
+            #expect(try PipelineAssetProofDocument.load(dataRoot: dataRoot, scope: "production_design")
+                .sourceRecords[secondPath]?.sourceConfirmationID == confirmed.id)
+            try intakeBefore.write(to: intakeURL)
+
+            // Another image at the same path no longer comes from the confirmed one.
+            try FileManager.default.removeItem(at: dataRoot.appendingPathComponent(mediaPath))
+            _ = try await h.runOK("copy_project_file", args: ["project_dir": dataRoot.path, "from": "import/western.png", "to": mediaPath])
+            let replaced = try PipelineAssetProofDocument.load(dataRoot: dataRoot, scope: "production_design")
+            #expect(replaced.sourceRecords[mediaPath] == nil)
+            #expect(replaced.sourceRecords[lookPath] != nil)
         })
         defer { context.document.close() }
         try await ProductionPlanningAcceptanceFixture.approve("script", in: context)
@@ -1076,6 +1130,50 @@ struct WorkflowToolsTests {
         }
     }
 
+    @Test("A checked generated anchor and an existing fixed anchor pass the design write and approval", arguments: [true, false])
+    func lightingAnchorThroughWriteAndApproval(isGenerated: Bool) async throws {
+        let context = try await CurrentMusicvideoFixture.makeScript(lightingAnchor: { context in
+            let dataRoot = context.dataRoot
+            guard isGenerated else {
+                let fixed = "production_design/lighting_anchor.png"
+                try FullflowAcceptanceFixture.writeReference(to: dataRoot.appendingPathComponent(fixed))
+                return fixed
+            }
+            let h = ToolHarness(editor: context.editor, executor: context.executor)
+            let url = FrameInventory.projectHome(of: dataRoot).appendingPathComponent("dusk-anchor.png")
+            let look = dataRoot.appendingPathComponent("production_design/refs/lighting.png")
+            try OwnerFlowData.distinctImage(from: Data(contentsOf: look)).write(to: url)
+            context.editor.mediaAssets.append(MediaAsset(id: "dusk-anchor", url: url, type: .image, name: "Dusk",
+                generationInput: GenerationInput(prompt: "Compiled empty representative scene.", model: "image-model",
+                    duration: 0, aspectRatio: "16:9")))
+            try await ImageVerdictFixture.recordMatches([("dusk-anchor", .init(kind: .look, entityID: "Dusk", name: "Dusk"))], in: context)
+            let staged = try #require(try await h.runOK("copy_project_file", args: [
+                "project_dir": dataRoot.path, "media": "dusk-anchor", "to": "production_design/lighting/dusk.png",
+            ]) as? [String: Any])
+            return try #require(staged["to"] as? String)
+        })
+        defer { context.document.close() }
+        let store = YAMLArtifactStore(dataRoot: context.dataRoot)
+        let anchor = try store.load(ProductionDesign.self, at: PipelineLayout.productionDesignFile).lightingAnchor
+        #expect(anchor.hasSuffix(isGenerated ? "/dusk.png" : "production_design/lighting_anchor.png"))
+        #expect(try store.load(Gates.self, at: PipelineLayout.gatesFile).gates["production_design"]?.approved == true)
+        try MusicvideoProductionGateV2.requireCurrent(phase: "production_design", dataRoot: context.dataRoot)
+    }
+
+    @Test func aProofWithoutSourceRecordsKeepsTheBytesOfEarlierBuilds() throws {
+        let (_, dataRoot, cleanup) = try scaffold()
+        defer { try? FileManager.default.removeItem(at: cleanup) }
+        var proof = try loadPipelineAssetProof(dataRoot: dataRoot, scope: "production_design")
+        proof.entries["production_design/refs/look.png"] = PipelineAssetProofEntry(path: "production_design/refs/look.png",
+            sha256: String(repeating: "a", count: 64), providerPrompt: "Quiet side light.", generationModel: "image-model", sourceMediaId: "look")
+        let relative = PipelineLayout.assetProofFile(scope: "production_design")
+        let url = PipelineLayout.url(relative, in: dataRoot)
+        try JSONArtifactStore(dataRoot: dataRoot).save(proof, to: relative)
+        let earlier = try Data(contentsOf: url)
+        try PipelineAssetProofDocument.load(dataRoot: dataRoot, scope: "production_design").save(dataRoot: dataRoot)
+        #expect(try Data(contentsOf: url) == earlier)
+    }
+
     @Test("copy_project_file cannot stage assets across phase boundaries")
     func projectFileCopyStaysInCurrentPhase() throws {
         let (h, dataRoot, cleanup) = try scaffold()
@@ -1292,7 +1390,7 @@ struct WorkflowToolsTests {
         #expect(refused.isError)
         let reason = ToolHarness.textOf(refused)
         #expect(reason.contains("'\(requested)' is missing or is not a regular file in this project."))
-        #expect(reason.contains(PipelineProductionAssetEvidence.stagedPathHint))
+        #expect(reason.contains("Bind the exact path that copy_project_file returned in `to`."))
         #expect((try? Data(contentsOf: bibleURL)) == bibleBefore)
 
         let unchecked = await h.runRaw("write_bible", args: bibleArgs(returned))
@@ -1359,8 +1457,8 @@ struct WorkflowToolsTests {
             let refused = await h.runRaw("write_production_design", args: designArgs(requested))
             #expect(refused.isError)
             let reason = ToolHarness.textOf(refused)
-            #expect(reason.contains("'\(requested)'"))
-            #expect(reason.contains(PipelineProductionAssetEvidence.stagedPathHint))
+            #expect(reason.contains("refs.path must name a real file inside the project: '\(requested)'."))
+            #expect(reason.contains("Bind the exact path that copy_project_file returned in `to`."))
             let unchecked = await h.runRaw("write_production_design", args: designArgs(returned))
             #expect(unchecked.isError)
             #expect(ToolHarness.textOf(unchecked).contains("(media look-media, look) has no recorded visual check"))
@@ -1691,34 +1789,6 @@ struct WorkflowToolsTests {
         #expect(try Data(contentsOf: gatesURL) == gatesBefore)
     }
 
-    // MARK: - resolve_model
-
-    @Test("resolve_model returns the task-class floor and one-step escalation")
-    func resolveModel() async throws {
-        let h = ToolHarness()
-        let distill = try await h.runOK("resolve_model", args: ["task_class": "distill"]) as? [String: Any]
-        #expect(distill?["tier"] as? String == "fast")
-        #expect(distill?["effort"] as? String == "low")
-        #expect(distill?["escalated"] as? Bool == false)
-        #expect(distill?["family"] as? String == "haiku")
-        if distill?["model_discovered"] as? Bool == true {
-            #expect((distill?["model"] as? String)?.isEmpty == false)
-        } else {
-            #expect(distill?["model"] as? String == ModelRouter.defaultManifest["fast"])
-        }
-
-        let escalated = try await h.runOK("resolve_model", args: ["task_class": "distill", "escalate": true]) as? [String: Any]
-        #expect(escalated?["tier"] as? String == "medium")
-        #expect(escalated?["escalated"] as? Bool == true)
-    }
-
-    @Test("resolve_model rejects an unknown task class")
-    func resolveModelUnknown() async throws {
-        let h = ToolHarness()
-        let result = await h.runRaw("resolve_model", args: ["task_class": "vibes"])
-        #expect(result.isError)
-    }
-
     @Test("run_sanity refuses a project without a production plan")
     func sanityWithoutPlan() async throws {
         let (h, dataRoot, cleanup) = try scaffold()
@@ -1923,7 +1993,7 @@ struct WorkflowToolsTests {
         defer { try? FileManager.default.removeItem(at: cleanup) }
         func money(_ eur: Double) -> GenerationMoney {
             GenerationMoney(nativeAmount: eur, nativeCurrency: "EUR", eurAmount: eur, eurPerNativeUnit: 1,
-                exchangeRateDate: "2026-10-16", pricingSource: "https://provider.example/pricing",
+                exchangeRateDate: "2026-10-16", pricingSource: "https://api.fal.ai/v1/models/billing-events?request_id=fal-job",
                 exchangeRateSource: "https://www.ecb.europa.eu/")
         }
         let brief = try Brief(project: "demo", generated: "2026-10-16", mission: .demo,
@@ -1931,8 +2001,10 @@ struct WorkflowToolsTests {
             conceptType: .abstract, visualMedium: .liveActionRealistic, figures: .none, lyricsIntegration: .ignored)
         try YAMLArtifactStore(dataRoot: dataRoot).save(brief, to: PipelineLayout.briefFile)
         var log = GenerationLog()
-        log.spendEvents = [GenerationSpendEvent(transactionId: "priced-render", kind: .reserved,
-            model: "video/final", provider: .fal, transport: .api, endpoint: "video/final", money: money(10))]
+        log.spendEvents = [GenerationSpendEvent.Kind.reserved, .submitted, .charged].map {
+            GenerationSpendEvent(transactionId: "priced-render", kind: $0, model: "video/final", provider: .fal,
+                transport: .api, endpoint: "video/final", providerRequestId: $0 == .submitted ? "fal-job" : nil, money: money(60))
+        }
         try JSONEncoder().encode(log).write(
             to: FrameInventory.projectHome(of: dataRoot).appendingPathComponent(Project.generationLogFilename),
             options: .atomic
@@ -1946,6 +2018,10 @@ struct WorkflowToolsTests {
                     "unknown_cost_runs", "provider_credits"] {
             #expect(result.keys.contains(key), "estimate_cost dropped \(key)")
         }
+        let budget = try #require(result["budget_eur"] as? Double)
+        #expect(budget < 60)
+        #expect(result["verified_spend_eur"] as? Double == 60)
+        #expect(result["spent_eur"] as? Double == 60)
         #expect(result["over_budget"] as? Bool == false)
         #expect(result["remaining_eur"] is NSNull)
     }
@@ -2324,7 +2400,10 @@ struct WorkflowToolsTests {
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: context.dataRoot)
         let shotIDs = projection.shots.map { "`\($0.id)`" }
         let scenes = try ProductionPlanningLineageV2.script(dataRoot: context.dataRoot).scenes.map(\.title)
-        for (gate, names) in [("script", scenes), ("storyboard", shotIDs), ("shot_planning", shotIDs),
+        let board = try store.load(StoryboardV2.self, at: StoryboardV2.currentPath)
+        let planned = projection.shots.map { "**`\($0.id)`** · \($0.sourceMode.rawValue)" }
+        for (gate, names) in [("script", scenes), ("storyboard", shotIDs + [board.summary] + board.steps.map(\.action)),
+                              ("shot_planning", planned),
                               ("shotlist", shotIDs + projection.shots.map(\.primaryAction))] {
             let shown = try await project.harness.runOK("show_artifact", args: ["gate": gate]) as? [String: Any]
             let markdown = try #require(shown?["markdown"] as? String)

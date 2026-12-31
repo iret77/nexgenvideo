@@ -72,9 +72,12 @@ struct GenerationBatchPresentation {
         let required: Bool
         /// A result exists and only has to be downloaded again.
         var retriesDownload = false
+        /// The same request would be refused again.
+        var refused = false
 
         var fix: String? {
             if retriesDownload { return String(localized: "Retry the download.") }
+            if refused { return required ? String(localized: "Ask the agent for another staging, reference or route.") : nil }
             return required ? String(localized: "Ask the agent to generate it again.") : nil
         }
     }
@@ -106,7 +109,7 @@ struct GenerationBatchPresentation {
         let routeLabels = GenerationBatchReviewProjection.routeLabels(items.map(\.package.payload.target)) {
             modelName($0.modelId) + " · " + $0.provider.displayName
         }
-        var tiles: [Tile] = [], failedDownloads: [String] = [], undelivered: Set<String> = []
+        var tiles: [Tile] = [], failedDownloads: [String] = [], undelivered: Set<String> = [], refused: Set<String> = []
         for (index, item) in items.enumerated() {
             guard let execution = executions[item.id] else { continue }
             let outputs = execution.outputAssetIDs.filter(library.contains)
@@ -127,8 +130,9 @@ struct GenerationBatchPresentation {
                 else if !failed.isEmpty { String(localized: "Download failed") }
                 else if execution.undeliveredCount > 0 {
                     String(localized: "\(execution.outputAssetIDs.count) of \(execution.placeholders.count) results delivered")
-                } else { picture == .paused ? String(localized: "Paused") : Self.label(execution.state) }
+                } else { picture == .paused ? String(localized: "Paused") : Self.label(execution) }
             if !failed.isEmpty, !retrying { undelivered.insert(item.id) }
+            if execution.refusal != nil { refused.insert(item.id) }
             let place = facts?.places[item.id]
             tiles.append(Tile(id: item.id,
                 name: Self.name(item, index: index, repeated: item.sheetSubject.map { (subjectNames[$0.name]?.count ?? 0) > 1 } ?? false, place: place),
@@ -161,7 +165,7 @@ struct GenerationBatchPresentation {
             else { unpriced == 1 ? String(localized: "1 price unknown") : String(localized: "\(unpriced) prices unknown") }
         route = [shared, price].compactMap { $0 }.joined(separator: " · ")
 
-        problem = Self.problem(tiles, items: items, missing: facts?.missing ?? [:], undelivered: undelivered)
+        problem = Self.problem(tiles, items: items, missing: facts?.missing ?? [:], undelivered: undelivered, refused: refused)
         let open = tiles.count(where: { $0.picture == .paused })
         waiting = open == 0 ? nil : open == 1 ? String(localized: "1 request is waiting for its result.")
             : String(localized: "\(open) requests are waiting for their results.")
@@ -199,7 +203,7 @@ struct GenerationBatchPresentation {
     }
 
     private static func problem(_ tiles: [Tile], items: [GenerationBatch.Item], missing: [String: [Int]],
-                                undelivered: Set<String>) -> Problem? {
+                                undelivered: Set<String>, refused: Set<String>) -> Problem? {
         let lost = tiles.filter { if case .problem = $0.picture { true } else { false } }
         guard let first = lost.first else { return nil }
         let required = lost.filter { missing[$0.id] != nil }
@@ -217,7 +221,7 @@ struct GenerationBatchPresentation {
         }
         let requiredIDs = Set(required.map(\.id))
         let affected = items.filter { requiredIDs.contains($0.id) }
-        let retries = !requiredIDs.isDisjoint(with: undelivered)
+        let retries = !requiredIDs.isDisjoint(with: undelivered), wasRefused = !requiredIDs.isDisjoint(with: refused)
         let shots = Set(affected.flatMap { missing[$0.id] ?? [] }).sorted()
         let place = shots.count == 1 ? String(localized: "Shot \(shots[0])")
             : shots.count > 3 ? String(localized: "\(shots.count) shots")
@@ -226,14 +230,14 @@ struct GenerationBatchPresentation {
         for name in affected.compactMap(\.sheetSubject?.name) where !names.contains(name) { names.append(name) }
         if affected.allSatisfy({ $0.sheetSubject != nil }), names.count <= 2 {
             return .init(text: names.count == 1 ? String(localized: "\(names[0]) is missing in \(place).")
-                : String(localized: "\(list(names)) are missing in \(place)."), required: true, retriesDownload: retries)
+                : String(localized: "\(list(names)) are missing in \(place)."), required: true, retriesDownload: retries, refused: wasRefused)
         }
         let kind = uniform(affected.map(\.package.payload.modality))
         if affected.count == 1 {
             return .init(text: kind == "video" ? String(localized: "The video is missing in \(place).")
-                : String(localized: "The image is missing in \(place)."), required: true, retriesDownload: retries)
+                : String(localized: "The image is missing in \(place)."), required: true, retriesDownload: retries, refused: wasRefused)
         }
-        return .init(text: String(localized: "\(count(affected.count, kind: kind)) are missing in \(place)."), required: true, retriesDownload: retries)
+        return .init(text: String(localized: "\(count(affected.count, kind: kind)) are missing in \(place)."), required: true, retriesDownload: retries, refused: wasRefused)
     }
 
     private static func uniform(_ values: [String]) -> String? { Set(values).count == 1 ? values.first : nil }
@@ -253,8 +257,13 @@ struct GenerationBatchPresentation {
         }
     }
 
-    private static func label(_ state: GenerationBatchJournal.State) -> String {
-        switch state {
+    private static func label(_ execution: GenerationBatchJournal.Execution) -> String {
+        switch execution.refusal {
+        case .refused?: return String(localized: "Refused by the provider's content check")
+        case .held?: return String(localized: "On hold, not sent")
+        case nil: break
+        }
+        return switch execution.state {
         case .queued: String(localized: "Queued")
         case .submitting: String(localized: "Submitting")
         case .running: String(localized: "Running")

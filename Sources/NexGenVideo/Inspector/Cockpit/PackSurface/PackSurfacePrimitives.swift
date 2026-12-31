@@ -3,10 +3,11 @@ import SwiftUI
 // The host's fixed vocabulary of cockpit-surface primitives (docs/ui/pack-surfaces.html). A pack
 // declares WHICH surface kind it wants; the host renders it from these. All values via AppTheme.
 
-/// Section band / swatch colors, cycled by section index so adjacent sections stay distinct.
+/// Section band / swatch colors, cycled by section index so adjacent sections stay distinct. None of them is or
+/// resembles a status color: on these surfaces amber means "your turn" and red a problem.
 enum PackSurfacePalette {
-    private static let colors: [Color] = [
-        AppTheme.Accent.timecodeColor, AppTheme.Status.successColor, AppTheme.Status.warningColor, AppTheme.Accent.pack,
+    static let colors: [Color] = [
+        Color(AppTheme.TrackColor.video), AppTheme.Accent.pack, AppTheme.Accent.primary, Color(AppTheme.TrackColor.image),
     ]
     static func section(_ index: Int) -> Color {
         colors[((index % colors.count) + colors.count) % colors.count]
@@ -14,10 +15,9 @@ enum PackSurfacePalette {
 }
 
 enum PackSurfaceFormat {
-    /// `m:ss` timecode. Guards non-finite/negative so a malformed value never renders "nan".
+    /// `m:ss` timecode. A negative, non-finite or unrepresentable value reads "0:00".
     static func mmss(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
-        let total = Int(seconds.rounded())
+        guard seconds >= 0, let total = Int(exactly: seconds.rounded()) else { return "0:00" }
         return String(format: "%d:%02d", total / 60, total % 60)
     }
 
@@ -32,8 +32,7 @@ enum PackSurfaceFormat {
     }
 
     static func measuredTimecode(_ seconds: Double) -> String {
-        guard seconds.isFinite, seconds >= 0 else { return "0:00.00" }
-        let centiseconds = Int((seconds * 100).rounded())
+        guard seconds >= 0, let centiseconds = Int(exactly: (seconds * 100).rounded()) else { return "0:00.00" }
         return String(
             format: "%d:%02d.%02d",
             centiseconds / 6000,

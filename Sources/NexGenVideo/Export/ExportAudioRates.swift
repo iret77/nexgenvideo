@@ -126,9 +126,12 @@ enum ExportAudioRates {
               let rate = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee.mSampleRate,
               rate.isFinite, rate.rounded() == rate, rate > Double(maximumRate) else { return false }
         let clock = CMTimeScale(rate)
+        // Each limit is rounded once: a rounded duration on a rounded start could read past the range and change its length.
         let start = CMTimeConvertScale(range.start, timescale: clock, method: .roundHalfAwayFromZero).value
-        let count = CMTimeConvertScale(range.duration, timescale: clock, method: .roundHalfAwayFromZero).value
-        try await convert(url, from: start, to: start + count, rate: Int(rate), target: maximumRate, into: copy, isCancelled: { false })
+        let end = CMTimeConvertScale(range.end, timescale: clock, method: .roundHalfAwayFromZero).value
+        let frames = CMTimeConvertScale(range.duration, timescale: CMTimeScale(maximumRate), method: .roundHalfAwayFromZero).value
+        guard end > start, frames > 0 else { return false }
+        try await convert(url, from: start, to: end, rate: Int(rate), target: maximumRate, frames: frames, into: copy, isCancelled: { false })
         return true
     }
 
@@ -139,7 +142,8 @@ enum ExportAudioRates {
 
     /// The sound of `[from, to)` at the source's own rate, each decoded block placed by its presentation time and every
     /// part without decoded sound (before the sound starts, in gaps, after it ends) silent, written at `target` in blocks.
-    private nonisolated static func convert(_ url: URL, from start: Int64, to end: Int64, rate: Int, target: Int, into copy: URL,
+    /// `frames` is the written length; without it, the nearest to the source's part.
+    private nonisolated static func convert(_ url: URL, from start: Int64, to end: Int64, rate: Int, target: Int, frames: Int64? = nil, into copy: URL,
                                             isCancelled: @escaping @Sendable () -> Bool) async throws {
         let name = url.lastPathComponent
         func failure(_ reason: String) -> ConversionError { ConversionError(file: name, reason: reason) }
@@ -162,7 +166,7 @@ enum ExportAudioRates {
         guard let converter = AVAudioConverter(from: input, to: output) else { throw failure("its sound cannot be converted") }
         let file = try AVAudioFile(forWriting: copy, settings: output.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
         // The nearest whole sample, so the copy is never more than half a sample off its range.
-        let expected = ((end - start) * Int64(target) + Int64(rate) / 2) / Int64(rate)
+        let expected = frames ?? ((end - start) * Int64(target) + Int64(rate) / 2) / Int64(rate)
         var written: Int64 = 0
         while written < expected {
             try checkCancellation(isCancelled)

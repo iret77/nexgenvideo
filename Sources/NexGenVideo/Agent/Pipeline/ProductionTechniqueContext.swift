@@ -22,7 +22,7 @@ enum ProductionTechniqueContext {
         # Prompting technique (session constant, production bible B1)
         Technique \(technique.rawValue), \(technique.title): \(standing). Knowledge \(state.knowledgeRevision.rawValue), decision \(current.sequence).
         Write every video prompt in this technique, from its one chapter, \(technique.chapter). \(reading) Never open a second technique chapter, never mix two techniques in one prompt, never switch per prompt. Model containers hold in every technique: MiniMax H3 keeps its field schema, Veo 3.1 its one camera line, Kling 4.x and Gemini Omni their vendor containers.
-        Keep this choice across prompts. Only if the user requests a different result, such as a more consistent look across shots, call record_prompt_technique with the revised technique, reason and userDirection copied verbatim from this turn. A change invalidates earlier prompts. Never ask for a technique choice or confirmation.
+        Keep this choice across prompts. Only if the user requests a different result, such as a more consistent look across shots, call record_prompt_technique with the revised technique, reason and userDirection: the user's full message of this turn, or its whole sentences that ask for the change, unaltered. A change invalidates earlier prompts. Never ask for a technique choice or confirmation.
         """
     }
 

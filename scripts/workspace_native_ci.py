@@ -11,8 +11,6 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
-import urllib.error
-import urllib.parse
 import zipfile
 
 from workspace_native_case import atomic_json, validate_processes
@@ -49,13 +47,22 @@ def outputs(values):
                 stream.write(key + '=' + (value if isinstance(value, str) else json.dumps(value, separators=(',', ':'))) + '\n')
 
 
+def require_selected(names, allowed, scope, expected):
+    repeated = sorted({name for name in names if names.count(name) > 1})
+    unknown = [name for name in names if name not in allowed]
+    if repeated:
+        raise ValueError('Repeated native selection: ' + ', '.join(repeated))
+    if unknown:
+        raise ValueError(f'Not in the selected scope {scope}: {", ".join(map(repr, unknown))}; expected only {expected}')
+
+
 def selection(scope, case='', scale='all'):
     choices = {'generationbatch': (), **ACCEPTANCE_SCOPES, **{name: (name,) for name in ALL_CASES}}
     if scope not in choices:
-        raise ValueError('Unknown native scope')
+        raise ValueError('Unknown native scope: ' + scope)
     scales = SCALES if scale == 'all' else (float(scale),)
     if not scales or any(value not in SCALES for value in scales):
-        raise ValueError('Unknown native interface scale')
+        raise ValueError(f'Unknown native interface scale {scale}; expected all, 1, 1.25 or 1.5')
     full = scope == 'all' and not case and scale == 'all'
     batch = scope == 'generationbatch' or full
     cases = choices[scope]
@@ -76,8 +83,9 @@ def selection(scope, case='', scale='all'):
                     named += sections
                 else:
                     named.append(name)
-            if scale != 'all' or len(set(named)) != len(named) or not set(named).issubset(eligible):
-                raise ValueError('Expected unique case-scale or section IDs from the selected scope without a scale filter')
+            if scale != 'all':
+                raise ValueError(f'IDs such as {named[0]} already name their scale; leave the scale at all')
+            require_selected(named, eligible, scope, 'case-scale or section IDs')
             entries = [eligible[name] for name in named]
             return {'matrix': {'include': entries}, 'batch': False, 'fullWorkspaceRequested': False,
                     'scope': scope, 'cases': list(dict.fromkeys(row['case'] for row in entries)),
@@ -85,34 +93,48 @@ def selection(scope, case='', scale='all'):
         allowed = set(cases)
         if scope in {'all', 'generationbatch'} and scale == 'all':
             allowed.add('generationbatch')
-        if len(set(selected)) != len(selected) or not set(selected).issubset(allowed):
-            raise ValueError('Repeated native case or case outside the selected scope')
+        require_selected(selected, allowed, scope, 'case names')
         batch = 'generationbatch' in selected
         cases = tuple(name for name in selected if name != 'generationbatch')
     from workspace_ui_sections import entries as case_entries
     entries = [row for name in cases for value in scales if value in case_scales(name) for row in case_entries(name, value)]
-    if (cases and not entries) or (case and set(cases) != {entry['case'] for entry in entries}):
-        raise ValueError('The selected scale omits a requested native case')
+    omitted = [name for name in cases if name not in {entry['case'] for entry in entries}]
+    if omitted and (case or not entries):
+        raise ValueError('The selected scale omits a requested native case: ' + ', '.join(
+            f'{name} runs at {", ".join(f"{value:g}" for value in case_scales(name))}' for name in omitted))
     return {'matrix': {'include': entries}, 'batch': batch, 'fullWorkspaceRequested': full,
             'scope': scope, 'cases': list(cases), 'scales': list(scales)}
 
 
 LANES = 2
-# Median exercise seconds per case measured in run 49534902196, for entries without a measurement of their own.
+# Median seconds per case of its latest passed native runs, for entries without a measurement of their own.
 MEASURED_SECONDS = {'filmreview': 1611, 'hoststates': 1052, 'corefilmreview': 803, 'performance': 491,
-                    'frames': 490, 'performanceroles': 369, 'storyboard': 80, 'generationbatch': 60,
+                    'frames': 420, 'genericnle': 552, 'appnle': 248, 'performanceroles': 369, 'storyboard': 80, 'generationbatch': 60,
                     'decisions': 40, 'planning': 37, 'aienhanced': 37, 'animatedstill': 35,
-                    'framecontinuation': 35, 'nativeextension': 35, 'medialibrary': 33, 'embeddedtools': 22}
-DIALOG_CASES = frozenset({'analysis', 'appnle', 'corefilmreview', 'filmreview', 'frames', 'genericnle', 'hoststates',
-                          'performance', 'performanceroles'})
+                    'framecontinuation': 35, 'nativeextension': 35, 'medialibrary': 33, 'embeddedtools': 22,
+                    'ledger': 40, 'chronologynegative': 32, 'analysis': 31, 'modelchoice': 25, 'workspace': 19,
+                    'phasestates': 12, 'provenance': 7}
+DIALOG_CASES = frozenset({'aienhanced', 'analysis', 'animatedstill', 'appnle', 'corefilmreview', 'filmreview', 'framecontinuation',
+                          'frames', 'genericnle', 'hoststates', 'medialibrary', 'nativeextension', 'performance', 'performanceroles'})
 BIBLE_CASES = frozenset({'embeddedtools', 'corefilmreview', 'filmreview', 'performance', 'performanceroles'})
 MODEL_CASES = frozenset({'filmreview', 'performance'})
 TEARDOWN_SECONDS = 20
 # Crash reports (45 s), unified log (60 s), file dialog start (90 s) and finish (50 s) around the inner limit.
 ENTRY_GRACE_SECONDS = 300
 MODEL_LIMIT_SECONDS = 1200
-# Runtime restore (20), setup (8), file dialog restore and parser environment (10), upload (2).
-LANE_PREPARATION_MINUTES = 40
+SWEEP_TERM_SECONDS = 10
+SWEEP_KILL_SECONDS = 5
+SWEEP_LIST_SECONDS = 30
+# A process query that starts at the end of a wait may still take this long.
+SWEEP_QUERY_SECONDS = 1
+SWEEP_SECONDS = SWEEP_LIST_SECONDS + SWEEP_TERM_SECONDS + SWEEP_KILL_SECONDS + 2 * SWEEP_QUERY_SECONDS
+STOP_SECONDS = 10
+PREFERENCE_SECONDS = 60
+ARCHIVE_SECONDS = 180
+# Per entry outside its own limit: a sweep before and after, TERM and KILL of a hung case, and its evidence archive.
+ENTRY_OVERHEAD_SECONDS = 2 * SWEEP_SECONDS + 2 * STOP_SECONDS + ARCHIVE_SECONDS
+# Runtime restore (45), setup (8), file dialog restore and parser environment (10), upload (2).
+LANE_PREPARATION_MINUTES = 65
 
 
 def inner_limit(case, section=None):
@@ -131,11 +153,20 @@ def inner_limit(case, section=None):
 
 
 def entry_ceiling(case, section=None):
-    return inner_limit(case, section) + ENTRY_GRACE_SECONDS + (MODEL_LIMIT_SECONDS if case in MODEL_CASES else 0)
+    return (inner_limit(case, section) + ENTRY_GRACE_SECONDS + ENTRY_OVERHEAD_SECONDS
+            + (MODEL_LIMIT_SECONDS if case in MODEL_CASES else 0) + (PREFERENCE_SECONDS if case == 'generationbatch' else 0))
 
 
-# A section prepares its project without clicks (about a minute) before its own native part.
+# A section without a measurement: it prepares its project without clicks (about a minute) before its own native part.
 SECTION_SECONDS = 150
+# Median seconds per section over its 10 to 18 passed runs up to run 52745210255.
+MEASURED_SECTIONS = {
+    'corefilmreview': {'startup': 18, 'storyboard': 40, 'shotplanning': 38, 'references': 116, 'shotlist': 100,
+                       'prerender': 58, 'take': 144, 'film': 211, 'reopen': 139},
+    'filmreview': {'startup': 125, 'storyboard': 47, 'shotplanning': 46, 'audio': 50, 'references': 150, 'shotlist': 59,
+                   'prerender': 97, 'take': 179, 'film': 318, 'cover': 169, 'reopen': 190},
+    'performance': {'shotlist': 59, 'prerender': 101, 'take': 190, 'alignment': 190, 'film': 414, 'reopen': 244},
+    'planning': {'documents': 20, 'script': 5, 'storyboard': 7, 'board': 5}}
 
 
 # Entry seconds measured with the current code: 150 % in run 49781740883, the other scales in run 49689865214.
@@ -143,19 +174,13 @@ ENTRY_SECONDS = {'filmreview-150': 1215, 'hoststates-150': 866, 'performancerole
                  'performanceroles-100': 333, 'planning-100': 31, 'planning-125': 38, 'planning-150': 50}
 # A long case at 100 % without its own measurement: its 150 % time scaled as performanceroles measured (333 / 359).
 LONG_100_RATIO = 0.925
-# Source, build with a unit filter, runtime and qualification (run 49781740883: 15.5 min).
-CHAIN_SECONDS = 930
-# Lane runner, restore and upload around its entries (measured 2.5 to 5 min).
-LANE_OVERHEAD_SECONDS = 300
-ENTRY_OVERHEAD_SECONDS = 13
-RUN_BUDGET_SECONDS = 3600
 
 
 def entry_seconds(row):
     """Expected seconds of one entry: its own measurement, else its case's; an unmeasured case counts with its ceiling."""
     from workspace_ui_acceptance import LONG_CASES
     if row.get('section'):
-        return ENTRY_SECONDS.get(row['id'], SECTION_SECONDS)
+        return MEASURED_SECTIONS.get(row['case'], {}).get(row['section'], SECTION_SECONDS)
     if row['id'] in ENTRY_SECONDS:
         return ENTRY_SECONDS[row['id']]
     if row['case'] in LONG_CASES and row['scale'] == 1.0 and row['case'] + '-150' in ENTRY_SECONDS:
@@ -175,40 +200,12 @@ def assign_lanes(value, count=LANES):
     for row in sorted(rows, key=lambda row: (-estimate(row), row['id'])):
         lane = min(loads, key=lambda item: (item[0], item[1]))
         lane[0] += estimate(row); lane[2].append(row)
+    # The batch switches the global keyboard navigation default on, so no other entry of its lane runs after it.
+    for lane in loads:
+        lane[2].sort(key=lambda row: row['case'] == 'generationbatch')
     return [{'lane': number, 'entries': entries, 'estimatedSeconds': load,
              'timeoutMinutes': LANE_PREPARATION_MINUTES + -(-sum(entry_ceiling(row['case'], row.get('section')) for row in entries) // 60)}
             for load, number, entries in loads if entries]
-
-
-def run_seconds(entries, batch=False):
-    """Expected wall seconds of one run of these entries: the chain plus its longest lane, filled as the lane plan fills it."""
-    if not entries and not batch:
-        return 0
-    lanes = assign_lanes({'matrix': {'include': entries}, 'batch': batch})
-    return CHAIN_SECONDS + max(LANE_OVERHEAD_SECONDS + sum(entry_seconds(row) + ENTRY_OVERHEAD_SECONDS
-                                                           for row in lane['entries']) for lane in lanes)
-
-
-def split_runs(entries, batch=False, budget=RUN_BUDGET_SECONDS):
-    """Consecutive runs of at most the budget each, 150 % entries first; a selection within the budget stays one run.
-
-    An entry that cannot fit any run within the budget on its own fails the selection instead of producing an over-budget run."""
-    order = sorted(entries, key=lambda row: (row['scale'] != 1.5, -entry_seconds(row), row['id']))
-    if run_seconds(entries, batch) <= budget:
-        runs = [dict(entries=order, batch=batch)]
-    else:
-        # The batch runs with the first run; every later run starts only where the one before it is full.
-        runs = [dict(entries=[], batch=batch)]
-        for row in order:
-            if run_seconds(runs[-1]['entries'] + [row], runs[-1]['batch']) > budget:
-                if run_seconds([row]) > budget:
-                    raise ValueError('The native entry ' + row['id'] + ' alone exceeds the run budget')
-                runs.append(dict(entries=[], batch=False))
-            runs[-1]['entries'].append(row)
-    return [dict(run=number, entries=[row['id'] for row in run['entries']] + (['generationbatch'] if run['batch'] else []),
-                 expectedSeconds=run_seconds(run['entries'], run['batch']),
-                 expectedMinutes=round(run_seconds(run['entries'], run['batch']) / 60, 1))
-            for number, run in enumerate(runs, 1)]
 
 
 def native_plan(scope, case='', scale='all'):
@@ -452,36 +449,12 @@ def resolve_bpy_followup(run_id, destination):
     return identity
 
 
-class ArtifactRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, request, response, code, message, headers, target):
-        return None
-
-
 def download_artifact(artifact_id, expected_digest, archive):
-    request = urllib.request.Request(f'https://api.github.com/repos/{REPOSITORY}/actions/artifacts/{artifact_id}/zip',
-        headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN'], 'Accept': 'application/vnd.github+json'})
-    opener = urllib.request.build_opener(ArtifactRedirect())
-    try:
-        response = opener.open(request, timeout=30)
-    except urllib.error.HTTPError as error:
-        if error.code != 302:
-            raise ValueError('GitHub refused the exact artifact download') from None
-        location = error.headers.get('Location', '')
-        error.close()
-        target = urllib.parse.urlsplit(location)
-        if target.scheme != 'https' or not target.hostname or target.username or target.password:
-            raise ValueError('GitHub returned an invalid artifact redirect')
-        # Signed blob requests must never receive the GitHub token.
-        try:
-            response = urllib.request.urlopen(location, timeout=120)
-        except urllib.error.URLError:
-            raise ValueError('The exact artifact download failed') from None
-    digest = hashlib.sha256()
-    with response, archive.open('xb') as sink:
-        for block in iter(lambda: response.read(1024 * 1024), b''):
-            sink.write(block); digest.update(block)
-    if 'sha256:' + digest.hexdigest() != expected_digest:
-        raise ValueError('The GitHub artifact digest does not match its exact bytes')
+    import retained_app_test_products as retained
+    artifact = retained.api(f'actions/artifacts/{artifact_id}')
+    if artifact.get('id') != artifact_id or artifact.get('digest') != expected_digest:
+        raise ValueError('GitHub names another digest for the exact artifact')
+    retained.download(artifact, archive)
 
 
 def extract_transfer(archive, directory, expected, *, required=None):
@@ -521,6 +494,18 @@ def download_runtime(identity_file, directory):
     runtime_receipt(directory, identity)
 
 
+def download_app(directory, identity_file, expected_identity):
+    """The app every lane exercises; its bytes are checked against the frozen identity before anything is unpacked."""
+    if sha(identity_file) != expected_identity:
+        raise ValueError('The immutable native identity changed')
+    identity = json.loads(identity_file.read_text())
+    directory.mkdir(parents=True, exist_ok=True)
+    archive = directory.parent / 'native-app-transfer.zip'
+    download_artifact(identity['runtimeArtifactID'], identity['runtimeArtifactDigest'], archive)
+    extract_transfer(archive, directory, set(RUNTIME_FILES))
+    archive.unlink()
+
+
 def runtime_receipt(directory, identity, archive=True):
     receipt = json.loads((directory / 'workspace-ui-input.json').read_text())
     if (not isinstance(receipt, dict)
@@ -543,7 +528,7 @@ def in_run_source(directory, identity, identity_file):
     public = public_asset(json.loads(LOCK_PATH.read_text()))
     receipt = qualified_handoff(json.loads(raw), public, identity['sourceSHA'])
     evidence = {'schema': 'nexgenvideo/bpy-source-in-run/1', 'state': 'VALIDATED_BY_RUN_BUILD',
-                'semanticSourceValidationPerformed': True, 'consumerSourceSHA': identity['sourceSHA'],
+                'semanticSourceValidationPerformed': True, 'validatedByJob': 'build', 'consumerSourceSHA': identity['sourceSHA'],
                 'receiptSHA256': hashlib.sha256(raw).hexdigest(), 'publicSourceAsset': public,
                 'validation': receipt['validation'], 'origin': receipt['origin'],
                 'receiptsArtifactID': identity['runtimeReceiptsArtifactID'],
@@ -621,6 +606,18 @@ def relative(name):
     return value
 
 
+class TimedReader:
+    """Hands a file to the archive until the time reserved for the archive is used up."""
+    def __init__(self, stream, deadline):
+        self.stream, self.deadline = stream, deadline
+
+    def read(self, size=-1):
+        import time
+        if time.monotonic() >= self.deadline:
+            raise TimeoutError(f'The evidence archive exceeded its {ARCHIVE_SECONDS} seconds')
+        return self.stream.read(size)
+
+
 def archive_evidence(directory, identity_file, case, scale, destination, section=None):
     if any(name.startswith('NGV_EXAMPLE_') for name in os.environ):
         raise ValueError('Private example inputs cannot be published with synthetic native evidence')
@@ -638,6 +635,8 @@ def archive_evidence(directory, identity_file, case, scale, destination, section
                 'runID': int(os.environ['GITHUB_RUN_ID']), 'attempt': int(os.environ['GITHUB_RUN_ATTEMPT']), 'files': []}
     if section is not None:
         manifest['section'] = section
+    import time
+    deadline = time.monotonic() + ARCHIVE_SECONDS
     archive = destination / 'evidence.tar.gz'
     with tarfile.open(archive, 'w:gz', compresslevel=1) as bundle:
         for path in sorted(directory.rglob('*')):
@@ -653,11 +652,12 @@ def archive_evidence(directory, identity_file, case, scale, destination, section
                 if (current.st_ino, current.st_dev, current.st_size) != (info.st_ino, info.st_dev, info.st_size):
                     raise ValueError('Evidence file changed during publication')
                 digest = hashlib.sha256()
-                for block in iter(lambda: stream.read(1024 * 1024), b''):
+                timed = TimedReader(stream, deadline)
+                for block in iter(lambda: timed.read(1024 * 1024), b''):
                     digest.update(block)
                 stream.seek(0)
                 entry = tarfile.TarInfo(name); entry.size = info.st_size; entry.mode = 0o644
-                bundle.addfile(entry, stream)
+                bundle.addfile(entry, timed)
                 after = os.fstat(stream.fileno())
                 if (after.st_size, after.st_mtime_ns) != (current.st_size, current.st_mtime_ns):
                     raise ValueError('Evidence bytes changed during publication')
@@ -710,10 +710,10 @@ def verify_result(record, root, expected_identity, case, scale, section=None):
             and validate_case(case, rows, root, scale)[0])
 
 
-def lane_processes(roots):
+def lane_processes(roots, limit=SWEEP_LIST_SECONDS):
     """Processes of this lane's app, XCTest or entry paths, never this runner itself or its ancestors."""
     listing = subprocess.run(['/bin/ps', '-axww', '-o', 'pid=,ppid=,command='], stdin=subprocess.DEVNULL,
-                             capture_output=True, text=True, timeout=30, check=True).stdout
+                             capture_output=True, text=True, timeout=limit, check=True).stdout
     parents, rows = {}, []
     for line in listing.splitlines():
         parts = line.split(None, 2)
@@ -736,19 +736,27 @@ def stop_leftovers(roots, phase):
             os.kill(record['pid'], signal.SIGTERM)
         except ProcessLookupError:
             record['signal'] = None
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + SWEEP_TERM_SECONDS
+    left = lambda: max(SWEEP_QUERY_SECONDS, deadline - time.monotonic())
     remaining = [record for record in records if record['signal']]
     while remaining and time.monotonic() < deadline:
         time.sleep(0.2)
-        alive = {pid for pid, _ in lane_processes(roots)}
+        try:
+            alive = {pid for pid, _ in lane_processes(roots, left())}
+        except subprocess.TimeoutExpired:
+            continue  # Unknown counts as alive.
         remaining = [record for record in remaining if record['pid'] in alive]
     for record in remaining:
         try:
             os.kill(record['pid'], signal.SIGKILL); record['signal'] = 'KILL'
         except ProcessLookupError:
             pass
-    if lane_processes(roots):
-        raise RuntimeError('A native process of this lane survived SIGKILL')
+    # A killed process stays listed until it is reaped.
+    deadline = time.monotonic() + SWEEP_KILL_SECONDS
+    while lane_processes(roots, left()):
+        if time.monotonic() >= deadline:
+            raise RuntimeError('A native process of this lane survived SIGKILL')
+        time.sleep(0.2)
     return records
 
 
@@ -756,7 +764,7 @@ def provide_models(cache, home, limit):
     import shutil
     import time
     deadline = time.monotonic() + limit
-    left = lambda: max(1, deadline - time.monotonic())
+    left = lambda: deadline - time.monotonic()
     if not (cache / 'Library').exists():
         cache.mkdir(parents=True, exist_ok=True)
         subprocess.run([sys.executable, str(ROOT / 'scripts/analysis_models.py'), 'provide', str(cache)],
@@ -766,7 +774,7 @@ def provide_models(cache, home, limit):
                        check=True, timeout=left())
     except (OSError, subprocess.SubprocessError):
         shutil.rmtree(home / 'Library', ignore_errors=True)
-        shutil.copytree(cache / 'Library', home / 'Library')
+        subprocess.run(['/bin/cp', '-R', str(cache / 'Library'), str(home)], stdin=subprocess.DEVNULL, check=True, timeout=left())
     # The installer accepts the copies only after their pinned size and SHA-256 check in this home.
     subprocess.run([sys.executable, str(ROOT / 'scripts/analysis_models.py'), 'provide', str(home)],
                    stdin=subprocess.DEVNULL, check=True, timeout=left())
@@ -779,23 +787,24 @@ def run_entry(row, executable, identity_file, root, publication, bible_python, c
     case, scale, section = row['case'], row['scale'], row.get('section')
     base = root / row['id']
     home, evidence = base / 'home', base / 'evidence'
-    home.mkdir(parents=True); evidence.mkdir()
-    temporary = Path(tempfile.mkdtemp(prefix='ngv-', dir='/tmp'))
-    scoped = [*roots, str(home), str(temporary), str(evidence)]
+    temporary, scoped = None, [*roots, str(home), str(evidence)]
     result = {'id': row['id'], 'case': case, 'scale': scale, 'exitCode': None, 'elapsedSeconds': None,
               'manifestSHA256': None, 'leftoverProcesses': []}
     if section is not None:
         result['section'] = section
     started = time.monotonic()
-    environment = {**os.environ, 'HOME': str(home), 'CFFIXED_USER_HOME': str(home), 'TMPDIR': str(temporary) + '/',
-                   'NGV_NATIVE_IDENTITY_FILE': str(identity_file)}
     try:
+        home.mkdir(parents=True); evidence.mkdir()
+        temporary = Path(tempfile.mkdtemp(prefix='ngv-', dir='/tmp'))
+        scoped.append(str(temporary))
+        environment = {**os.environ, 'HOME': str(home), 'CFFIXED_USER_HOME': str(home), 'TMPDIR': str(temporary) + '/',
+                       'NGV_NATIVE_IDENTITY_FILE': str(identity_file)}
         result['leftoverProcesses'] += stop_leftovers(scoped, 'before')
         if case in MODEL_CASES:
             provide_models(cache, home, MODEL_LIMIT_SECONDS)
         if case == 'generationbatch':
             subprocess.run(['defaults', 'write', '-g', 'AppleKeyboardUIMode', '-int', '2'], env=environment,
-                           stdin=subprocess.DEVNULL, check=True, timeout=60)
+                           stdin=subprocess.DEVNULL, check=True, timeout=PREFERENCE_SECONDS)
             command = [sys.executable, str(ROOT / 'scripts/workspace_native_case.py'), str(executable), str(evidence)]
         else:
             python = bible_python if case in BIBLE_CASES else sys.executable
@@ -813,7 +822,7 @@ def run_entry(row, executable, identity_file, root, publication, bible_python, c
                 except ProcessLookupError:
                     break
                 try:
-                    process.wait(timeout=10); break
+                    process.wait(timeout=STOP_SECONDS); break
                 except subprocess.TimeoutExpired:
                     continue
             result['exitCode'] = 124
@@ -832,7 +841,7 @@ def run_entry(row, executable, identity_file, root, publication, bible_python, c
             result['error'] = (result.get('error', '') + ' ' + str(error)).strip()
             result['exitCode'] = result['exitCode'] or 1
     result['elapsedSeconds'] = round(time.monotonic() - started, 1)
-    for path in (base, temporary):
+    for path in filter(None, (base, temporary)):
         shutil.rmtree(path, ignore_errors=True)
     return result
 
@@ -873,11 +882,11 @@ def run_lane(plan_file, identity_file, expected_identity_sha, lane, listed, exec
 
 # A failed-only rerun lists each passed job again under the new attempt, with a new job ID and that attempt as
 # run_attempt, but with the runner, start, end and result of the job that ran: such a copy keeps its origin.
-EXECUTION = ('runner_id', 'runner_name', 'started_at', 'completed_at', 'conclusion', 'head_sha')
+EXECUTION = ('runner_id', 'runner_name', 'started_at', 'completed_at', 'conclusion')
 
 
 def copied_job(job, previous):
-    return (previous is not None and previous[1].get('started_at') and previous[1].get('runner_id') is not None
+    return (previous is not None and bool(previous[1].get('started_at')) and previous[1].get('runner_id') is not None
             and all(job.get(field) == previous[1].get(field) for field in EXECUTION))
 
 
@@ -1101,9 +1110,9 @@ def main():
         validate.add_argument('--' + name, default='')
     bpy = sub.add_parser('resolve-bpy-followup'); bpy.add_argument('--run-id', type=int, required=True)
     bpy.add_argument('--identity', type=Path, required=True)
-    for name in ('prepare', 'verify-runtime', 'verify-installed-runtime', 'download-runtime'):
+    for name in ('prepare', 'verify-runtime', 'verify-installed-runtime', 'download-runtime', 'download-app'):
         command = sub.add_parser(name); command.add_argument('directory', type=Path); command.add_argument('identity', type=Path)
-        if name == 'verify-runtime': command.add_argument('identity_sha')
+        if name in {'verify-runtime', 'download-app'}: command.add_argument('identity_sha')
     pack = sub.add_parser('archive'); pack.add_argument('directory', type=Path); pack.add_argument('identity', type=Path)
     pack.add_argument('case'); pack.add_argument('scale', type=float); pack.add_argument('destination', type=Path)
     lane = sub.add_parser('run-lane'); lane.add_argument('--plan', type=Path, required=True)
@@ -1129,6 +1138,7 @@ def main():
     elif args.command == 'verify-runtime': verify_runtime(args.directory, args.identity, args.identity_sha)
     elif args.command == 'verify-installed-runtime': verify_installed_runtime(args.directory, args.identity)
     elif args.command == 'download-runtime': download_runtime(args.identity, args.directory)
+    elif args.command == 'download-app': download_app(args.directory, args.identity, args.identity_sha)
     elif args.command == 'archive': archive_evidence(args.directory, args.identity, args.case, args.scale, args.destination)
     elif args.command == 'run-lane':
         return run_lane(args.plan, args.identity, args.identity_sha, args.lane, args.entries, args.executable,

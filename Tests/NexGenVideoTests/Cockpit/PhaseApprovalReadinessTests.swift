@@ -25,6 +25,15 @@ struct PhaseApprovalReadinessTests {
         snapshot.verdict(phase: phase, rewind: rewind, root: root, revision: revision)
     }
 
+    @Test("A block names the decision the user still owes")
+    func blockNamesTheOpenDecision() {
+        let named = incomplete.naming(openDecision: "Does the mouse return?")
+        #expect(named.userMessage == "Still to decide: Does the mouse return?")
+        #expect(named.blocker == incomplete.blocker)
+        #expect(incomplete.naming(openDecision: nil) == incomplete)
+        #expect(NativeGateApprovalReadiness.ready.naming(openDecision: "Does the mouse return?") == .ready)
+    }
+
     @Test("An unsettled shared check is never ready")
     func unsettledCheckIsChecking() {
         #expect(verdict(snapshot(refreshing: true)) == .checking)
@@ -263,17 +272,44 @@ struct PhaseApprovalReadinessTests {
             try Data("Version \(version)".utf8).write(to: url)
         }
         try write(1)
-        #expect(editor.shownTreatmentBlock(phase: "treatment") == nil)
+        #expect(editor.shownDocumentBlock(phase: "treatment") == nil)
         editor.storyPanelDrafts.shownTreatment = .init(version: nil)
-        #expect(editor.shownTreatmentBlock(phase: "treatment") != nil)
+        #expect(editor.shownDocumentBlock(phase: "treatment") != nil)
         editor.storyPanelDrafts.shownTreatment = .init(version: 1)
-        #expect(editor.shownTreatmentBlock(phase: "treatment") == nil)
+        #expect(editor.shownDocumentBlock(phase: "treatment") == nil)
         try write(2)
-        #expect(editor.shownTreatmentBlock(phase: "treatment") != nil)
-        #expect(throws: GateBlocked.self) { try editor.requireShownTreatment(phase: "treatment") }
-        #expect(editor.shownTreatmentBlock(phase: "script") == nil)
+        #expect(editor.shownDocumentBlock(phase: "treatment") != nil)
+        #expect(throws: GateBlocked.self) { try editor.requireShownDocument(phase: "treatment") }
+        #expect(editor.shownDocumentBlock(phase: "script") == nil)
         editor.storyPanelDrafts.shownTreatment = .init(version: 2)
-        #expect(editor.shownTreatmentBlock(phase: "treatment") == nil)
+        #expect(editor.shownDocumentBlock(phase: "treatment") == nil)
+    }
+
+    @Test("Script approval waits until the current Script is the one on screen")
+    func scriptApprovalFollowsTheShownScript() throws {
+        let home = try scaffold()
+        let editor = EditorViewModel()
+        editor.projectURL = home
+        defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: home) }
+        let dataRoot = try #require(editor.workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) })
+        let url = dataRoot.appendingPathComponent(ScriptV1.currentPath)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let first = Data("Script 1".utf8), second = Data("Script 2".utf8)
+        try first.write(to: url)
+        #expect(editor.shownDocumentBlock(phase: "script") == nil, "No Script workspace is open")
+        editor.storyPanelDrafts.shownScript = .init(sha256: nil)
+        #expect(editor.shownDocumentBlock(phase: "script") != nil)
+        editor.storyPanelDrafts.shownScript = .init(sha256: FileDigest.sha256(of: first))
+        #expect(editor.shownDocumentBlock(phase: "script") == nil)
+        let reviewed = try editor.reviewedContents(phase: "script")
+        #expect(reviewed == [ScriptV1.currentPath: FileDigest.sha256(of: first)])
+        try second.write(to: url)
+        #expect(throws: GateBlocked.self) { try editor.requireShownDocument(phase: "script") }
+        #expect(throws: GateBlocked.self) { try editor.reviewedContents(phase: "script") }
+        #expect(editor.shownDocumentBlock(phase: "treatment") == nil)
+        editor.storyPanelDrafts.shownScript = .init(sha256: FileDigest.sha256(of: second))
+        #expect(editor.shownDocumentBlock(phase: "script") == nil)
+        #expect(try editor.reviewedContents(phase: "script") != reviewed)
     }
 
     @Test("A starting check already knows whether the phase has a document")
@@ -287,8 +323,12 @@ struct PhaseApprovalReadinessTests {
 
         model.refresh(phase: "render_review", editor: editor)
         #expect(model.mutation == .checking && model.documentMissing)
+        #expect(model.expectsStart(of: "render_review") && !model.expectsStart(of: "project_init"))
+        try await settle(model)
+        #expect(!model.expectsStart(of: "render_review"), "After the check the phase's own status sets the height.")
         model.refresh(phase: "project_init", editor: editor)
         #expect(model.mutation == .checking && !model.documentMissing)
+        #expect(!model.expectsStart(of: "project_init"))
 
         model.reset()
         try await settle(model)

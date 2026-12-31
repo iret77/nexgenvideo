@@ -108,6 +108,8 @@ def pattern_fixture(directory):
                   "responseBinding": binding(raw, excluded), "index": None if excluded else "42", "confidenceCoverage": "0.3|0.4",
                   "library": f"{len(scored)}/{len(scored + unscored + invalid)}"})
     pointer("production.pattern.choose." + pattern_id)
+    observed("pattern visible warnings", {"patternID": pattern_id,
+             "warnings": ["Unresolved pacing", "Not ranked: inputs or confidence are incomplete."]})
     interactions.append({"kind": "text", "field": {"id": "production.pattern.reason", "expected": "A deliberate validator fixture choice.",
                                                    "actual": "A deliberate validator fixture choice.", "stage": "commit-requested",
                                                    "commitInput": "Typing"}})
@@ -168,6 +170,30 @@ class PatternEvidenceTests(unittest.TestCase):
         self.change("pattern-result.json", lambda value: value["evidence"].update(interactions=[row for row in value["evidence"]["interactions"] if row.get("id") != "production.pattern.choose." + self.pattern_id]))
         with self.assertRaises(ValueError):
             validate(self.root)
+
+    def test_the_library_count_and_the_warnings_were_opened_and_visible(self):
+        def moved(identifier, target):
+            def move(rows):
+                action = next(row for row in rows if identifier in (row.get("id"), row.get("label")))
+                rows.remove(action)
+                rows.insert(next(i for i, row in enumerate(rows) if target in (row.get("id"), row.get("label"))) + 1, action)
+            return move
+        def removed(identifier):
+            return lambda rows: rows.remove(next(row for row in rows if identifier in (row.get("id"), row.get("label"))))
+        details = "production.pattern.details." + self.pattern_id
+        for name, change in {
+                "options never opened": removed("production.pattern.options"),
+                "options opened later": moved("production.pattern.options", "pattern visible provider values"),
+                "details opened later": moved(details, "pattern visible provider values"),
+                "warnings never visible": removed("pattern visible warnings"),
+                "warnings visible after the choice": moved("pattern visible warnings", "production.pattern.confirm"),
+                "one warning hidden": lambda rows: next(row["evidence"]["warnings"] for row in rows
+                                                        if row.get("label") == "pattern visible warnings").pop()}.items():
+            with self.subTest(name):
+                pattern_fixture(self.root)
+                self.change_interactions(change)
+                with self.assertRaises(ValueError):
+                    validate(self.root)
 
     def test_actual_provider_response_changed(self):
         self.change("pattern-provider.json", lambda value: value["recommendations"]["results"][0].update(fit_score=99))

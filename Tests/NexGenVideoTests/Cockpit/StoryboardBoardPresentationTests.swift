@@ -41,6 +41,18 @@ struct StoryboardBoardPresentationTests {
         StoryboardBoardPresentation.tiles(timing: Self.timing, steps: Self.steps, problems: problems, images: images)
     }
 
+    @Test func aStepMovesToTheNextSectionAndStopsAtTheEnds() {
+        func step(_ current: Int?, _ forward: Bool) -> Int? {
+            StoryboardBoardPresentation.neighbour(of: current, forward: forward, song: Self.song)
+        }
+        #expect(step(0, true) == 1)
+        #expect(step(2, false) == 1)
+        #expect(step(2, true) == 2)
+        #expect(step(0, false) == 0)
+        #expect(step(nil, true) == 0)
+        #expect(StoryboardBoardPresentation.neighbour(of: 1, forward: true, song: nil) == 1)
+    }
+
     @Test func aTileShowsOnlyItsOneLineTitleAndShotLine() throws {
         let all = tiles()
         #expect(all.map(\.id) == ["moment-1", "moment-2", "moment-3", "shot.shot-c"])

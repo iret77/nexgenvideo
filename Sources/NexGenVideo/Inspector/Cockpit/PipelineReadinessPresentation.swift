@@ -22,7 +22,8 @@ enum PipelineReadinessPresentation {
         return "\(name) is incomplete: it needs \(missing)."
     }
 
-    /// Names what still needs an approved image, in the words of the Bible or of Shot Planning.
+    /// Names what still needs an approved image, in the words of the Bible or of Shot Planning. A long list keeps its
+    /// first names and a count; the dock's Details hold every entry.
     static func message(for missing: BibleAnchorCoverageV1.Missing, phase: String) -> String {
         let items = missing.gaps.map { gap -> String in
             let name = gap.isInBible ? gap.name : gap.name.replacingOccurrences(of: "_", with: " ")
@@ -34,7 +35,8 @@ enum PipelineReadinessPresentation {
             }
             return "\(name) (\(kind))"
         }
-        return "\(PhaseDisplay.label(phase)) needs an approved image for " + items.joined(separator: ", ") + "."
+        return "\(PhaseDisplay.label(phase)) needs an approved image for " + (items.count > 3
+            ? items.prefix(2).joined(separator: ", ") + " and \(items.count - 2) more" : items.joined(separator: ", ")) + "."
     }
 
     /// The content may be complete, but what it was made from has changed since.

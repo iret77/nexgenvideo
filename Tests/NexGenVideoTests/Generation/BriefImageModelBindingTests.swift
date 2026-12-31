@@ -95,12 +95,13 @@ struct BriefImageModelBindingTests {
         let models = [catalogImage("google/nano-banana-3"), catalogImage("fal-ai/nano-banana-3")]
         var stored = try brief(frame: .other, bible: nil)
         for (value, reason) in [("nano-banana", "not in the live model catalog"),
-                                ("nano-banana-3", "multiple"), ("Nano Banana 3", "multiple")] {
+                                ("nano-banana-3", "Several choices match"), ("Nano Banana 3", "Several choices match Nano Banana 3 (")] {
             stored.frameImageModelOther = value
             let binding = BriefImageModelBinding.productionDesign(stored, models: models)
             #expect(binding.catalogModelID == nil)
             #expect(binding.unmappedReason(in: models)?.contains(reason) == true)
             #expect(try ToolExecutor.requiredBriefImageModel(binding, requestedModelID: nil, catalog: models) == nil)
+            #expect(stored.frameImageModelOther == value)
         }
         stored.frameImageModelOther = "fal-ai/nano-banana-3"
         let exact = BriefImageModelBinding.productionDesign(stored, models: models)
@@ -165,6 +166,13 @@ struct BriefImageModelBindingTests {
             binding, requestedModelID: Self.nanoBananaProEdit, catalog: catalog
         ) == nil)
         #expect(binding.unmappedReason(in: catalog)?.contains("not in the live model catalog") == true)
+        for binding in [binding, BriefImageModelBinding.productionDesign(
+            try brief(frame: .other, bible: .other), bibleImageModelID: Self.sunburstEdit, models: catalog
+        )] {
+            #expect(binding.modelName(in: catalog).contains("GPT Image 2.5"))
+            #expect(!binding.modelName(in: catalog).contains("/"))
+            #expect(binding.unmappedReason(in: catalog)?.contains(Self.sunburstEdit) == false)
+        }
 
         let unnamed = BriefImageModelBinding.productionDesign(
             try brief(frame: .falGptImage25Sunburst, bible: .other)

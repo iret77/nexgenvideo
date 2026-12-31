@@ -13,8 +13,9 @@ struct AgentInputBoxLayoutTests {
         editor.agentService.pendingFunction = .init(title: "Plan the film", systemImage: "film", prompt: "Plan the film.")
         let box = AgentInputBox(draft: .constant(""), mentions: .constant([]), composerHeight: .constant(92),
             initiallyFocused: false, isSending: false, canSend: true, onSend: {}, onCancel: {}, onFocusChange: { _ in }) {
-            Button {} label: { ActionMenuLabel(title: "Example Model 4.8 Extended") }
-                .buttonStyle(.capsule(.secondary, size: .small))
+            AgentModelMenu(title: "Example Model 4.8 Extended", isEnabled: true, help: "Agent model") {
+                Button("Example Model 4.8 Extended") {}
+            }
         }
         let host = NSHostingView(rootView: box
             .environment(editor)

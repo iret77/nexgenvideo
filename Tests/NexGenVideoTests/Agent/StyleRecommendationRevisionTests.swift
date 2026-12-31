@@ -27,8 +27,8 @@ struct StyleRecommendationRevisionTests {
 
         let current = try text(executor.getProductionKnowledge(args, dataRoot: pinnedDataRoot()))
         let proposals = try JSONDecoder().decode(ProductionStyleRecommendationV2.self, from: Data(current.utf8))
-        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .v3_6_0)
-        let pinnedAdvice = try ProductionStyleAdvisorV2.recommend(revision: .v3_6_0, namedStyles: ["Fincher", "Lubezki"],
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: .current)
+        let pinnedAdvice = try ProductionStyleAdvisorV2.recommend(revision: .current, namedStyles: ["Fincher", "Lubezki"],
                                                                   catalog: catalog)
         #expect(proposals == pinnedAdvice)
         #expect(proposals.schema == ProductionStyleRecommendationV2.schemaVersion)

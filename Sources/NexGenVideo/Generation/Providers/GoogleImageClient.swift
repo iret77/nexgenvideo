@@ -201,6 +201,7 @@ actor GoogleImageClient {
     }
 
     func geminiImage(prepared: PreparedGeminiImageRequest) async throws -> [Data] {
+        try await PaidSend.requireApproval()
         let data = try await send(prepared.request)
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let candidates = object["candidates"] as? [[String: Any]] else {

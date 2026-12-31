@@ -10,7 +10,7 @@ struct AssetThumbnailFrame<Content: View>: View {
             Rectangle().fill(fill)
             content()
         }
-        .aspectRatio(16.0 / 9.0, contentMode: .fit)
+        .aspectRatio(AppTheme.MediaPanel.thumbnailAspect, contentMode: .fit)
         .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))
     }
 }

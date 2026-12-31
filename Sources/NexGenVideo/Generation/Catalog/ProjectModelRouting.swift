@@ -140,21 +140,7 @@ enum ProjectModelRouting {
     }
 
     static func displayName(_ id: String, index: ModelCatalogIndex) -> String {
-        guard let listing = index.listing(id) else { return ModelCatalog.deriveLogicalId(id) }
-        let duplicates = index.overview.listings.filter { $0.displayName.localizedCaseInsensitiveCompare(listing.displayName) == .orderedSame }
-        guard duplicates.count > 1 else { return listing.displayName }
-        func qualifier(_ item: ModelListing) -> String {
-            let providers = index.tags[item.id]?.providers.map(\.displayName).sorted().joined(separator: ", ")
-            return [item.identity.variantLabel, providers].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        }
-        let detail = qualifier(listing)
-        if !detail.isEmpty, duplicates.filter({ qualifier($0) == detail }).count == 1 {
-            return "\(listing.displayName) · \(detail)"
-        }
-        let ordered = duplicates.sorted { $0.id < $1.id }
-        let position = (ordered.firstIndex(where: { $0.id == id }) ?? 0) + 1
-        let route = ModelCatalog.deriveLogicalId(id).split(separator: "/").map { $0.replacingOccurrences(of: "-", with: " ") }.joined(separator: " · ")
-        return "\(listing.displayName) · \(route) (\(position))"
+        index.uniqueName(id) ?? ModelCatalog.deriveLogicalId(id)
     }
 
     static func explanation(_ problem: ProjectModelRoute.Problem, task: GenerationTask) -> String {

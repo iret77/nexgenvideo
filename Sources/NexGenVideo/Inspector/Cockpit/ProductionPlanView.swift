@@ -58,6 +58,7 @@ struct ProductionPlanView: View {
         .padding(.top, AppTheme.Spacing.md)
         .interfaceFont(size: AppTheme.Typography.ui)
         .reviewAcceptanceProbe("production.plan.workspace")
+        .preference(key: ProductionShotCountKey.self, value: snapshot?.projection.shots.count)
         .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") { await load() }
         .onChange(of: editor.productionPlanSelection) { old, new in
             resolvePicture(new)
@@ -91,7 +92,7 @@ struct ProductionPlanView: View {
 
     private var actions: some View {
         HStack(spacing: AppTheme.Spacing.lg) {
-            Button("Open Shot Planning") { editor.revealCockpit(.shotPlanning) }
+            Button("Open Shot Planning", systemImage: "arrow.right") { editor.revealCockpit(.shotPlanning) }
             Button("Inspect references…") { assigningReferences = true }
         }.buttonStyle(InlineActionButtonStyle()).fixedSize()
     }
@@ -103,6 +104,14 @@ struct ProductionPlanView: View {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
                 if editor.declaredPluginName == "musicvideo", let home = loadedHome, let root = DataRootResolver.dataRoot(of: home) {
                     MusicvideoProductionReviewView(snapshot: snapshot, pictures: pictures, home: home, dataRoot: root)
+                }
+                ForEach(snapshot.continuity.exceptions(snapshot.projection.shots.map(\.id))) { exception in
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
+                        Text(exception.title).fontWeight(AppTheme.FontWeight.medium)
+                        Text(exception.detail).foregroundStyle(AppTheme.Text.secondaryColor)
+                    }
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .reviewAcceptanceProbe("production.plan.exception." + exception.id, text: exception.detail)
                 }
                 ForEach(ProductionPlanPresentation.groups(tiles, song: song)) { group in
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
@@ -142,7 +151,8 @@ struct ProductionPlanView: View {
 
     private func edit(_ selection: ProductionPlanSelection?) {
         guard let selection, selection.shot.map({ $0.sourceMode != .imported }) == true,
-              ProductionPlanEditing.unavailableReason(editor, home: loadedHome, loading: loading, failed: failure != nil) == nil else { return }
+              ProductionPlanEditing.unavailableReason(editor, home: loadedHome, loading: loading, failed: failure != nil,
+                  marked: selection.snapshot.needsRepair) == nil else { return }
         technicalEdit = .init(id: selection.shotID, number: selection.snapshot.number(selection.shotID) ?? 0, home: selection.home)
     }
 
@@ -153,11 +163,19 @@ struct ProductionPlanView: View {
         let selected = editor.productionPlanSelection?.home == home ? editor.productionPlanSelection?.shotID : nil
         if loadedHome != home {
             snapshot = nil; pictures = [:]; song = nil; loadedHome = home; editor.productionPlanSelection = nil
+            failure = nil
         }
+        let hadPlan = snapshot != nil || failure != nil
         loading = true; failure = nil
         if editor.productionPlanSelection != nil { editor.productionPlanSelection?.reloading = true }
         defer { if token == generation { loading = false } }
-        guard let home, let root = DataRootResolver.dataRoot(of: home) else { return }
+        guard let home, let root = DataRootResolver.dataRoot(of: home) else {
+            // A plan that was shown before is not silently replaced by an empty list.
+            if hadPlan { failure = String(localized: "The project's data folder can no longer be found. Restore it, then reload the Shot List.") }
+            snapshot = nil; pictures = [:]; song = nil
+            editor.productionPlanSelection = nil
+            return
+        }
         let framesApproved = editor.projectState?.phases.contains { $0.phase == "frames" && $0.approved && $0.approvalCurrent } == true
         do {
             _ = try ProjectPackGate.requireLiveMutation(projectURL: home, declaredPack: editor.declaredPluginName,
@@ -193,6 +211,8 @@ private struct ProductionShotTileButton: View {
     let selected: Bool
     let maxHeight: CGFloat
     let action: () -> Void
+    @FocusState private var focused: Bool
+    @State private var focusIdentity = UUID()
 
     var body: some View {
         ProductionPictureView(content: tile.picture.content, probe: "production.plan.picture." + tile.id) { picture in
@@ -201,6 +221,10 @@ private struct ProductionShotTileButton: View {
                              selected: selected, maxHeight: maxHeight)
             }
             .buttonStyle(FilmTileButtonStyle())
+            // Space on the focused tile opens the shot instead of starting playback.
+            .focused($focused)
+            .onKeyPress(keys: [.space, .return]) { _ in action(); return .handled }
+            .modifier(ImageViewerFocusReturn(focused: focused, identity: focusIdentity) { focused = true })
             .help(tile.description(picture).joined(separator: "\n"))
             .accessibilityLabel(([tile.title, tile.time] + tile.description(picture)).joined(separator: ", "))
             .accessibilityAddTraits(selected ? .isSelected : [])
@@ -229,7 +253,10 @@ struct ProductionPlanInspector: View {
                         row("Time", ProductionPlanPresentation.time(timing, timebase: projection.timebase))
                         row("Camera", ProductionPlanPresentation.camera(shot.camera))
                         row("Source", ProductionPlanPresentation.sourceLabel(shot.sourceMode))
-                        if let route = routing?.route { row("Model", ModelRegistry.displayName(for: route.offering.catalogModelID)) }
+                        if let route = routing?.route,
+                           let model = ProductionPlanPresentation.modelName(route.offering.catalogModelID,
+                               displayName: ModelRegistry.displayName(for: route.offering.catalogModelID),
+                               catalogLoaded: ModelCatalog.shared.isLoaded) { row("Model", model) }
                     }
                     if routing?.problems.isEmpty == false {
                         Label {
@@ -315,27 +342,51 @@ struct ProductionPlanInspector: View {
             field("Source range", span(range.startTicks, range.durationTicks, range.timebase))
         }
         if let native = timing.nativeDurationTicks, native != timing.durationTicks {
-            field("Generated duration", ProductionPlanPresentation.duration(projection.timebase.seconds(for: native)))
-            field("Used range", span(timing.sourceInTicks, timing.durationTicks, projection.timebase))
+            field(ProductionPlanPresentation.nativeLengthLabel(shot.sourceMode),
+                  ProductionPlanPresentation.duration(projection.timebase.seconds(for: native)))
+            // Imported footage already shows this range as its source range.
+            if shot.sourceMode != .imported { field("Used range", span(timing.sourceInTicks, timing.durationTicks, projection.timebase)) }
         }
         ForEach(snapshot.draft.shots.first { $0.shotID == shot.id }?.obligations ?? [], id: \.id) { obligation in
             field(snapshot.names.subject(obligation.subject), obligation.requirement)
         }
         if let route = routing?.route {
             field("Provider", ProductionPlanPresentation.provider(route.offering.providerID))
-            Text("Generation cost is not quoted in this plan. Each prepared generation request shows its estimate or an explicit unknown price before you approve generation.")
+            Text(ProductionPlanPresentation.costNote)
                 .foregroundStyle(AppTheme.Text.secondaryColor).fixedSize(horizontal: false, vertical: true)
-                .reviewAcceptanceProbe("production.plan.cost." + shot.id, state: true, text: "not-quoted")
+                .reviewAcceptanceProbe("production.plan.cost." + shot.id, state: true, text: ProductionPlanPresentation.costNote)
         }
     }
 
     @ViewBuilder
     private func continuity(_ shot: ExecutionShotV1) -> some View {
-        if shot.continuityLocks.isEmpty, shot.transitionIntent == nil { note("No continuity requirements are planned.") }
+        let plan = snapshot.continuity
+        let scene = plan.scene(of: shot.id), cut = plan.cuts[shot.id], line = plan.lines[shot.id]
+        if shot.continuityLocks.isEmpty, shot.transitionIntent == nil, scene == nil, cut == nil, line == nil { note("No continuity requirements are planned.") }
         ForEach(Array(shot.continuityLocks.enumerated()), id: \.offset) { _, lock in
             Text(lock).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
         }
         if let transition = shot.transitionIntent { field("Transition", transition) }
+        if let cut {
+            field("Before this shot", [cut.title, cut.change, cut.handover].compactMap { $0 }.joined(separator: "\n"))
+                .reviewAcceptanceProbe("production.plan.cut." + shot.id, text: cut.directed ?? cut.change)
+            if let directed = cut.directed {
+                Text(directed).foregroundStyle(AppTheme.Text.secondaryColor).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        if let line {
+            field("Camera on the ground plan", line.view)
+            field("Background", line.background)
+            if !line.extras.isEmpty { field("Extras", line.extras.joined(separator: "\n")) }
+            if !line.fixedSides.isEmpty { field("Fixed sides", line.fixedSides.joined(separator: "\n")) }
+        }
+        if let scene {
+            field("Scene", scene.title)
+                .reviewAcceptanceProbe("production.plan.scene." + scene.id, text: scene.groundPlan ?? scene.waiver)
+            if let groundPlan = scene.groundPlan { field("Ground plan", groundPlan) }
+            if let timeAndLight = scene.timeAndLight { field("Time and light", timeAndLight) }
+            if let waiver = scene.waiver { field("Scene plan skipped by the director", waiver) }
+        }
     }
 
     @ViewBuilder
@@ -348,7 +399,8 @@ struct ProductionPlanInspector: View {
 
     @ViewBuilder
     private func settings(_ shot: ExecutionShotV1) -> some View {
-        let reason = ProductionPlanEditing.unavailableReason(editor, home: selection.home, loading: selection.reloading, failed: false)
+        let reason = ProductionPlanEditing.unavailableReason(editor, home: selection.home, loading: selection.reloading, failed: false,
+            marked: snapshot.needsRepair)
         Button("Edit production settings…") { editor.productionPlanSelection?.editRequest = UUID() }
             .buttonStyle(.capsule(.secondary)).disabled(reason != nil)
             .help(reason ?? "Choose the model, conditioning and output range.")

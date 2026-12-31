@@ -82,22 +82,34 @@ enum AnalysisRemeasurementOwnerAcceptance {
                   initial.nonSuccessStageDiagnostics.contains(where: { $0.stage == "music_understanding" }) else {
                 throw GateBlocked("The initial real DSP run did not expose the actual unavailable structural adapter.")
             }
-            try await driver.wait("actual reduced analysis evidence") { driver.text("analysis.diagnostics", in: window)?.contains("No system music-structure analyzer is registered.") == true }
+            try await driver.wait("actual unresolved structure warning with closed details") {
+                driver.text("analysis.structure.unresolved", in: window) == AnalysisProblemWording.unresolvedStructure
+                    && driver.text("analysis.structure.unresolved.details", in: window) == "collapsed"
+                    && driver.text("analysis.structure.unresolved.detail.0", in: window) == nil
+            }
+            // An analyzer this build does not offer is no problem of the song; only Diagnostics lists it.
+            guard (driver.text("analysis.diagnostics", in: window) == nil) == initial.failedStageDiagnostics.isEmpty else {
+                throw GateBlocked("The Analysis panel warns about a step that did not fail.")
+            }
+            try await driver.reveal("analysis.structure.unresolved.details", in: window)
+            try await driver.click("analysis.structure.unresolved.details", in: window)
+            try await driver.wait("opened structure details") {
+                driver.text("analysis.structure.unresolved.detail.0", in: window) == initial.structureResolution?.detail
+            }
+            try await driver.reveal("analysis.structure.unresolved.detail.0", in: window)
+            try driver.visible(["analysis.structure.unresolved.detail.0"], in: window)
             try await driver.reveal("analysis.structure.unresolved", in: window)
-            guard driver.text("analysis.structure.unresolved", in: window)?.isEmpty == false else { throw GateBlocked("The actual unresolved structure warning is missing.") }
             try driver.visible(["analysis.structure.unresolved"], in: window)
             try driver.capture("unresolved-structure-warning", target: window)
-            try await driver.reveal("analysis.diagnostics", in: window)
-            try driver.visible(["analysis.diagnostics"], in: window)
-            try driver.capture("reduced-measurement-evidence", target: window)
+            let unresolvedDetail = driver.text("analysis.structure.unresolved.detail.0", in: window) ?? ""
             try await incompleteDock()
             let readiness = editor.phaseApprovalReadiness.approval
             guard readiness.blocker?.contains("unresolved") == true else {
                 throw GateBlocked("The unresolved analysis did not block the shared approval check.")
             }
             try driver.capture("incomplete-analysis-dock", target: window)
-            try driver.record("actual reduced measurement evidence", fields: ["visible": driver.text("analysis.diagnostics", in: window) ?? "",
-                "analysisSHA256": FileDigest.sha256(of: before), "songSHA256": sourceSHA,
+            try driver.record("actual reduced measurement evidence", fields: ["stageWarningShown": driver.text("analysis.diagnostics", in: window) != nil,
+                "unresolvedDetail": unresolvedDetail, "analysisSHA256": FileDigest.sha256(of: before), "songSHA256": sourceSHA,
                 "unresolvedWarning": driver.text("analysis.structure.unresolved", in: window) ?? "",
                 "approveEnabled": readiness.isReady, "dockStatus": driver.text("pipeline.overview.dock.status", in: window) ?? "",
                 "reason": driver.text("pipeline.overview.dock.reason", in: window) ?? ""])
@@ -148,6 +160,20 @@ enum AnalysisRemeasurementOwnerAcceptance {
             let visibleError = driver.text("agent.failure.message", in: window) ?? ""
             try driver.capture("actual-decoder-failure", target: window)
             try driver.record("actual analysis failure", fields: ["job": execution(failedSnapshot), "visibleError": visibleError,
+                "analysisSHA256": FileDigest.sha256(of: before)])
+            try await driver.reveal("agent.diagnostics.analysis", in: window)
+            try await driver.click("agent.diagnostics.analysis", in: window)
+            func listedStage() -> String? {
+                (0..<initial.nonSuccessStageDiagnostics.count).lazy
+                    .map { "agent.diagnostics.analysis.fact.\($0).value" }
+                    .first { driver.text($0, in: window)?.contains("No system music-structure analyzer is registered.") == true }
+            }
+            try await driver.wait("Diagnostics lists the unavailable structural analyzer") { listedStage() != nil }
+            guard let stageID = listedStage() else { throw GateBlocked("Diagnostics lost the unavailable structural analyzer.") }
+            try await driver.reveal(stageID, in: window)
+            try driver.visible([stageID], in: window)
+            try driver.capture("analysis-steps-in-diagnostics", target: window)
+            try driver.record("actual analysis steps in Diagnostics", fields: ["id": stageID, "visible": driver.text(stageID, in: window) ?? "",
                 "analysisSHA256": FileDigest.sha256(of: before)])
             try await driver.click("production.activity.close", in: window)
             try await driver.wait("return to Analysis") { !editor.showsAgentActivity }

@@ -283,7 +283,7 @@ final class ProductionSourceModeGenerationAcceptance {
             throw GateBlocked("The canonical writer refused the actual source-mode output.")
         }
         let takeID = PipelineRenderTakeStore.identity(eventID: assetID, outputSHA256: FileDigest.sha256(of: bytes))
-        let take = try await TakeReview.capture(takeID: takeID, home: home)
+        let take = try await TakeReview.capture(takeID: takeID, home: home, editor: editor)
         guard abs(take.durationSeconds - Double(seconds)) <= 1 / Double(editor.timeline.fps),
               take.take.output.sha256 == FileDigest.sha256(of: bytes) else {
             throw GateBlocked("The source-mode Take differs from its actual provider output.")

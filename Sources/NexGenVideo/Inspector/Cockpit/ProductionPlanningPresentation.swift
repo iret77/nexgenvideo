@@ -14,10 +14,14 @@ enum ProductionPlanningPresentation {
         var sceneSpans: [String: String] = [:]
         /// Per scene ID, the measured song sections for its header block in the full Script.
         var sceneSections: [String: [AnalysisSurfaceData.Section]] = [:]
+        /// The Script file this review was read from.
+        var sha256 = ""
     }
 
     static func scriptReview(dataRoot: URL) throws -> ScriptReview {
         let fence = try PipelineSpatialSceneAuthority.SourceFence.capture(dataRoot: dataRoot)
+        // Read before the content: a Script replaced in between counts as not shown yet.
+        let sha256 = try FileDigest.sha256(of: ProjectLocalFile.resolve(ScriptV1.currentPath, dataRoot: dataRoot))
         let value = try script(dataRoot: dataRoot)
         let treatment = try TreatmentCausalityStoreV2.requireCurrent(dataRoot: dataRoot, approval: false)
         let beats = Dictionary(uniqueKeysWithValues: treatment.beats.map { ($0.id, $0.excerpt) })
@@ -58,7 +62,7 @@ enum ProductionPlanningPresentation {
         }
         try fence.requireUnchanged()
         return ScriptReview(script: value, treatmentExcerpts: treatmentExcerpts, sourceExcerpts: sourceExcerpts,
-                            analysis: analysis, sceneSpans: sceneSpans, sceneSections: sceneSections)
+                            analysis: analysis, sceneSpans: sceneSpans, sceneSections: sceneSections, sha256: sha256)
     }
 
     /// The readable sketches by moment; one that changed or cannot be decoded is left out, so the others still show.
@@ -125,9 +129,12 @@ enum ScriptSceneSpan {
         }
         var covered: [AnalysisSurfaceData.Section] = []
         for excerpt in excerpts {
-            guard let block = ArtifactDocumentBlock.passage(excerpt, in: blocks),
-                  let section = enclosingSection(of: block, in: blocks, byHeading: byHeading) else { return nil }
-            covered.append(section)
+            guard let passage = ArtifactDocumentBlock.passage(excerpt, in: blocks) else { return nil }
+            let prose = passage.filter { TreatmentDocumentReader.headingText(blocks[$0].source) == nil }
+            for block in prose.isEmpty ? Array(passage) : prose {
+                guard let section = enclosingSection(of: block, in: blocks, byHeading: byHeading) else { return nil }
+                covered.append(section)
+            }
         }
         var seen = Set<Int>()
         let unique = covered.filter { seen.insert($0.index).inserted }.sorted { ($0.start, $0.index) < ($1.start, $1.index) }
@@ -144,18 +151,14 @@ enum ScriptSceneSpan {
         guard let match = header?.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
               let name = Range(match.range(at: 1), in: text), let start = Range(match.range(at: 2), in: text),
               let end = Range(match.range(at: 3), in: text),
-              let startSeconds = seconds(text[start]), let endSeconds = seconds(text[end]) else { return [] }
+              let startSeconds = TreatmentDocumentReader.seconds(text[start]),
+              let endSeconds = TreatmentDocumentReader.seconds(text[end]) else { return [] }
         let label = TreatmentDisplayText.plain(String(text[name]))
         return sections.filter {
             $0.label?.localizedCaseInsensitiveCompare(label) == .orderedSame
-                && abs($0.start - startSeconds) < 0.5 && abs($0.end - endSeconds) < 0.5
+                && TreatmentDocumentReader.showsSameTime($0.start, startSeconds)
+                && TreatmentDocumentReader.showsSameTime($0.end, endSeconds)
         }
-    }
-
-    private static func seconds(_ clock: Substring) -> Double? {
-        let parts = clock.split(separator: ":").compactMap { Double($0) }
-        guard parts.count == 2, parts[1] < 60 else { return nil }
-        return parts[0] * 60 + parts[1]
     }
 
     /// The scene's range from its beats, else from its adaptation header.
@@ -198,7 +201,7 @@ enum ScriptSceneSpan {
     fileprivate static let header = try? NSRegularExpression(
         pattern: #"^([^\n]+?),\s*(\d+:\d{2})\s*[–—-]\s*(\d+:\d{2})\s*\."#)
     private static let followingPart = try? NSRegularExpression(
-        pattern: #"(?:(?<=[.!?;])[ \t]+|\n[ \t]*)(?:\*\*)?(?:Pace|Constant(?: [A-Za-z'’]+){0,4}|Change|Simpler fallback)(?:\*\*)?:"#)
+        pattern: #"(?:(?<=[.!?;])[ \t]+|\n[ \t]*)(?:\*\*)?(?:Pace|Constant(?: [A-Za-z'’]+){0,4}|Change|Simpler fallback)(?:\*\*)?:|(?:(?<=[.!?;])[ \t]+|\n[ \t]*(?:[-*+][ \t]+)?)\*\*[^*:\n]{1,40}(?::\*\*|\*\*:)"#)
     private static let function = try? NSRegularExpression(
         pattern: #"(?:^|[\s.;])(?:\*\*)?Function(?:\*\*)?:(?:\*\*)?[ \t]*([^\n]+)"#, options: [.caseInsensitive])
 
@@ -218,7 +221,7 @@ enum ScriptSceneSpan {
 }
 
 /// A Script adaptation split into its parts: the "<Section>, <m:ss>–<m:ss>." header, the setting sentence,
-/// the Function sentence, the labelled parts and any other text.
+/// the Function sentence, the labelled parts with any markdown facts, and any other text.
 struct ScriptAdaptation: Equatable {
     struct Part: Equatable {
         let label: String
@@ -237,7 +240,8 @@ struct ScriptAdaptation: Equatable {
         var result = Self()
         var extra: [String] = []
         for (offset, match) in matches.enumerated() {
-            guard let whole = Range(match.range, in: text), let name = Range(match.range(at: 1), in: text) else { continue }
+            guard let whole = Range(match.range, in: text),
+                  let name = Range(match.range(at: 1), in: text) ?? Range(match.range(at: 2), in: text) else { continue }
             let end = matches.dropFirst(offset + 1).first.flatMap { Range($0.range, in: text)?.lowerBound } ?? text.endIndex
             let value = String(text[whole.upperBound..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty else { continue }
@@ -246,16 +250,16 @@ struct ScriptAdaptation: Equatable {
                 result.function = TreatmentDisplayText.inline(lines[0])
                 if lines.count > 1, !lines[1].isEmpty { extra.append(lines[1]) }
             } else {
-                result.parts.append(Part(label: String(text[name]), value: TreatmentDisplayText.inline(value)))
+                result.parts.append(Part(label: String(text[name]), value: TreatmentDisplayText.line(value)))
             }
         }
         var preamble = String(text[..<preambleEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
         if let match = ScriptSceneSpan.header?.firstMatch(in: preamble, range: NSRange(preamble.startIndex..., in: preamble)),
            let whole = Range(match.range, in: preamble) {
             preamble = String(preamble[whole.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
-            if let end = preamble.range(of: #"[.!?](?=\s|$)"#, options: .regularExpression) {
-                result.setting = TreatmentDisplayText.plain(String(preamble[..<end.upperBound]))
-                preamble = String(preamble[end.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if let end = TreatmentDisplayText.sentenceEnd(in: preamble) {
+                result.setting = TreatmentDisplayText.plain(String(preamble[..<end]))
+                preamble = String(preamble[end...]).trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
         if !preamble.isEmpty { extra.insert(preamble, at: 0) }
@@ -265,5 +269,7 @@ struct ScriptAdaptation: Equatable {
     }
 
     private static let label = try? NSRegularExpression(
-        pattern: #"(?:^|(?<=[.!?;])[ \t]+|\n[ \t]*)(?:\*\*)?(Function|Pace|Constant(?: [A-Za-z'’]+){0,4}|Change|Simpler fallback)(?:\*\*)?:(?:\*\*)?[ \t]*"#)
+        pattern: #"(?:^|(?<=[.!?;])[ \t]+|\n[ \t]*(?:[-*+][ \t]+)?)"#
+            + #"(?:(?:\*\*)?(Function|Pace|Constant(?: [A-Za-z'’]+){0,4}|Change|Simpler fallback)(?:\*\*)?:(?:\*\*)?"#
+            + #"|\*\*([^*:\n]{1,40})(?::\*\*|\*\*:))[ \t]*"#)
 }

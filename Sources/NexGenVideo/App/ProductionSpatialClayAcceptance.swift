@@ -168,7 +168,7 @@ enum ProductionSpatialClayAcceptance {
             }
             var fingerprintAfterCancel: String?
             for cancel in [true, false] {
-                try await driver.revealStoryboardMoment(control, shotID: shotID, orderedShots: original.timing.shots.map(\.id),
+                try await driver.revealStoryboardMoment(control, momentID: momentID, tiles: ProductionVisualSourcesDriver.storyboardTiles(original.timing.shots),
                                                         fingerprint: original.fingerprint)
                 try await driver.reveal(control, in: window)
                 try await driver.waitForPresentation(of: window, control: control, ready: boardReady)
@@ -179,7 +179,7 @@ enum ProductionSpatialClayAcceptance {
                     }
                     try driver.visible([control, "production.changes", approve], in: window)
                 }
-                try await driver.contextMenu(control, path: ["Create from location…"], in: window)
+                try await driver.contextMenu(control, path: ["Create from location…"], in: window, preDown: boardReady)
                 let sheet = try await driver.sheet("storyboard.spatial.sheet")
                 try await driver.waitForSpatialLocations(scene, prefix: "storyboard.spatial.", in: sheet)
                 guard driver.state("storyboard.spatial.assign", in: sheet) == false else { throw failed("A location sketch without a camera is assignable.") }

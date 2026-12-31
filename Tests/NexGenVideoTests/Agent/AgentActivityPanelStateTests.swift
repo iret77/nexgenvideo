@@ -179,6 +179,65 @@ struct AgentActivityPanelStateTests {
         }
     }
 
+    @Test("a decided result does not wait for a question that came later")
+    func decidedResultIgnoresLaterDecision() throws {
+        let message = AgentMessage(role: .assistant, blocks: [.toolUse(id: "result", name: "show_result_summary",
+            inputJSON: #"{"title":"Script","outcome":"needs_review","facts":[{"kind":"note","label":"Step","value":"Saved","state":"ok"}]}"#)])
+        var result = try #require(AgentTranscriptProjection.finishedResults(messages: [
+            AgentMessage(role: .user, blocks: [.text("Write the script")]), message], isStreaming: false).last)
+        func waits(_ ownApproval: Bool?) -> Bool {
+            result.ownApprovalIsOpen = ownApproval
+            return AgentResultStates(results: [result], decisionOpen: true, workRunning: false).glyph(for: result).symbol
+                == AgentResultSummary.Outcome.needsReview.glyph.symbol
+        }
+        #expect(waits(true))
+        #expect(!waits(nil))
+        #expect(!waits(false))
+
+        // The question a turn asked itself is its own decision until the next turn begins.
+        func turn(_ id: String) -> [AgentMessage] {
+            [AgentMessage(role: .user, blocks: [.text("Write the script")]),
+             AgentMessage(role: .assistant, blocks: message.blocks + [.toolUse(id: id, name: "mcp__nexgen__show_dialog", inputJSON: "{}")]),
+             AgentMessage(role: .user, blocks: [.toolResult(toolUseId: id, content: [.text("Presented.")], isError: false)])]
+        }
+        let asked = AgentTranscriptProjection.finishedResults(messages: turn("one") + turn("two"), isStreaming: false)
+        #expect(asked.map(\.ownApprovalIsOpen) == [nil, true])
+    }
+
+    @Test("calls the host never ran are no problems, and one open problem reads in the singular")
+    func onlyRealFailuresCount() {
+        func call(_ id: String, _ tool: String, _ detail: String) -> [AgentMessage] {
+            [AgentMessage(role: .assistant, blocks: [.toolUse(id: id, name: tool, inputJSON: "{}")]),
+             AgentMessage(role: .user, blocks: [.toolResult(toolUseId: id, content: [.text(detail)], isError: true)])]
+        }
+        let skipped = call("stopped", "get_timeline", AgentToolOutcome.cancelled)
+            + call("later", "write_brief", AgentToolOutcome.notExecuted)
+        #expect(DiagnosticsProjection(messages: skipped).problems.isEmpty)
+        let failed = DiagnosticsProjection(messages: skipped + call("save", "write_script", "The script is locked."))
+        #expect(failed.problems.map(\.id) == ["save"])
+        #expect(failed.status.hasPrefix("1 open problem ·"))
+    }
+
+    @Test("a failed approval is resolved only by a later approval of the same version")
+    func failedApprovalResolution() {
+        func record(_ state: AgentHostStateRecord.State, _ phase: String, path: String?, sha: String? = nil) -> AgentMessage {
+            AgentMessage(role: .assistant, blocks: [], hostStateRecords: [.init(state: state, phase: phase,
+                toolName: "approve_gate", action: .none, artifactPath: path, byteComparison: nil,
+                previousSHA256: nil, currentSHA256: sha)])
+        }
+        func problem(_ failure: AgentMessage, then later: AgentMessage) -> DiagnosticsProjection.Problem? {
+            DiagnosticsProjection(messages: [failure, later]).problems.first
+        }
+        let failure = record(.approvalFailed, "script", path: "script/v1.yaml", sha: "one")
+        #expect(problem(failure, then: record(.approved, "script", path: "script/v1.yaml", sha: "one"))?.resolved == true)
+        for other in [record(.approved, "script", path: "script/v2.yaml", sha: "two"), record(.approved, "script", path: "script/v1.yaml", sha: "two")] {
+            #expect(problem(failure, then: other)?.unclear == true)
+        }
+        #expect(problem(failure, then: record(.approved, "brief", path: "brief/brief.yaml", sha: "one"))?.isOpen == true)
+        // Records of older builds name no document, so a later approval proves nothing about them.
+        #expect(problem(record(.approvalFailed, "script", path: nil), then: record(.approved, "script", path: "script/v1.yaml"))?.unclear == true)
+    }
+
     @MainActor @Test("opened content keeps the row rhythm, and an empty section adds no space")
     func disclosureGap() {
         func height<V: View>(_ expanded: Bool, @ViewBuilder _ content: () -> V) -> CGFloat {
@@ -235,6 +294,9 @@ struct AgentActivityPanelStateTests {
             == "Generating video 2 of 2")
         #expect(AgentBatchProgress(states: [.complete, .canceled], phase: nil, modalities: ["video", "video"])?.label
             == "1 of 1 finished")
+        let images = ["image", "image", "image"]
+        #expect(AgentBatchProgress(states: [.queued, .running], phase: nil, modalities: images)?.current == 2)
+        #expect(AgentBatchProgress(states: [.running, .complete, .complete], phase: nil, modalities: images)?.current == 1)
         #expect(AgentBatchProgress(states: [.canceled], phase: nil, modalities: ["image"]) == nil)
         #expect(AgentBatchProgress(states: [], phase: nil, modalities: []) == nil)
     }

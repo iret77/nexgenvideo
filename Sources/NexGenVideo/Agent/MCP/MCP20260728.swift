@@ -75,24 +75,45 @@ enum MCP20260728 {
             return value
         }
 
-        static func fromAny(_ value: Any) -> WireValue {
+        struct ConversionError: LocalizedError {
+            let value: String
+            var errorDescription: String? { "\(value) has no exact JSON value." }
+        }
+
+        static func fromAny(_ value: Any) throws -> WireValue {
             switch value {
             case is NSNull: return .null
-            case let value as Bool: return .bool(value)
-            case let value as NSNumber:
-                let number = value.doubleValue
-                if let integer = ToolIntegerArgument.exact(value) {
-                    return .int(integer)
-                }
-                return .double(number)
-            case let value as Int: return .int(value)
-            case let value as Double: return .double(value)
+            case let value as Value: return try fromMCP(value).requireFinite()
             case let value as String: return .string(value)
-            case let value as [Any]: return .array(value.map(fromAny))
+            case let value as NSNumber: return try fromNumber(value)
+            case let value as [Any]: return .array(try value.map { try fromAny($0) })
             case let value as [String: Any]:
-                return .object(value.mapValues { fromAny($0) })
-            default: return .null
+                return .object(try value.mapValues { try fromAny($0) })
+            default: throw ConversionError(value: "\(type(of: value))")
             }
+        }
+
+        private func requireFinite() throws -> WireValue {
+            switch self {
+            case .double(let value):
+                guard value.isFinite else { throw ConversionError(value: "\(value)") }
+            case .array(let values): for value in values { _ = try value.requireFinite() }
+            case .object(let values): for value in values.values { _ = try value.requireFinite() }
+            case .null, .bool, .int, .string: break
+            }
+            return self
+        }
+
+        /// A raw 0 or 1 also casts to Bool, so only a real boolean becomes one.
+        private static func fromNumber(_ number: NSNumber) throws -> WireValue {
+            if CFGetTypeID(number as CFTypeRef) == CFBooleanGetTypeID() { return .bool(number.boolValue) }
+            if let integer = ToolIntegerArgument.exact(number) { return .int(integer) }
+            let encoding = String(cString: number.objCType)
+            let double: Double? = encoding == "f" || encoding == "d"
+                ? number.doubleValue
+                : UInt64(number.stringValue).flatMap { Double(exactly: $0) }
+            guard let double, double.isFinite else { throw ConversionError(value: number.stringValue) }
+            return .double(double)
         }
 
         static func fromMCP(_ value: Value) -> WireValue {

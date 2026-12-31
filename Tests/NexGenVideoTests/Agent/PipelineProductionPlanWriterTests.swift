@@ -43,7 +43,8 @@ struct PipelineProductionPlanWriterTests {
                     selectedModelID: nil, selectedOffering: nil)
             }
             return ["origin": "agentRevision", "proposal": try Fixture.object(PipelineProductionPlanWriter.Proposal(
-                expectedDraftFingerprint: preparation.draft.sha256, expectedAssetGraphFingerprint: preparation.graph.sha256, shots: shots))]
+                expectedDraftFingerprint: preparation.draft.sha256, expectedAssetGraphFingerprint: preparation.graph.sha256, shots: shots,
+                sceneContinuity: try Fixture.sceneContinuity(in: fixture)))]
         }
         let refused = await fixture.executor.execute(name: "write_shotlist",
             args: try arguments(adding: [.init(entityID: "bystander", relation: "Behind the shape")]))
@@ -426,7 +427,8 @@ struct PipelineProductionPlanWriterTests {
             shots: intents ?? original.draft.shots)
         return .init(brief: original.brief, projection: plan, shot: inputs.first { $0.execution.id == original.shot.id }!.execution,
             proposal: .init(expectedDraftFingerprint: original.proposal.expectedDraftFingerprint,
-                expectedAssetGraphFingerprint: original.proposal.expectedAssetGraphFingerprint, shots: inputs),
+                expectedAssetGraphFingerprint: original.proposal.expectedAssetGraphFingerprint, shots: inputs,
+                sceneContinuity: original.proposal.sceneContinuity),
             candidates: original.candidates, fingerprint: original.fingerprint, currentChange: original.currentChange,
             draft: draft, timing: original.timing, assets: original.assets, promotion: original.promotion,
             preparationFingerprint: original.preparationFingerprint)

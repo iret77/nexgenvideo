@@ -99,6 +99,8 @@ final class ModelCatalog {
     /// Runtime MCP-discovered models per provider (#163). Layered ON TOP of the base so a remote
     /// refresh never drops a signed-in provider's models, and a sign-out clears exactly that provider's.
     @ObservationIgnored private var discoveredByProvider: [GenerationProvider: [CatalogEntry]] = [:]
+    /// Observed, so a view names the kinds of the current discovery.
+    private var discoveredKinds: [GenerationProvider: Set<CatalogEntry.Kind>] = [:]
     @ObservationIgnored private var completedDiscoveryProviders = Set<GenerationProvider>()
     @ObservationIgnored private(set) var routeChecks: [GenerationRouteReceipt.Check] = []
     /// Live endpoint ids from a provider's last completed runtime pass; its absent offers are hidden.
@@ -223,6 +225,7 @@ final class ModelCatalog {
         }
         completedDiscoveryProviders.insert(provider)
         discoveredByProvider[provider] = entries.isEmpty ? nil : entries
+        updateDiscoveredKinds()
         liveEndpointIDsByProvider[provider] = entries.isEmpty ? nil : liveEndpointIDs
         rebuild()
     }
@@ -246,12 +249,17 @@ final class ModelCatalog {
 
     /// The kinds of models the provider's discovery returned; nil before it returned any.
     func discoveredModalities(for provider: GenerationProvider) -> String? {
-        let kinds = Set((discoveredByProvider[provider] ?? []).map(\.kind))
+        let kinds = discoveredKinds[provider] ?? []
         let labels: [(CatalogEntry.Kind, String)] = [
             (.video, "Video"), (.image, "Image"), (.audio, "Audio"), (.upscale, "Upscale"),
         ]
         let found = labels.filter { kinds.contains($0.0) }.map(\.1)
         return found.isEmpty ? nil : found.joined(separator: " · ")
+    }
+
+    private func updateDiscoveredKinds() {
+        let kinds = discoveredByProvider.mapValues { Set($0.map(\.kind)) }
+        if discoveredKinds != kinds { discoveredKinds = kinds }
     }
 
     /// Replace the ENTIRE discovered set in one rebuild — the coordinator's per-refresh result. A
@@ -260,6 +268,7 @@ final class ModelCatalog {
     func setDiscovered(_ byProvider: [GenerationProvider: [CatalogEntry]]) {
         completedDiscoveryProviders = Set(byProvider.keys)
         discoveredByProvider = byProvider.filter { !$0.value.isEmpty }
+        updateDiscoveredKinds()
         liveEndpointIDsByProvider = liveEndpointIDsByProvider.filter { discoveredByProvider[$0.key] != nil }
         rebuild()
     }

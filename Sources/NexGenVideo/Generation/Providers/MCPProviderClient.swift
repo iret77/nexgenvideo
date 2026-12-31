@@ -24,13 +24,17 @@ actor MCPProviderClient {
     enum ClientError: LocalizedError, Sendable, ProviderRunEndReporting {
         case notConnected
         case toolFailed(String)
+        /// The tool failed and its payload states the content check's refusal.
+        case refused(String, payloads: [String])
         /// Thrown before the tool runs.
         case toolChanged(String)
         case cancellationFailed(String)
 
         var providerRunEnded: Bool {
-            if case .toolFailed = self { return true }
-            return false
+            switch self {
+            case .toolFailed, .refused: true
+            case .notConnected, .toolChanged, .cancellationFailed: false
+            }
         }
 
         var isToolChanged: Bool {
@@ -41,7 +45,7 @@ actor MCPProviderClient {
         var errorDescription: String? {
             switch self {
             case .notConnected: "The provider MCP is not connected."
-            case .toolFailed(let message): message
+            case .toolFailed(let message), .refused(let message, _): message
             case .toolChanged(let name): "The provider changed the inputs of \(name). Nothing was run. Request it again."
             case .cancellationFailed(let message):
                 "The provider MCP request could not be cancelled (\(message)). It may still run and incur charges."
@@ -152,7 +156,7 @@ actor MCPProviderClient {
         try await callTool(name: name, arguments: arguments, inputSchema: nil)
     }
 
-    /// With `inputSchema`, a tool whose schema differs by the time of the request is not called.
+    /// With `inputSchema`, a paid call: a tool whose schema differs by the time of the request is not called.
     func callTool(name: String, arguments: [String: Value], inputSchema: Value?) async throws -> [String] {
         switch try await resolvedProtocolMode() {
         case .legacy:
@@ -162,17 +166,14 @@ actor MCPProviderClient {
                 }
             }
             let client = try await connectedLegacyClient()
-            let context: RequestContext<CallTool.Result> = try await client.callTool(
-                name: name,
-                arguments: arguments
-            )
-            return try await payloads(from: context, client: client)
+            return try await callLegacyTool(name: name, arguments: arguments, client: client, isPaid: inputSchema != nil)
         case .modern:
             return try await callModernTool(
                 name: name,
                 arguments: arguments,
                 onDispatched: nil,
-                inputSchema: inputSchema
+                inputSchema: inputSchema,
+                isPaid: inputSchema != nil
             )
         }
     }
@@ -210,18 +211,34 @@ actor MCPProviderClient {
         switch try await resolvedProtocolMode() {
         case .legacy:
             let client = try await connectedLegacyClient()
-            let context: RequestContext<CallTool.Result> = try await client.callTool(
-                name: name,
-                arguments: arguments
-            )
-            await onDispatched()
-            return try await payloads(from: context, client: client)
+            return try await callLegacyTool(name: name, arguments: arguments, client: client, isPaid: true,
+                onDispatched: onDispatched)
         case .modern:
             return try await callModernTool(
                 name: name,
                 arguments: arguments,
-                onDispatched: onDispatched
+                onDispatched: onDispatched,
+                isPaid: true
             )
+        }
+    }
+
+    private func callLegacyTool(
+        name: String,
+        arguments: [String: Value],
+        client: Client,
+        isPaid: Bool,
+        onDispatched: (@MainActor @Sendable () -> Void)? = nil
+    ) async throws -> [String] {
+        let call = isPaid ? PaidSend.SDKCall() : nil
+        try await call?.requireApproval()
+        let context = try await PaidSend.SDKCall.$current.withValue(call) { () async throws -> RequestContext<CallTool.Result> in
+            try await client.callTool(name: name, arguments: arguments)
+        }
+        if let onDispatched { await onDispatched() }
+        do { return try await payloads(from: context, client: client) } catch {
+            if let withheld = call?.withheld { throw withheld }
+            throw error
         }
     }
 
@@ -237,7 +254,7 @@ actor MCPProviderClient {
         }
         if result.isError == true {
             let message = Self.toolErrorMessage(result)
-            throw ClientError.toolFailed(message.isEmpty ? "provider tool reported an error" : message)
+            throw Self.toolError(message, payloads: Self.payloadContents(result))
         }
         return Self.payloadContents(result)
     }
@@ -639,7 +656,8 @@ actor MCPProviderClient {
         arguments: [String: Value],
         onDispatched: (@MainActor @Sendable () -> Void)?,
         preserveText: Bool = false,
-        inputSchema: Value? = nil
+        inputSchema: Value? = nil,
+        isPaid: Bool = false
     ) async throws -> [String] {
         try await refreshModernToolsIfExpired()
         var didRefresh = false
@@ -677,7 +695,8 @@ actor MCPProviderClient {
                         "arguments": .object(wireArguments),
                     ],
                     parameterHeaders: parameterHeaders,
-                    onDispatched: shouldNotifyDispatch ? onDispatched : nil
+                    onDispatched: shouldNotifyDispatch ? onDispatched : nil,
+                    isPaid: isPaid
                 )
                 guard let object = result.objectValue else {
                     throw ClientError.toolFailed(
@@ -691,11 +710,7 @@ actor MCPProviderClient {
                 }
                 if object["isError"]?.boolValue == true {
                     let message = Self.modernToolErrorMessage(result)
-                    throw ClientError.toolFailed(
-                        message.isEmpty
-                            ? "provider tool reported an error"
-                            : message
-                    )
+                    throw Self.toolError(message, payloads: Self.payloadContents(modernResult: result))
                 }
                 if preserveText {
                     guard let contents = object["content"]?.arrayValue else {
@@ -732,7 +747,8 @@ actor MCPProviderClient {
         params: [String: MCP20260728.WireValue],
         parameterHeaders: [String: String] = [:],
         allowsLegacyFallback: Bool = false,
-        onDispatched: (@MainActor @Sendable () -> Void)? = nil
+        onDispatched: (@MainActor @Sendable () -> Void)? = nil,
+        isPaid: Bool = false
     ) async throws -> MCP20260728.WireValue {
         let id = MCP20260728.WireValue.string(UUID().uuidString)
         var request = URLRequest(url: config.endpoint)
@@ -750,7 +766,7 @@ actor MCPProviderClient {
             request.setValue(value, forHTTPHeaderField: header)
         }
         let sentToken = bearerCredential?.currentToken ?? config.bearerToken
-        var exchange = try await performModernHTTP(request, bearer: sentToken, onDispatched: onDispatched)
+        var exchange = try await performModernHTTP(request, bearer: sentToken, onDispatched: onDispatched, isPaid: isPaid)
         // A rejected bearer is renewed once and the same request sent once more; its dispatch was
         // already reported for the first attempt.
         if exchange.response.statusCode == 401, let bearerCredential, let sentToken, !sentToken.isEmpty,
@@ -759,7 +775,8 @@ actor MCPProviderClient {
             exchange = try await performModernHTTP(
                 request,
                 bearer: bearerCredential.currentToken,
-                onDispatched: nil
+                onDispatched: nil,
+                isPaid: isPaid
             )
         }
         let (data, response) = exchange
@@ -792,7 +809,8 @@ actor MCPProviderClient {
     private func performModernHTTP(
         _ request: URLRequest,
         bearer: String?,
-        onDispatched: (@MainActor @Sendable () -> Void)?
+        onDispatched: (@MainActor @Sendable () -> Void)?,
+        isPaid: Bool
     ) async throws -> (data: Data, response: HTTPURLResponse) {
         var request = request
         if let bearer, !bearer.isEmpty {
@@ -801,6 +819,7 @@ actor MCPProviderClient {
                 forHTTPHeaderField: "Authorization"
             )
         }
+        if isPaid { try await PaidSend.requireApproval() }
         do {
             let result = try await performHTTPRequest(
                 request,
@@ -882,6 +901,11 @@ actor MCPProviderClient {
         modernToolsExpireAt = nil
         await connecting?.disconnect()
         await connected?.disconnect()
+    }
+
+    private static func toolError(_ message: String, payloads: [String]) -> ClientError {
+        let message = message.isEmpty ? "provider tool reported an error" : message
+        return MCPGenerationLifecycle.statesRefusal(payloads) ? .refused(message, payloads: payloads) : .toolFailed(message)
     }
 
     private static func toolErrorMessage(_ result: CallTool.Result) -> String {

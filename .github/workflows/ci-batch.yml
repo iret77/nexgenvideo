@@ -61,11 +61,11 @@ on:
         type: boolean
         default: true
       workspace_ui_acceptance:
-        description: Run the workspace UI acceptance
+        description: Run the workspace and the installed-app acceptance (initial mode only)
         type: boolean
         default: true
       workspace_cases:
-        description: Optional comma-separated native cases for initial workspace acceptance
+        description: Case names or exact IDs such as decisions-125 (initial mode with workspace acceptance only); empty runs all
         type: string
         default: ''
       settings_owner_acceptance:

@@ -109,7 +109,6 @@ enum ToolRunPresentation {
         "list_models": "Listing generation models",
         "propose_model": "Asking which model to use",
         "get_production_knowledge": "Reading production guidance",
-        "resolve_model": "Choosing the right model",
         // Production pipeline
         "get_project_state": "Checking the production state",
         "list_phases": "Reading the phase plan",

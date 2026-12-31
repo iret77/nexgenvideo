@@ -35,7 +35,8 @@ enum ProductionAnimatedStillOwnerAcceptance {
             }
             try await driver.wait("animated-still recording context") { !editor.agentService.isStreaming && editor.agentService.currentSessionId != nil }
             try await driver.click("editor.workspace.production", in: window, enabled: false)
-            let source = try await ProductionSourceModeFixture.makeMovingVideo()
+            let source = try await ProductionSourceModeFixture.makeMovingVideo(destination: output.appendingPathComponent("Source modes moving video.mov"))
+            defer { try? FileManager.default.removeItem(at: source) }
             let image = try await ProductionSourceModeFixture.firstFramePNG(source: source)
             try image.write(to: output.appendingPathComponent("actual-provider-image.png"), options: .atomic)
             _ = try await ProductionV2PlanningAcceptance.run(context: context, sourceVideo: source, driver: driver,
@@ -144,6 +145,9 @@ enum ProductionAnimatedStillOwnerAcceptance {
             let bytes = try Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: root))
             try bytes.write(to: output.appendingPathComponent(name), options: .atomic)
             files[name] = FileDigest.sha256(of: bytes)
+        }
+        for (phase, path) in ProductionV2PlanningAcceptance.approvedDocuments(revision: projection.header.revision) {
+            try Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: root)).write(to: output.appendingPathComponent("approved-" + phase))
         }
         let auditBytes = try PlanningWriterIO.json(audit)
         try auditBytes.write(to: output.appendingPathComponent("actual-frame-audit.json"), options: .atomic)

@@ -67,7 +67,8 @@ enum PipelineProductionAssetEvidence {
         }
     }
 
-    static func requireBible(_ bible: Bible, dataRoot: URL, validateVariants: Bool = true) throws {
+    static func requireBible(_ bible: Bible, dataRoot: URL, validateVariants: Bool = true,
+                             comparesDescriptions: Bool = true) throws {
         let proof = try loadPipelineAssetProof(dataRoot: dataRoot, scope: "bible")
         let project = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile)
         guard proof.schema == pipelineAssetProofSchemaVersion, proof.scope == "bible", proof.project == project.project,
@@ -121,7 +122,7 @@ enum PipelineProductionAssetEvidence {
         }
         try GeneratedImageGate.require(GeneratedImageGate.uses(bible).filter { use in
             use.kind != .location || use.view == nil || !nativeImages.contains((use.entityID ?? "") + "\n" + use.path)
-        }, as: .bible, dataRoot: dataRoot)
+        }, as: .bible, dataRoot: dataRoot, comparesDescriptions: comparesDescriptions)
         if validateVariants, let variants = try BibleIdentityVariantStoreV1.loadIfPresent(dataRoot: dataRoot) {
             try BibleIdentityVariantStoreV1.validate(variants, bible: bible, dataRoot: dataRoot)
             if let states = try BibleEntityStateStoreV1.loadIfPresent(dataRoot: dataRoot) {

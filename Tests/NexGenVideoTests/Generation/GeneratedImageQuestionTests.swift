@@ -20,13 +20,17 @@ struct GeneratedImageQuestionTests {
         #expect(dialog.imageBatchID == batchID)
         #expect(dialog.sections.isEmpty)
         #expect(dialog.permitsSubmission(hasFiles: false, direction: "", isSubmitting: false))
-        #expect(throws: (any Error).self) {
-            try AgentDialog.parse(["title": "Review sheets", "imageBatchID": batchID,
-                "sections": [["id": "note", "label": "Any notes?", "type": "text", "multiline": true]]])
-        }
-        #expect(throws: (any Error).self) {
-            try AgentDialog.parse(["title": "Review sheets", "imageBatchID": batchID,
-                "sections": [["id": "keep", "label": "Keep", "type": "toggle"]]])
+        let companions: [(field: String, value: Any)] = [
+            ("sections", [["id": "note", "label": "Any notes?", "type": "text", "multiline": true]] as [[String: Any]]),
+            ("sections", [["id": "keep", "label": "Keep", "type": "toggle"]] as [[String: Any]]),
+            ("fileIntake", ["accept": ["image"]] as [String: Any]),
+            ("workflowDecision", "treatment_path"),
+            ("projection", ["timelineRanges": [["startFrame": 10, "endFrame": 20]]] as [String: Any])]
+        for companion in companions {
+            let error = #expect(throws: ToolError.self, "\(companion.field)") {
+                try AgentDialog.parse(["title": "Review sheets", "imageBatchID": batchID, companion.field: companion.value])
+            }
+            #expect(error?.message.contains("do not combine it with") == true, "\(companion.field)")
         }
     }
 
@@ -211,6 +215,28 @@ struct GeneratedImageQuestionTests {
         let requested = try judged([("view 1", true, nil), ("profile", true, "Too dark.")])
         #expect(requested.verdict == .match && requested.recommendation == nil && requested.entityID == "location")
         #expect(try judged([("view 1", true, "Horizon tilts.")]).recommendation?.reason == "Horizon tilts.")
+    }
+
+    @Test func aFaultInAnotherViewNeverNamesTheElement() throws {
+        let made = question().outputs[0], sha256 = try #require(made.image.sha256)
+        func look(_ entityID: String, _ view: String, fault: String? = nil) throws -> ImageVerdictV1 {
+            var verdict = try ImageVerdictFixture.verdict(media: made.id, sha256: sha256,
+                subject: .init(kind: .location, entityID: entityID, name: "Location", view: view), mismatch: fault)
+            if fault != nil {
+                verdict.checks = ["subject": .mismatch, "depictedContent": .match, "state": .notApplicable, "view": .match,
+                                  "panels": .notApplicable, "oneSidedDetails": .notApplicable]
+            }
+            return verdict
+        }
+        func judged(_ looks: [ImageVerdictV1]) throws -> GeneratedImageQuestion.Output {
+            var output = made
+            try output.judge(by: .init(document: .init(schema: ImageVerdictDocument.schemaVersion, project: "fixture", verdicts: looks),
+                draft: nil, dataRoot: URL(fileURLWithPath: "/fixture/project")), phase: "bible")
+            return output
+        }
+        let both = try judged([look("location", "view 1"), look("location-old", "profile", fault: "Shows another pier.")])
+        #expect(both.isMismatch && both.entityID == "location")
+        #expect(try judged([look("location-old", "profile", fault: "Shows another pier.")]).entityID == nil)
     }
 
     @Test func aLookForAnotherElementOrViewNeverConfirmsAnImage() throws {

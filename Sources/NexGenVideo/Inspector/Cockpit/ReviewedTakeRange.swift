@@ -28,7 +28,48 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
                 throw ToolError("Choose a nonempty source range inside the take at the timeline frame rate.")
             }
         }
+
+        /// Why the range cannot stand for its shot now; the timeline's rate can change after the review.
+        func useProblem(shotLength: ShotLength?, timelineFPS: Int) -> String? {
+            if let problem = shotLength?.problem(with: self) { return problem }
+            return fps == timelineFPS ? nil : String(localized: "This range runs at \(fps) fps, the timeline at \(timelineFPS) fps.")
+        }
+
+        func requirementProblem(review: TakeReview?) -> String? {
+            TakeReview.rangeProblem(review: review, startSeconds: Double(startFrame) / Double(fps),
+                endSeconds: Double(endFrame) / Double(fps), tolerance: 1 / Double(fps))
+        }
     }
+    /// The length a range needs to stand for its shot in the film.
+    struct ShotLength: Equatable, Sendable {
+        let frames: Int
+        let fps: Int
+
+        init(frames: Int, fps: Int) { self.frames = frames; self.fps = fps }
+
+        init?(shotID: String, projection: ProductionPlanProjectionV1) throws {
+            let timebase = projection.timebase
+            guard timebase.fpsDenominator > 0, timebase.fpsNumerator % timebase.fpsDenominator == 0,
+                  let fps = Int(exactly: timebase.fpsNumerator / timebase.fpsDenominator), let timing = projection.timing(for: shotID),
+                  let frames = Int(exactly: try ProductionPlanAssemblyV1.coveringFrameCount(for: timing.durationTicks, timebase: timebase)) else { return nil }
+            self.init(frames: frames, fps: fps)
+        }
+
+        /// The planned length, or why it is unknown.
+        static func read(shotID: String, dataRoot: URL) -> (length: ShotLength?, problem: String?) {
+            if let length = try? ShotLength(shotID: shotID, projection: ProductionPlanningLineageV2.projection(dataRoot: dataRoot)) {
+                return (length, nil)
+            }
+            return (nil, String(localized: "This shot's length could not be read from the plan."))
+        }
+
+        func problem(with range: Range) -> String? {
+            if range.fps != fps { return String(localized: "This shot runs at \(fps) fps. Review a range at that frame rate.") }
+            guard range.endFrame - range.startFrame != frames else { return nil }
+            return String(localized: "This shot needs \(frames) frames. This range has \(range.endFrame - range.startFrame).")
+        }
+    }
+
     let schema: String
     let takeID: String
     let source: RenderPublishedArtifactV1
@@ -53,7 +94,7 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
                 .filter { $0.lastPathComponent.hasSuffix(".v1.json") }
                 .compactMap { url -> Stored? in
                     let id = String(url.lastPathComponent.dropLast(".v1.json".count))
-                    let record = try load(id: id, dataRoot: root)
+                    let record = try stored(id: id, dataRoot: root).record
                     return record.takeID == takeID ? Stored(id: id, review: record) : nil
                 }.sorted { $0.review.reviewedAt > $1.review.reviewedAt }
         }.value
@@ -70,7 +111,20 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
         }
     }
 
+    /// A reviewed range that can stand for its shot: every result the plan requires lies inside it.
     static func load(id: String, dataRoot: URL) throws -> Self {
+        let (record, take) = try stored(id: id, dataRoot: dataRoot)
+        try record.requireResultsInside(take: take, dataRoot: dataRoot)
+        return record
+    }
+
+    private func requireResultsInside(take: PipelineRenderTakeV1, dataRoot: URL) throws {
+        guard let expected = try TakeReview.requiredResults(shotID: take.shotID, dataRoot: dataRoot) else { return }
+        let review = try TakeReview.recorded(take: take, dataRoot: dataRoot)?.checked(against: expected)
+        if let problem = range.requirementProblem(review: review) { throw ToolError(problem) }
+    }
+
+    private static func stored(id: String, dataRoot: URL) throws -> (record: Self, take: PipelineRenderTakeV1) {
         guard id.count == 64, id.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
             throw ToolError("Invalid source-range review identity.")
         }
@@ -79,12 +133,12 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
         try record.validate()
         let take = try PipelineRenderTakeStore.take(id: record.takeID, dataRoot: dataRoot)
         guard record.source == take.output else { throw ToolError("The reviewed range does not belong to its take.") }
-        return record
+        return (record, take)
     }
 
     @MainActor
     static func save(snapshot: TakeReview.Snapshot, range: Range, findings: [TakeReview.Finding], editor: EditorViewModel) async throws -> String {
-        let refreshed = try await TakeReview.capture(takeID: snapshot.take.id, home: snapshot.home)
+        let refreshed = try await TakeReview.capture(takeID: snapshot.take.id, home: snapshot.home, editor: editor)
         guard refreshed.take == snapshot.take, refreshed.durationValue == snapshot.durationValue,
               refreshed.durationTimescale == snapshot.durationTimescale, editor.workingRoot == snapshot.home,
               range.fps == editor.timeline.fps,
@@ -102,6 +156,7 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
             range: range, sourceDurationValue: snapshot.durationValue, sourceDurationTimescale: snapshot.durationTimescale,
             reviewer: "native-user", findings: findings, reviewedAt: currentTimestamp())
         try record.validate()
+        try record.requireResultsInside(take: snapshot.take, dataRoot: root)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         let bytes = try encoder.encode(record)
@@ -128,11 +183,11 @@ struct ReviewedTakeRange: Codable, Sendable, Equatable {
               start <= Int.max - (review.range.endFrame - review.range.startFrame) else {
             throw ToolError("The timeline frame rate changed. Review the range at the current frame rate before placing it.")
         }
-        let snapshot = try await TakeReview.capture(takeID: review.takeID, home: home)
+        let snapshot = try await TakeReview.capture(takeID: review.takeID, home: home, editor: editor)
         guard snapshot.take.output == review.source, snapshot.durationValue == review.sourceDurationValue,
               snapshot.durationTimescale == review.sourceDurationTimescale else { throw ToolError("The reviewed source changed. Inspect the current take again.") }
         let asset = try await TakeReview.retainedAsset(snapshot: snapshot, editor: editor)
-        let confirmed = try await TakeReview.capture(takeID: review.takeID, home: home)
+        let confirmed = try await TakeReview.capture(takeID: review.takeID, home: home, editor: editor)
         guard confirmed.take == snapshot.take, confirmed.durationValue == snapshot.durationValue,
               confirmed.durationTimescale == snapshot.durationTimescale else { throw ToolError("The range source changed before placement.") }
         guard editor.workingRoot == home, editor.timeline == timeline, let key = editor.openWorkingCopyKey,

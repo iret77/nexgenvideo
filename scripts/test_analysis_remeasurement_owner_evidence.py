@@ -19,14 +19,15 @@ def analysis_fixture(directory, scale=1.0):
     sha = hashlib.sha256((directory / source).read_bytes()).hexdigest()
     startup = directory / "startup"
     startup.mkdir()
-    put(startup / "intake-project-ngv.json", {"activePlugin": "musicvideo", "activePluginVersion": "0.7.8",
+    put(startup / "intake-project-ngv.json", {"activePlugin": "musicvideo", "activePluginVersion": "0.7.9",
                                                "activePluginProjectSchema": "musicvideo/3.0.0"})
     for role in ("source", "assigned"):
         (startup / f"intake-track-{role}.bin").write_bytes((directory / source).read_bytes())
     before = {"project": "Fixture", "song_path": "audio/" + source, "song_sha256": sha, "duration_s": 8,
               "beats": [0, 0.5], "downbeats": [0], "sections": [{"start": 0, "end": 8, "source": "unresolved_structure"}],
               "stage_diagnostics": [{"stage": "music_understanding", "status": "unavailable"}],
-              "structure_resolution": {"status": "needs_review", "method": "unresolved"}}
+              "structure_resolution": {"status": "needs_review", "method": "unresolved",
+                                       "detail": "The measured bar grid cannot establish a bar duration."}}
     for name in ("initial-analysis", "failed-analysis", "during-analysis"): put(directory / (name + ".json"), before)
     after = copy.deepcopy(before); after.update(downbeat_source="music-understanding", beats=[0, 0.5, 1], downbeats=[0, 2, 4, 6, 8],
         sections=[{"start": 0, "end": 4}, {"start": 4, "end": 8}], structure_resolution={"method": "music_understanding_hierarchy", "status": "resolved"})
@@ -48,10 +49,13 @@ def analysis_fixture(directory, scale=1.0):
     error = tools["results"][0]["result"]
     observations = [
         ("activity before failed analysis diagnostics", {"open": False}),
-        ("actual reduced measurement evidence", {"visible": "No system music-structure analyzer is registered.", "analysisSHA256": digest("initial-analysis.json"), "songSHA256": sha,
-                    "unresolvedWarning": "The measured bar grid cannot establish a bar duration.", "approveEnabled": False,
+        ("actual reduced measurement evidence", {"stageWarningShown": False,
+                    "unresolvedDetail": before["structure_resolution"]["detail"], "analysisSHA256": digest("initial-analysis.json"), "songSHA256": sha,
+                    "unresolvedWarning": "The song's sections are not settled yet.", "approveEnabled": False,
                     "dockStatus": "Incomplete", "reason": "Audio Analysis is incomplete."}),
         ("actual analysis failure", {"job": failed, "visibleError": error, "analysisSHA256": digest("failed-analysis.json")}),
+        ("actual analysis steps in Diagnostics", {"id": "agent.diagnostics.analysis.fact.0.value",
+                    "visible": "Not available: No system music-structure analyzer is registered.", "analysisSHA256": digest("failed-analysis.json")}),
         ("actual remeasurement retains last grid", {"job": during, "trackName": source, "grid": "beats=2;downbeats=1;sections=0", "analysisSHA256": digest("during-analysis.json")}),
         ("actual retry completed", {"job": complete, "analysisSHA256": digest("retried-analysis.json"), "grid": "beats=3;downbeats=5;sections=2", "nextPhase": "analysis"})]
     resume = "pipeline.overview.dock.continue"
@@ -61,10 +65,12 @@ def analysis_fixture(directory, scale=1.0):
                     "posted": [{"type": 1, "tag": tag, "cleanup": False, "postedUptime": 1},
                                {"type": 2, "tag": tag, "cleanup": False, "postedUptime": 2}],
                     "received": [{"type": 1, "tag": tag, "buttonDown": True, "observedUptime": 1.5}]}}
-               for tag, identifier in enumerate((resume, "production.ai", "agent.diagnostics", "production.activity.close", resume), 1)]
+               for tag, identifier in enumerate(("analysis.structure.unresolved.details", resume, "production.ai", "agent.diagnostics",
+                                                     "agent.diagnostics.analysis", "production.activity.close", resume), 1)]
     actions += [{"kind": "verified-state", "label": label, "evidence": evidence} for label, evidence in observations]
     actions += [{"kind": "visible-group", "ids": [identifier], "frames": [[10, 10, 100, 30]], "viewport": [0, 0, 960, 640]}
-                for identifier in ("analysis.structure.unresolved", "analysis.diagnostics", "analysis.remeasure", "agent.failure.message")]
+                for identifier in ("analysis.structure.unresolved", "analysis.structure.unresolved.detail.0",
+                                   "agent.diagnostics.analysis.fact.0.value", "analysis.remeasure", "agent.failure.message")]
     for ids in (["agent.diagnostics", "production.activity.close"], [resume, "production.changes"], [resume, "analysis.grid"], ["analysis.remeasure", "analysis.grid"],
                 ["analysis.remeasure.progress", "analysis.grid"]):
         actions.append({"kind": "visible-group", "ids": ids,
@@ -72,7 +78,7 @@ def analysis_fixture(directory, scale=1.0):
     images = [f"actual-{index}.png" for index in range(4)]
     for name in images: (directory / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"isolated parser image fixture" * 50)
     result = {"scale": scale, "viewport": [960, 640], "liveAnalyzer": False, "liveAgent": False, "songName": source, "songSHA256": sha,
-              "pack": {"id": "musicvideo", "version": "0.7.8", "projectSchema": "musicvideo/3.0.0", "contract": "musicvideo.pipeline.v2"},
+              "pack": {"id": "musicvideo", "version": "0.7.9", "projectSchema": "musicvideo/3.0.0", "contract": "musicvideo.pipeline.v2"},
               "projectInitGatesSHA256": digest("gates-before-refusal.yaml"),
               "gateRefusal": "Native structure remains unresolved", "visibleFailure": error, "initialJob": initial, "failedJob": failed,
               "duringJob": during, "retriedJob": complete, "interactions": actions, "screenshots": images, "progress": "analysis-owner.json"}
@@ -134,6 +140,23 @@ class AnalysisRemeasurementEvidenceTests(unittest.TestCase):
         path = self.root / "analysis-owner-result.json"; value = json.loads(path.read_text()); value["retriedJob"]["runID"] = value["failedJob"]["runID"]
         put(path, value)
         with self.assertRaises(ValueError): validate(self.root)
+
+    def test_details_must_be_opened_and_the_missing_analyzer_stays_in_diagnostics(self):
+        original = json.loads((self.root / "analysis-owner-result.json").read_text())
+        for fault in ("details-closed", "panel-warning", "not-listed"):
+            result = copy.deepcopy(original)
+            if fault == "details-closed":
+                result["interactions"] = [event for event in result["interactions"]
+                    if event.get("id") != "analysis.structure.unresolved.details"]
+            else:
+                label = "actual reduced measurement evidence" if fault == "panel-warning" else "actual analysis steps in Diagnostics"
+                row = next(event["evidence"] for event in result["interactions"] if event.get("label") == label)
+                row.update({"stageWarningShown": True} if fault == "panel-warning" else {"visible": ""})
+            put(self.root / "analysis-owner-result.json", result)
+            put(self.root / result["progress"], {**result, "failure": None})
+            message = {"details-closed": "reading inputs missing", "panel-warning": "actual uncertainty",
+                       "not-listed": "does not list the unavailable analyzer"}[fault]
+            with self.subTest(fault=fault), self.assertRaisesRegex(ValueError, message): validate(self.root, 1.0)
 
     def test_wrong_outer_scale_rejected(self):
         with self.assertRaises(ValueError): validate(self.root, 1.5)

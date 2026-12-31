@@ -1,6 +1,7 @@
 import Foundation
 
 public struct ProductionSpatialInventoryV1: Codable, Sendable, Equatable {
+    static let directory = "production_design/spatial"
     public static let currentPath = "production_design/spatial/inventory.v1.json"
     public let schema: String
     public let projectID: String
@@ -27,7 +28,7 @@ public struct ProductionSpatialInventoryV1: Codable, Sendable, Equatable {
     }
 
     public static func loadIfPresent(dataRoot: URL) throws -> Self? {
-        guard FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent("production_design/spatial").path) else { return nil }
+        guard FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(directory).path) else { return nil }
         let value = try JSONDecoder().decode(Self.self, from: Data(contentsOf: ProjectLocalFile.resolve(currentPath, dataRoot: dataRoot)))
         try value.requireCurrent(dataRoot: dataRoot)
         return value

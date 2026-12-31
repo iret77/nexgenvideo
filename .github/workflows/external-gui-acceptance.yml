@@ -55,7 +55,7 @@ on:
         type: string
         default: ''
       expected_pack_sha256:
-        description: Exact published Musicvideo 0.7.8 archive SHA256
+        description: Archive SHA256 of the Musicvideo pack under test, published or from the internal image
         type: string
         default: ''
       verified_pr_run_id:
@@ -229,6 +229,14 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
               output.write('scales=' + json.dumps(scales) + '\n')
           PY
+      - name: Require the seal of the release run that supplies the app
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRODUCER_RUN: ${{ inputs.runtime_run_id || github.run_id }}
+          DMG_SHA256: ${{ inputs.artifact_mode == 'dmg' && inputs.expected_dmg_sha256 || '' }}
+        run: |
+          python3 scripts/candidate_seal.py --require-sealed "$PRODUCER_RUN" \
+            --source "$PRODUCT_SOURCE" --dmg-sha256 "$DMG_SHA256"
       - name: Prepare the job-local temporary test home
         run: mkdir -p "$RUNNER_TEMP/nexgenvideo-test-home"
       - name: Bind the retained signed DMG and unchanged product inputs
@@ -411,7 +419,8 @@ jobs:
           import os, sys
           from pathlib import Path
           sys.path.insert(0, str(Path('scripts').resolve()))
-          from reuse_bpy_binary_evidence import api, download
+          from retained_app_test_products import download
+          from reuse_bpy_binary_evidence import api
           artifact = api('/actions/artifacts/' + os.environ['ORIGINAL_ARTIFACT'])
           if (artifact.get('id') != int(os.environ['ORIGINAL_ARTIFACT'])
               or artifact.get('name') != 'release-user-journey-input' or artifact.get('expired') is not False

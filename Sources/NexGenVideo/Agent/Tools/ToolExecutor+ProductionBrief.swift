@@ -14,7 +14,8 @@ extension ToolExecutor {
         }
         let range = workflow.packID == "musicvideo" ? try await PipelinePlaybackRangeWriter.capture(editor: editor) : nil
         let paths = [PipelineLayout.briefFile, PipelineLayout.projectFile, PatternRecommendationsStore.decisionPath, StorySourceV1.currentPath,
-                     PlaybackRangeV1.currentPath, PipelineLayout.gatesFile, PipelineLayout.lineageFile]
+                     PlaybackRangeV1.currentPath, PipelineLayout.gatesFile, PipelineLayout.lineageFile,
+                     PipelineStoryboardSketchModel.briefChoicePath]
             .map { root.appendingPathComponent($0) }
         var result: ToolResult?
         try ArtifactTransaction.perform(paths: paths, dataRoot: root) {

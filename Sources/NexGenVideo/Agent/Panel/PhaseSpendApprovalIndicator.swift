@@ -123,7 +123,8 @@ struct PhaseSpendApprovalRunsView: View {
                 if approval.runs.isEmpty {
                     Text("No runs yet").foregroundStyle(AppTheme.Text.tertiaryColor)
                 } else {
-                    DisclosureSection(PhaseSpendApproval.summary(approval.runs, batches: editor.generationBatchCoordinator.snapshots),
+                    DisclosureSection(PhaseSpendApproval.summary(approval.runs, batches: editor.generationBatchCoordinator.snapshots,
+                            stored: Set(editor.mediaAssets.filter { $0.generationStatus == .none }.map(\.id))),
                         probe: "phase-approval.runs.open") {
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.xxs) {
                             ForEach(approval.runs) { run in

@@ -18,7 +18,8 @@ struct ProductionFrameSpendTests {
         ModelCatalog.shared.applyDiscovered(live, for: .fal)
         var ready = false
         defer { if !ready { ModelCatalog.shared.setDiscovered([:]) } }
-        let original = try await Fixture.makePromotion(withLookObligation: true, presentation: .editorSession)
+        let original = try await Fixture.makePromotion(withLookObligation: true, presentation: .editorSession,
+            knowledge: .v3_6_0)
         defer { if !ready { original.document.close() } }
         let simulator = OwnerFlowData.Simulator(route: route)
         simulator.configure(editor: original.editor)
@@ -111,6 +112,18 @@ struct ProductionFrameSpendTests {
         #expect(single.turnDisposition == .suspendTurn, "\(ToolHarness.textOf(single))")
         #expect(service.pendingSpendApproval?.requiresConfirmation == true)
         #expect(service.autoApprovingSpendPhase == nil)
+        #expect(!ToolHarness.textOf(single).contains("readingTasks"))
+        service.declineSpend()
+        // A raw prompt has no compile answer, so its open checks come with the request.
+        var rawRequest = freeRequest
+        rawRequest["compileToken"] = nil
+        rawRequest["rawPrompt"] = true
+        rawRequest["prompt"] = "A plain color test card"
+        let raw = await context.executor.execute(name: "generate_image", args: rawRequest)
+        #expect(raw.turnDisposition == .suspendTurn, "\(ToolHarness.textOf(raw))")
+        guard case .text(let checks)? = raw.content.last else { Issue.record("The raw request has no open checks."); return }
+        let open = try #require(try JSONSerialization.jsonObject(with: Data(checks.utf8)) as? [String: Any])
+        #expect((open["readingTasks"] as? [String])?.isEmpty == false)
         service.declineSpend()
         #expect(submissions == 0)
 

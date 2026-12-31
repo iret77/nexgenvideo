@@ -226,6 +226,9 @@ def environment(root):
             "BLENDER_USER_DATAFILES": str(root / "blender-data")}
 
 
+LEADER_EXIT_SECONDS = 5
+
+
 def leader_exited(pid):
     status = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
     return status is not None and status.si_pid == pid
@@ -352,7 +355,11 @@ def run_bounded(command, child_environment, root, log, timeout=120):
                 except PermissionError:
                     receipt["groupKill"] = "failed"
                     try:
-                        if not leader_exited(process.pid):
+                        # macOS also denies the signal while the leader is still exiting.
+                        deadline = time.monotonic() + LEADER_EXIT_SECONDS
+                        while not (exited := leader_exited(process.pid)) and time.monotonic() < deadline:
+                            time.sleep(0.01)
+                        if not exited:
                             raise ValueError("group permission failure without observed leader exit")
                         rows = group_snapshot(process.pid, root)
                         receipt["groupRows"] = rows[:64]
@@ -384,7 +391,7 @@ def run_bounded(command, child_environment, root, log, timeout=120):
                 finally:
                     signal.pthread_sigmask(signal.SIG_SETMASK, previous)
         if errors:
-            raise RuntimeError("owned control cleanup failed")
+            raise RuntimeError("owned control cleanup failed: " + "; ".join(errors))
     return receipt
 
 

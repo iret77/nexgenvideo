@@ -1,4 +1,5 @@
 import Foundation
+import NexGenEngine
 
 enum BriefPresentation {
     static func choice(_ value: String) -> String {
@@ -30,13 +31,43 @@ enum BriefPresentation {
         values.compactMap { choice($0, other: other) }.joined(separator: ", ")
     }
 
-    static func editingDisplay(_ raw: String, other: String? = nil) -> String {
-        choice(raw, other: other) ?? ""
+    /// What the Mission field holds: a listed mission by its stored value, or the user's own words, even when they
+    /// spell a stored value.
+    enum MissionDraft: Equatable, Sendable {
+        case listed(String)
+        case own(String)
     }
 
-    static func editedValue(_ display: String, original: String, other: String? = nil) -> String {
-        display == editingDisplay(original, other: other) ? original : display
+    static func missionDraft(_ mission: String, other: String?) -> MissionDraft {
+        mission == Mission.other.rawValue ? .own(other ?? "") : .listed(mission)
     }
+
+    static func missionDisplay(_ draft: MissionDraft) -> String {
+        switch draft {
+        case .listed(let value): choice(value)
+        case .own(let text): text
+        }
+    }
+
+    /// The draft for typed text: the shown draft unchanged, a listed mission by its shown name, else the user's own words.
+    static func editedMission(_ text: String, current: MissionDraft) -> MissionDraft {
+        if text == missionDisplay(current) { return current }
+        return listedMissions.first { choice($0) == text }.map(MissionDraft.listed) ?? .own(text)
+    }
+
+    /// The changed Brief fields of a Mission edit: a listed mission, the detail alone, or both when the mission becomes the user's own.
+    static func missionEdits(_ draft: MissionDraft, mission: String, other: String?) -> [(field: String, value: String)] {
+        let recorded = missionDraft(mission, other: other)
+        if missionDisplay(draft) == missionDisplay(recorded) { return [] }
+        switch draft {
+        case .listed(let value): return [("mission", value)]
+        case .own(""): return [("mission", "")]
+        case .own(let text) where mission == Mission.other.rawValue: return [("mission_other", text)]
+        case .own(let text): return [("mission", Mission.other.rawValue), ("mission_other", text)]
+        }
+    }
+
+    private static let listedMissions = Mission.allCases.filter { $0 != .other }.map(\.rawValue)
 
     static func nonempty(_ value: String?) -> String? {
         guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }

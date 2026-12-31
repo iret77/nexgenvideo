@@ -533,6 +533,9 @@ struct ProjectModelRoutingTests {
         #expect(GenerationTaskInference.shot(.predecessorFrame) == [.videoFromStartFrame])
         #expect(GenerationTaskInference.shot(.startEnd) == [.videoFromFirstLastFrame])
         #expect(GenerationTaskInference.shot(.nativeExtension) == [.videoExtend])
+        for task in PipelineProductionPlanWriter.Conditioning.allCases.flatMap({ GenerationTaskInference.shot($0) }) {
+            #expect(ProjectModelPreferences([task: "m"]).shotVideoModelID == "m", "a preference for \(task) alone must reach shot planning")
+        }
     }
 
     @Test("a source video is extended when the call's prompt was compiled for an extension model, else edited")

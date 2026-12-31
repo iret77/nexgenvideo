@@ -278,8 +278,8 @@ enum PipelineProductionRenderWriter {
         let range = try await Task.detached(priority: .userInitiated) {
             try ReviewedTakeRange.load(id: reviewID, dataRoot: root)
         }.value
-        guard range.range.fps == editor.timeline.fps else { throw changed() }
-        let snapshot = try await TakeReview.capture(takeID: range.takeID, home: home)
+        if let problem = range.range.useProblem(shotLength: nil, timelineFPS: editor.timeline.fps) { throw ToolError(problem) }
+        let snapshot = try await TakeReview.capture(takeID: range.takeID, home: home, editor: editor)
         guard snapshot.take.output == range.source, snapshot.durationValue == range.sourceDurationValue,
               snapshot.durationTimescale == range.sourceDurationTimescale else { throw changed() }
         _ = try await TakeReview.retainedAsset(snapshot: snapshot, editor: editor)
@@ -310,15 +310,12 @@ enum PipelineProductionRenderWriter {
             let endsAtSourceEnd: Bool
             if let nativeRange {
                 let range = nativeRange.range
+                guard let length = try ReviewedTakeRange.ShotLength(shotID: record.shotID, projection: projection) else { throw changed() }
+                if let problem = length.problem(with: range.range) { throw ToolError(problem) }
                 guard try ReviewedTakeRange.load(id: nativeRange.id, dataRoot: access.root) == range,
-                      range.range.fps == timelineFPS, projection.timebase.fpsDenominator > 0,
-                      projection.timebase.fpsNumerator % projection.timebase.fpsDenominator == 0,
-                      projection.timebase.fpsNumerator / projection.timebase.fpsDenominator == Int64(range.range.fps),
-                      let timing = projection.timing(for: record.shotID),
+                      range.range.fps == timelineFPS,
                       CMTimeCompare(CMTime(value: Int64(range.range.endFrame), timescale: Int32(range.range.fps)),
                         CMTime(value: record.durationValue, timescale: record.durationTimescale)) <= 0,
-                      try ProductionPlanAssemblyV1.coveringFrameCount(for: timing.durationTicks, timebase: projection.timebase)
-                        == Int64(range.range.endFrame - range.range.startFrame),
                       range.source == snapshot.take.output, record.durationValue == range.sourceDurationValue,
                       record.durationTimescale == range.sourceDurationTimescale else { throw changed() }
                 endsAtSourceEnd = CMTimeCompare(CMTime(value: Int64(range.range.endFrame), timescale: Int32(range.range.fps)),
@@ -445,9 +442,15 @@ enum PipelineProductionRenderWriter {
                   range.takeID == take.id, range.source == take.output, range.sourceDurationValue == record.durationValue,
                   range.sourceDurationTimescale == record.durationTimescale else { throw changed() }
         } else {
-            guard let review = try TakeReview.load(take: take, dataRoot: dataRoot), review.accepted,
+            let evidence = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine
+            let projection = evidence ? try ProductionPlanningLineageV2.projection(dataRoot: dataRoot) : nil
+            let expected = try projection.flatMap { try TakeReview.requiredResults(shotID: shotID, projection: $0, dataRoot: dataRoot) }
+            guard let review = try TakeReview.recorded(take: take, dataRoot: dataRoot)?.checked(against: expected), review.accepted,
                   review.durationValue == record.durationValue, review.durationTimescale == record.durationTimescale,
                   try PlanningWriterIO.read(TakeReview.self, at: selection.review.path, dataRoot: dataRoot) == review else { throw changed() }
+            if let projection, let problem = TakeReview.FilmRange(shotID: shotID, projection: projection)?.problem(for: review) {
+                throw GateBlocked(problem)
+            }
         }
         if let frame = selection.lastFrame {
             let publication = try PipelineRenderRecordWriter.requireCurrentPublicationIfPresent(dataRoot: dataRoot, phase: "final")

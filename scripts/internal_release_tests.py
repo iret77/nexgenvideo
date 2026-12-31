@@ -34,11 +34,6 @@ def dispatch(inputs, producing):
     if not producing:
         # The image that reuses the tests is gated on its UI runs; the tests-only producer never names them.
         allowed.add('verified_ui_run_ids')
-    baseline = inputs.get('internal_test_baseline_id', '')
-    if baseline:
-        require(producing and re.fullmatch('[1-9][0-9]*', baseline),
-                'Only a tests-only producer can select an original test baseline')
-        allowed.add('internal_test_baseline_id')
     require(not any(value for key, value in inputs.items() if key not in allowed),
             'Additional release or recovery inputs are not eligible')
     return int(inputs['verified_pr_run_id']), int(selector) if selector else int(os.environ['GITHUB_RUN_ID'])
@@ -50,6 +45,28 @@ def toolchain():
     return {'machine': platform.machine(), 'python': platform.python_version(),
             'os': version('sw_vers', '-buildVersion'), 'swift': version('swift', '--version'),
             'xcode': version('xcodebuild', '-version'), 'sdk': version('xcrun', '--sdk', 'macosx', '--show-sdk-build-version')}
+
+
+def differences(original, expected):
+    """The fields that differ, a toolchain with its single tools and both values."""
+    names = []
+    for key in sorted({*original, *expected}):
+        before, now = original.get(key), expected.get(key)
+        if before == now:
+            continue
+        if isinstance(before, dict) and isinstance(now, dict):
+            names += [f'{key} {tool} ({before.get(tool)} -> {now.get(tool)})' for tool in sorted({*before, *now})
+                      if before.get(tool) != now.get(tool)]
+        else:
+            names.append(key)
+    return names
+
+
+def verify_toolchain(proof):
+    """The runner that signs must build with the tools the retained tests used."""
+    recorded, current = {'toolchain': proof['inputs']['toolchain']}, {'toolchain': toolchain()}
+    require(recorded == current, 'The signing runner differs from the retained tests: '
+            + ', '.join(differences(recorded, current)))
 
 
 def test_inputs(receipt, pr_id, test_id, version):
@@ -107,20 +124,7 @@ def verify_binding(proof, source, run_id, identity):
             and all(origin['artifactID'] > 0 and origin['runID'] == inputs['runID'] and SHA.fullmatch(origin['sha256'])
                     for origin in (proof['origin'], proof['inputOrigin'])),
             'Original tests differ from the sealed candidate')
-    tested = inputs
-    if 'carryOver' in proof:
-        from internal_test_carryover import verify_delta
-        retained = proof['carryOver']
-        tested = retained['producerInputs']
-        require(tested == dict(inputs, **{key: tested[key] for key in ('sourceSHA', 'prRunID', 'checkoutSHA', 'treeSHA')})
-                and retained['comparison'] == verify_delta(tested, inputs),
-                'Sealed Release test comparison differs')
-    if 'selection' in proof['suite']:
-        from internal_test_selection import verify_selected
-        require('carryOver' not in proof, 'Selected tests require the exact verified tree')
-        verify_selected(proof['suite'], tested)
-    else:
-        verify_suite(proof['suite'], tested['sourceSHA'])
+    verify_suite(proof['suite'], inputs['sourceSHA'])
 
 
 def completed(job, names):
@@ -152,45 +156,52 @@ def bind(expected, source, run_id):
     files, inputs = acquire(run, tester, 'internal-test-inputs', {'internal-test-inputs.json'})
     original = files['internal-test-inputs.json']
     require(original['sourceSHA'] == head, 'Release test source does not match the run')
-    extra = {}
-    if head != expected['sourceSHA']:
-        from internal_test_carryover import carry_over
-        extra['carryOver'] = carry_over(original, expected)
-    else:
-        require(original == expected, 'Original Release test inputs differ')
+    require(original == expected, 'Original Release test inputs differ: ' + ', '.join(differences(original, expected)))
     files, origin = acquire(run, tester, TESTS_RESULT, {'suite.json'})
-    if 'selection' in files['suite.json']:
-        from internal_test_selection import verify_selected
-        require(not extra, 'Selected tests cannot cross another source change')
-        verify_selected(files['suite.json'], original, authenticate=True)
-    else:
-        verify_suite(files['suite.json'], head)
+    verify_suite(files['suite.json'], head)
     return {'schema': SCHEMA, 'sourceSHA': source, 'runID': run_id, 'inputs': expected,
-            'inputOrigin': dict(inputs, runID=test_id), 'origin': dict(origin, runID=test_id), 'suite': files['suite.json'], **extra}
+            'inputOrigin': dict(inputs, runID=test_id), 'origin': dict(origin, runID=test_id), 'suite': files['suite.json']}
 
 
-def sealed_tests(run, jobs, identity):
-    source, run_id = run['head_sha'], run['id']
+def binding_gate(jobs, run_id, source):
+    """The gate job that verified the retained tests of an image run, which then ran none itself."""
     skipped(jobs, 'release-tests')
     gate = job_named(jobs, 'release-gate', run_id, source, ('macrunner',))
     completed(gate, ('Bind exact PR source checks', 'Verify the original internal Release test run against the merged PR',
                      'Retain the verified internal Release test binding'))
+    return gate
+
+
+def recorded_tests(run, jobs, identity):
+    """The verified tests an image run bound at its gate, checked against that run and the product it signed."""
+    source, run_id = run['head_sha'], run['id']
+    gate = binding_gate(jobs, run_id, source)
     files, origin = acquire(run, gate, PROOF, {'internal-tests.json'})
     proof = files['internal-tests.json']
-    require(origin['sha256'] == os.environ['INTERNAL_TEST_PROOF'] and run['head_branch'] == BASE
-            and proof['inputs']['runID'] == int(os.environ['INTERNAL_TEST_RUN'])
-            and proof['inputs']['prRunID'] == int(os.environ['INTERNAL_PR_RUN']),
-            'Candidate test binding differs from the release gate')
+    require(run['head_branch'] == BASE, 'Retained tests belong to another branch')
     verify_binding(proof, source, run_id, identity)
     return dict(proof, binding=origin)
 
 
+def sealed_tests(run, jobs, identity):
+    tests = recorded_tests(run, jobs, identity)
+    require(tests['binding']['sha256'] == os.environ['INTERNAL_TEST_PROOF']
+            and tests['inputs']['runID'] == int(os.environ['INTERNAL_TEST_RUN'])
+            and tests['inputs']['prRunID'] == int(os.environ['INTERNAL_PR_RUN']),
+            'Candidate test binding differs from the release gate')
+    return tests
+
+
 def main():
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument('action', choices=('record', 'bind'))
+    parser.add_argument('action', choices=('record', 'bind', 'toolchain'))
     parser.add_argument('--source', type=Path)
-    parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--output', type=Path)
     args = parser.parse_args()
+    if args.action == 'toolchain':
+        verify_toolchain(json.loads(args.source.read_bytes()))
+        return
+    require(args.output is not None, 'An output file is required')
     producing = args.action == 'record'
     source, run_id = os.environ['GITHUB_SHA'], int(os.environ['GITHUB_RUN_ID'])
     require(os.environ['GITHUB_REPOSITORY'] == REPOSITORY and os.environ['GITHUB_RUN_ATTEMPT'] == '1'
@@ -210,9 +221,6 @@ def main():
                 and os.environ['GITHUB_REF_NAME'] == BASE, 'Verified PR composition differs')
         receipt = verified['originalReceipt']
     expected = test_inputs(receipt, pr_id, test_id, inputs['version'])
-    if producing and inputs.get('internal_test_baseline_id'):
-        from internal_test_selection import prepare
-        write(args.output.with_name('internal-test-plan.json'), prepare(expected, inputs['internal_test_baseline_id']))
     write(args.output, expected if producing else bind(expected, source, run_id))
 
 

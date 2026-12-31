@@ -71,19 +71,30 @@ public enum FrameObservationStoreV1 {
         return receipt
     }
 
+    /// The stored receipt an audit names, still about exactly this image; nil for an audit from before receipts.
+    @discardableResult
+    public static func requireObservation(of audit: FrameAudit, dataRoot: URL) throws -> FrameObservationReceiptV1? {
+        guard let observation = audit.checks[auditKey] else { return nil }
+        let receipt = try require(observation.observed, sourceSHA256: audit.renderSha256, dataRoot: dataRoot)
+        guard observation.expected == receipt.sourceSHA256,
+              observation.note == receipt.transmittedImageSHA256 else {
+            throw GateBlocked("The frame observation no longer matches its review.")
+        }
+        return receipt
+    }
+
+    static func artifactPaths(_ id: String) -> [String] {
+        ["frames/observations/" + id + ".json", "frames/observations/" + id + ".image"]
+    }
+
     public static func requireStyleAudit(_ audit: FrameAudit, style: ResolvedProductionStyleV1, dataRoot: URL, requireAcceptedFindings: Bool = true) throws {
         let frameCriteria = style.criteria.filter { $0.scope == .frame && $0.evidenceKind == .image }
         let allowed = Set(frameCriteria.map(\.auditKey) + [auditKey])
         guard audit.checks.keys.filter({ $0.hasPrefix("style.") }).allSatisfy(allowed.contains) else {
             throw GateBlocked("A still cannot verify temporal or audio criteria. Record those findings against the corresponding media.")
         }
-        guard let observation = audit.checks[auditKey] else {
+        guard try requireObservation(of: audit, dataRoot: dataRoot) != nil else {
             throw GateBlocked("The frame's style review has no image observation receipt.")
-        }
-        let receipt = try require(observation.observed, sourceSHA256: audit.renderSha256, dataRoot: dataRoot)
-        guard observation.expected == receipt.sourceSHA256,
-              observation.note == receipt.transmittedImageSHA256 else {
-            throw GateBlocked("The frame observation no longer matches its review.")
         }
         for criterion in frameCriteria {
             guard let check = audit.checks[criterion.auditKey], check.expected == criterion.expected else {

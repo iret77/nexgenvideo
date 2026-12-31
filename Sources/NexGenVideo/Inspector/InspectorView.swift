@@ -24,6 +24,8 @@ struct InspectorView: View {
     @State private var entityEditTarget: String?
     @State private var entityEditName = ""
     @State private var entityEditPrompt = ""
+    @State private var entityEditRefusal: String?
+    @State private var contextualPromptRefusal: String?
     @State private var transformExpanded = true
     @State var lutMutationID: UUID?
     @State var lutLoadError: String?
@@ -244,11 +246,7 @@ struct InspectorView: View {
                 }
                 if !shot.description.isEmpty {
                     metadataSection(title: "Description") {
-                        Text(shot.description)
-                            .interfaceFont(size: AppTheme.Typography.ui)
-                            .foregroundStyle(AppTheme.Text.secondaryColor)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
+                        PromptTextBlock(text: shot.description, subject: shot.id)
                     }
                 }
                 ledgerSection(for: .shot(shot.id))
@@ -375,9 +373,10 @@ struct InspectorView: View {
                     .buttonStyle(.capsule(.prominent, size: .regular))
                     .keyboardShortcut(.defaultAction)
                     .disabled(editor.agentService.isStreaming || editor.agentService.isComposerBlocked)
-                    .agentWorkOrderControl()
+                    .agentWorkOrderControl(refusal: entityEditRefusal)
             }
         }
+        .onAppear { entityEditRefusal = nil }
         .padding(AppTheme.Spacing.mdLg)
         .frame(width: AppTheme.ComponentSize.inspectorPopoverWidth)
     }
@@ -396,7 +395,8 @@ struct InspectorView: View {
                 }
             } else {
                 changes.append("\(field) → \u{201C}\(trimmed)\u{201D}")
-                shown.append(.init(label: label, values: [trimmed]))
+                // The user's own words: shown as typed, never reworded.
+                shown.append(.init(label: label, values: [], userText: trimmed))
             }
         }
         diff("name", label: "Name", new: entityEditName, old: entity.name, clearable: false)
@@ -409,6 +409,7 @@ struct InspectorView: View {
                 + ". Apply it through the bible tooling (keep schema + sheets consistent) and confirm the diff.",
             selections: [.init(label: kind.capitalized, values: [entity.name])] + shown
         ))
+        entityEditRefusal = accepted ? nil : editor.agentService.refusalOfLastOrder
         if accepted { entityEditTarget = nil }
         editor.agentPanelVisible = true
     }
@@ -432,6 +433,7 @@ struct InspectorView: View {
                     .textFieldStyle(.roundedBorder)
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .onSubmit(sendContextualPrompt)
+                    .onChange(of: contextualPromptDraft) { contextualPromptRefusal = nil }
                 Button {
                     sendContextualPrompt()
                 } label: {
@@ -442,7 +444,7 @@ struct InspectorView: View {
                 .disabled(contextualPromptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     || editor.agentService.isStreaming || editor.agentService.isComposerBlocked
                     || editor.selectedObjectRevisionTask == nil)
-                .agentWorkOrderControl()
+                .agentWorkOrderControl(refusal: contextualPromptRefusal)
             }
         }
     }
@@ -452,6 +454,7 @@ struct InspectorView: View {
         guard !text.isEmpty else { return }
         guard let task = editor.selectedObjectRevisionTask else { return }
         let accepted = editor.agentService.sendWorkOrder(task, direction: text, mentions: [])
+        contextualPromptRefusal = accepted ? nil : editor.agentService.refusalOfLastOrder
         if accepted { contextualPromptDraft = "" }
         editor.agentPanelVisible = true
     }
@@ -1220,8 +1223,11 @@ struct InspectorView: View {
             .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.semibold)
             .foregroundStyle(AppTheme.Text.primaryColor)
             .textSelection(.enabled)
+            .lineLimit(3)
+            .truncationMode(.middle)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .help(name)
     }
 
     // MARK: - Helpers

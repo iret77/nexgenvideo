@@ -48,6 +48,18 @@ struct AspectTests {
         #expect(Aspect.order("1:1", brief: "16:9", offered: []) == .refused("The shot orders 1:1; the Brief asks for 16:9."))
     }
 
+    @Test("A pixel size typed in the Brief may be rounded, a typed ratio may not")
+    func roundedBriefSize() {
+        func order(_ typed: String, requested: String? = nil, offered: [String] = ["16:9", "4:3", "3:4"]) -> Aspect.Order {
+            Aspect.order(requested, brief: Aspect.parseFreeform(typed) ?? "", typed: typed, offered: offered)
+        }
+        #expect(order("1104x832") == .ratio("4:3"))
+        #expect(order("1104x832", requested: "4:3") == .ratio("4:3"))
+        #expect(order("1104x832", offered: ["1.31:1", "4:3"]) == .ratio("4:3"))
+        #expect(order("69:52") == .refused("The Brief asks for 69:52; the chosen model makes 16:9, 4:3, 3:4."))
+        #expect(order("1000x800") == .refused("The Brief asks for 5:4; the chosen model makes 16:9, 4:3, 3:4."))
+    }
+
     @Test("Ratios agree exactly, only a pixel size may be rounded")
     func ratiosAgreeExactly() {
         #expect(Aspect.order(nil, brief: "3:5", offered: ["16:9", "9:16"])

@@ -232,7 +232,7 @@ struct ModelsPane: View {
                     SettingsCard {
                         SettingsRow(title: emptyStateText(hasSetups: !state.setups.isEmpty)) {
                             if !isSearching {
-                                Button("Open Providers", action: openProviders)
+                                Button("Open Providers", systemImage: "arrow.right", action: openProviders)
                             }
                         }
                     }

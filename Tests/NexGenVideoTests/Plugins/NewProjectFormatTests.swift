@@ -108,6 +108,18 @@ struct NewProjectFormatTests {
         #expect(choices == [.generic])
     }
 
+    @Test func catalogPacksFollowTheirNamesLikeTheGallery() throws {
+        let catalog = try PluginCatalogService.decode(Data("""
+        {"schema":"plugins/v2","plugins":[
+        {"id":"a-pack","displayName":"Trailer","tagline":"Cut a trailer","benefit":"","version":"1.0.0","projectSchema":"a-pack/1.0.0",
+        "minAppVersion":"0.7.0","engineContract":\(EngineContract.current),"url":"https://example.com/a.zip","sha256":"abc"},
+        {"id":"b-pack","displayName":"documentary","tagline":"Plan interviews","benefit":"Finds the story","version":"1.0.0","projectSchema":"b-pack/1.0.0",
+        "minAppVersion":"0.7.0","engineContract":\(EngineContract.current),"url":"https://example.com/b.zip","sha256":"abc"}]}
+        """.utf8)).plugins
+        #expect(catalog.map { $0.benefit } == [nil, "Finds the story"])
+        #expect(NewProjectFormat.options(loaded: [], catalog: catalog, appVersion: "0.8.0").map { $0.id } == [nil, "b-pack", "a-pack"])
+    }
+
     @Test func offlineKeepsLoadedPacksAndOffersTheLocalInstall() {
         let loaded = InstalledPack(MusicvideoPack())
         #expect(NewProjectFormat.options(loaded: [loaded], catalog: [], appVersion: "0.8.0") == [.generic, .loaded(loaded)])

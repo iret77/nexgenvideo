@@ -84,7 +84,7 @@ struct PlanSketch {
                            provenance: .init(kindID: "generated", recordedAt: "fixture"), allowedUseIDs: ["identity"]))
     }
 
-    func report() throws -> SanityReport {
+    func report(longTakesApart: Bool = false) throws -> SanityReport {
         let timebase = RationalTimebaseV1(ticksPerSecond: 24, fpsNumerator: 24)
         func reference(_ id: String, _ path: String) -> CanonicalArtifactReferenceV1 {
             .init(id: id, role: "core.fixture", path: path, sha256: String(repeating: "0", count: 64))
@@ -149,8 +149,8 @@ struct PlanSketch {
             projectMode: (briefMode ?? mode).rawValue, conceptType: .performance, visualMedium: medium, visualMediumNotes: "Hand-drawn lines", figures: .artistOnly,
             lyricsIntegration: .ignored)
         return try ProductionPlanAuditV1.run(projection: plan, timing: timing, profileIDs: profiles, routes: .init(routesByShotID: routes),
-            facts: ProductionPlanFactsV1(brief: brief, bible: bible, shows: shows, ends: ends, songSections: song, perceivedBPM: bpm, pattern: pattern,
-                                         references: references))
+            renderability: .init(), facts: ProductionPlanFactsV1(brief: brief, bible: bible, shows: shows, ends: ends, songSections: song, perceivedBPM: bpm, pattern: pattern,
+                                         references: references), longTakesApart: longTakesApart)
     }
 
     private func executionShot(_ index: Int, _ shot: Shot) -> ExecutionShotV1 {
@@ -387,15 +387,37 @@ struct ProductionPlanChecksV1Tests {
         #expect(try plan.report().findings.contains { $0.code == SanityFindingCodeV1.visualRedundancy.rawValue })
     }
 
-    @Test("a deliberately long take is named, but never an error")
+    @Test("a deliberately long take is named once, but never an error")
     func deliberatelyLongTake() throws {
         var plan = try PlanSketch()
-        plan.shots[1].seconds = 18
-        plan.shots[1].beats = 6
+        plan.shots[1].seconds = 30
+        plan.shots[1].beats = 1
+        let undeclared = try plan.report().findings.map(\.code)
+        #expect(undeclared.contains(SanityFindingCodeV1.pacingDrift.rawValue)
+            && undeclared.contains(SanityFindingCodeV1.shotPacingImplausible.rawValue))
         plan.shots[1].risks = [RenderabilityRisk.longTake.rawValue]
         plan.shots[1].rescue = "Cut to the hands"
-        #expect(try plan.report().findings.map(\.code) == [SanityFindingCodeV1.shotOverTempoCap.rawValue])
-        #expect(try plan.report().errors.isEmpty)
+        let apart = try plan.report(longTakesApart: true)
+        #expect(apart.findings.map(\.code) == [SanityFindingCodeV1.shotOverTempoCap.rawValue])
+        #expect(apart.errors.isEmpty)
+    }
+
+    @Test("a stored report keeps the pace findings it was approved with")
+    func storedPaceFindings() throws {
+        var plan = try PlanSketch()
+        plan.shots[1].seconds = 30
+        plan.shots[1].risks = [RenderabilityRisk.longTake.rawValue]
+        plan.shots[1].rescue = "Cut to the hands"
+        let earlier = try plan.report().findings, apart = try plan.report(longTakesApart: true).findings
+        #expect(earlier.contains { $0.code == SanityFindingCodeV1.pacingDrift.rawValue } && earlier != apart)
+        func accepts(_ stored: [Finding], _ revision: ProductionKnowledgeRevisionV1) throws -> Bool {
+            try ProductionPlanAuditV1.accepts(stored, revision: revision) { try plan.report(longTakesApart: $0).findings }
+        }
+        #expect(try accepts(earlier, .v3_6_0))
+        #expect(try !accepts(apart, .v3_6_0))
+        #expect(try accepts(earlier, .v3_8_2))
+        #expect(try accepts(apart, .v3_8_2))
+        #expect(try !accepts([], .v3_8_2))
     }
 
     @Test("imported footage is not judged like a generated shot")
