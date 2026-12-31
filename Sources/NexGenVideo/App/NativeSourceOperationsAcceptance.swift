@@ -130,11 +130,14 @@ enum NativeSourceOperationsAcceptance {
             let silence = synchronized.tracks[3].clips[0]
             try await select(reference, and: silence, editor: editor, window: window, driver: driver)
             try await menu(["Synchronize", "Audio"], clip: silence, editor: editor, window: window, driver: driver)
-            try await driver.wait("silent source synchronization refusal", seconds: 45) {
-                editor.mediaPanelToast?.message == "Audio contains no usable non-silent anchors."
+            let expectedRefusal = "Audio contains no usable non-silent anchors. No move was applied."
+            try await driver.wait("silent source synchronization result", seconds: 45) {
+                editor.mediaPanelToast.map { !$0.message.hasPrefix("Synchronized by audio") } == true
             }
-            guard editor.timeline == synchronized, let refusal = editor.mediaPanelToast?.message,
-                  refusal == "Audio contains no usable non-silent anchors." else { throw GateBlocked("Silent audio was falsely synchronized.") }
+            let refusal = editor.mediaPanelToast?.message ?? ""
+            try driver.record("silent source synchronization result", fields: ["message": refusal])
+            guard refusal == expectedRefusal else { throw GateBlocked("Silent audio was not refused as silent: " + refusal) }
+            guard editor.timeline == synchronized else { throw GateBlocked("Silent audio was falsely synchronized.") }
             try driver.capture("sync-refused", target: window)
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
             try await driver.wait("native source-operation save", seconds: 30) { !document.isDocumentEdited }

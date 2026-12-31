@@ -25,7 +25,7 @@ class SourceOperationsEvidenceTests(unittest.TestCase):
         (package / "project.json").write_text(json.dumps(saved))
         row = {"event": "source-operations", "scale": 1.5, "effectiveScale": 1.5,
                "directory": directory.name, "project": package.name, "viewport": [960, 640],
-               "refusal": "Audio contains no usable non-silent anchors.", "typographyBaseSize": 13, "renderedFontSize": 19.5}
+               "refusal": "Audio contains no usable non-silent anchors. No move was applied.", "typographyBaseSize": 13, "renderedFontSize": 19.5}
         entries = [{"id": name, "duration": 8, "source": {"project": {"relativePath": "media/" + name + ".mov"}}}
                    for name in ("original", "replacement", "short", "reference", "recorder", "silence")]
         (directory / "before-media.json").write_text(json.dumps({"entries": entries}))

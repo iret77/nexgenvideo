@@ -96,8 +96,7 @@ enum TimelineEditingOwnerAcceptance {
             try await key(9, "v", window: window, driver: driver)
             try await undo(initial, editor: editor, window: window, driver: driver)
             for edge in ["left", "right"] {
-                let rect = view.geometry.clipRect(for: initial.tracks[0].clips[0], trackIndex: 0)
-                let from = NSPoint(x: edge == "left" ? rect.minX + 1 : rect.maxX - 1, y: rect.midY)
+                let from = trimHandle(edge == "left" ? .left : .right, of: initial.tracks[0].clips[0], view: view)
                 let to = point(frame: edge == "left" ? 45 : 75, row: 0, view: view)
                 try await gesture(from: from, to: to, view: view, window: window, driver: driver, label: "trim-" + edge)
                 try await driver.wait("native linked " + edge + " trim") { editor.clipFor(id: "a")?.durationFrames == 45 && editor.clipFor(id: "a-audio")?.durationFrames == 45 }
@@ -113,8 +112,7 @@ enum TimelineEditingOwnerAcceptance {
             let unlocked = editor.timeline
             guard !unlocked.tracks[2].syncLocked else { throw GateBlocked("The actual Sync Lock control did not change the intended track.") }
             try await revealRow(0, view: view, window: window, driver: driver)
-            let rippleRect = view.geometry.clipRect(for: unlocked.tracks[0].clips[0], trackIndex: 0)
-            try await gesture(from: NSPoint(x: rippleRect.maxX - 1, y: rippleRect.midY), to: point(frame: 75, row: 0, view: view),
+            try await gesture(from: trimHandle(.right, of: unlocked.tracks[0].clips[0], view: view), to: point(frame: 75, row: 0, view: view),
                 modifiers: .shift, view: view, window: window, driver: driver, label: "ripple-trim-right")
             try await driver.wait("native ripple trim moves linked following edits") { editor.clipFor(id: "a")?.durationFrames == 45 && editor.clipFor(id: "b")?.startFrame == 135 }
             try snapshot("ripple-trim", editor: editor, directory: directory); try driver.capture("ripple-trim", target: window)
@@ -182,9 +180,20 @@ enum TimelineEditingOwnerAcceptance {
             y: view.geometry.trackY(at: row) + view.geometry.trackHeight(at: row) / 2)
     }
 
+    /// The fade knee covers the upper part of both clip edges; the trim handle is free below it.
+    /// Just below it, because the lane's lower edge can be scrolled out of a small timeline.
+    private static func trimHandle(_ edge: FadeEdge, of clip: Clip, view: TimelineView) -> NSPoint {
+        let rect = view.geometry.clipRect(for: clip, trackIndex: 0)
+        let knee = view.geometry.fadeKneeRect(clip: clip, edge: edge, in: rect)
+        return NSPoint(x: edge == .left ? rect.minX + 1 : rect.maxX - 1, y: knee.maxY + 3)
+    }
+
     private static func exposed(_ point: NSPoint, view: NSView, window: NSWindow) throws {
+        let covering = window.contentView.flatMap { $0.hitTest(view.convert(point, to: $0.superview)) }
         guard window.isKeyWindow, view.window === window, !view.isHiddenOrHasHiddenAncestor, view.visibleRect.contains(point),
-              let root = window.contentView, let hit = root.hitTest(view.convert(point, to: root.superview)), hit === view || hit.isDescendant(of: view) else { throw GateBlocked("The native timeline target is clipped or covered.") }
+              let hit = covering, hit === view || hit.isDescendant(of: view) else {
+            throw GateBlocked("The native timeline target is clipped or covered: point \(point), visible \(view.visibleRect), key \(window.isKeyWindow), hit \(covering.map { String(describing: type(of: $0)) } ?? "nothing").")
+        }
     }
 
     private static func post(_ type: NSEvent.EventType, point: NSPoint, modifiers: NSEvent.ModifierFlags = [], window: NSWindow) throws {

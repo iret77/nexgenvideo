@@ -99,11 +99,33 @@ enum ProductionSanityOwnerAcceptance {
         try await driver.fill("agent.composer.input", value: direction, in: window)
         try driver.visible(["agent.composer.input", "agent.task.run"], in: window)
         try driver.capture("scoped-sanity-correction", target: window)
+        let service = editor.agentService, prior = Set(service.messages.map(\.id))
         try await driver.click("agent.task.run", in: window)
-        try await driver.wait("actual scoped plan correction", seconds: 45) {
-            !editor.agentService.isStreaming && runtime.completedCalls == 1
+        func sent() -> Bool { service.messages.contains { !prior.contains($0.id) && $0.userPresentation?.typedText == direction } }
+        func correctionState() -> [String: Any] {
+            var state: [String: Any] = ["sent": sent(), "streaming": service.isStreaming, "completedCalls": runtime.completedCalls]
+            state["toolFailure"] = runtime.failure
+            state["streamError"] = service.streamError?.localizedDescription
+            state["orderRefusal"] = service.workOrderRefusal
+            state["nextPhase"] = editor.projectState?.nextPhaseName
+            state["runningPhase"] = editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root)
+            state["activityVisible"] = editor.productionActivityVisible
+            state["stagedTask"] = service.pendingFunction?.title
+            state["draftKept"] = service.draft == direction
+            state["runEnabled"] = driver.state("agent.task.run", in: window) == true
+            state["lastRole"] = service.messages.last?.role.rawValue
+            return state
         }
-        guard editor.agentService.streamError == nil else { throw GateBlocked(editor.agentService.streamError?.localizedDescription ?? "The native correction failed.") }
+        do {
+            try await driver.wait("scoped revision order sent") { sent() }
+            try await driver.wait("actual scoped plan correction", seconds: 45) { !service.isStreaming }
+            guard runtime.completedCalls == 1, service.streamError == nil else { throw GateBlocked("The native correction failed.") }
+        } catch {
+            let state = correctionState()
+            try? driver.observe("scoped plan correction failed", fields: state)
+            try? driver.capture("scoped-sanity-correction-failed", target: window)
+            throw GateBlocked(error.localizedDescription + " " + String(describing: state))
+        }
         if editor.productionActivityVisible { try await driver.click("production.ai", in: window) }
         try await driver.wait("AI activity closed") { !editor.productionActivityVisible }
         let corrected = try await projection(root)
