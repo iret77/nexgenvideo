@@ -45,8 +45,8 @@ class MediaLibraryEvidenceTests(unittest.TestCase):
                 + [{"kind": "file-panel-cancel"}]
                 + [{"kind": "keyboard", "characters": key} for key in ("z", "Z", "s")]
         }
-        organization_images = ["media-organization-150-" + name + ".png" for name in
-            ("proposal", "selected-change", "applied-undo-redo", "stale-proposal")]
+        organization_images = [f"media-organization-150-{index}-{name}.png" for index, name in
+            enumerate(("proposal", "selected-change", "applied-undo-redo", "stale-proposal"))]
         for image in organization_images:
             (self.output / image).write_bytes(b"\x89PNG\r\n\x1a\n" + b"image" * 250)
         self.row["screenshots"] += organization_images
