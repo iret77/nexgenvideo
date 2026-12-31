@@ -11,7 +11,7 @@ enum FixtureVideo {
 
     static func write(scenes: [Scene], fps: Int32 = 5, size: Int = 320, transform: CGAffineTransform = .identity,
                       presentation: (timescale: Int32, ticks: [Int64], end: Int64)? = nil,
-                      fileType: AVFileType = .mp4) async throws -> URL {
+                      fileType: AVFileType = .mp4, standardDefinitionColor: Bool = false) async throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("fixture-\(UUID().uuidString).\(fileType == .mov ? "mov" : "mp4")")
         let writer = try AVAssetWriter(outputURL: url, fileType: fileType)
@@ -21,9 +21,9 @@ enum FixtureVideo {
             AVVideoWidthKey: size,
             AVVideoHeightKey: size,
             AVVideoColorPropertiesKey: [
-                AVVideoColorPrimariesKey: AVVideoColorPrimaries_ITU_R_709_2,
+                AVVideoColorPrimariesKey: standardDefinitionColor ? AVVideoColorPrimaries_SMPTE_C : AVVideoColorPrimaries_ITU_R_709_2,
                 AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
-                AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
+                AVVideoYCbCrMatrixKey: standardDefinitionColor ? AVVideoYCbCrMatrix_ITU_R_601_4 : AVVideoYCbCrMatrix_ITU_R_709_2,
             ],
         ]
         if presentation != nil { settings[AVVideoCompressionPropertiesKey] = [AVVideoAllowFrameReorderingKey: false] }
