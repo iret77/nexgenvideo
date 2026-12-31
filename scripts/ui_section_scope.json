@@ -25,6 +25,7 @@
     },
     {
       "paths": [
+        "Sources/NexGenVideo/Compositing/CustomVideoCompositor.swift",
         "Sources/NexGenVideo/Compositing/FrameRenderer.swift",
         "Sources/NexGenVideo/Compositing/SourceColorConformer.swift"
       ],
