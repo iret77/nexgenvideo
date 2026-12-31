@@ -1,7 +1,7 @@
 {
   "schema": "nexgenvideo/ui-section-scope/1",
   "from": "869a97b64dd66773f824b0e856922495317134425d2084dee7a6484aa3720a06",
-  "to": "87da14ee520c09456ba44daefb8716cbf64596d12f2839ea420151de101fb610",
+  "to": "1b9ce52d5a662bc155d69306d467353a850789f06e74b753e8e6aeaff51bc5f6",
   "scopes": [
     {
       "paths": [
@@ -13,6 +13,14 @@
         "Sources/NexGenVideo/Resources/Changelog/changelog.json"
       ],
       "sections": []
+    },
+    {
+      "paths": [
+        "Sources/NexGenVideo/Agent/Panel/AgentDialogCard.swift"
+      ],
+      "sections": [
+        "filmreview.cover-100"
+      ]
     }
   ]
 }
