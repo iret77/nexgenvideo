@@ -199,11 +199,20 @@ enum TimelineEditingOwnerAcceptance {
         try exposed(from, view: view, window: window); try exposed(to, view: view, window: window)
         let first = view.convert(from, to: nil), last = view.convert(to, to: nil)
         if hover {
-            // Only the system pointer reaches the tracking area.
+            // Only the system pointer reaches the tracking area, and a pointer travels: one jump from outside may only enter it.
             guard let screen = NSScreen.screens.first else { throw GateBlocked("The native screen is unavailable.") }
-            let global = window.convertPoint(toScreen: first)
-            try await ProductionNativeReadingAcceptance.movePointer(to: CGPoint(x: global.x, y: screen.frame.maxY - global.y),
-                window: window, driver: driver)
+            var previews: [Int] = []
+            for offset in [-9, -6, -3, 0] {
+                let stop = NSPoint(x: from.x + Double(offset) * view.geometry.pixelsPerFrame, y: from.y)
+                try exposed(stop, view: view, window: window)
+                let global = window.convertPoint(toScreen: view.convert(stop, to: nil))
+                try await ProductionNativeReadingAcceptance.movePointer(to: CGPoint(x: global.x, y: screen.frame.maxY - global.y),
+                    window: window, driver: driver)
+                try await Task.sleep(for: .milliseconds(30))
+                previews.append(view.inputController.razorPreviewFrame ?? -1)
+            }
+            try driver.record("timeline-razor-hover", fields: ["previews": previews, "trackingAreas": view.trackingAreas.map { String(describing: $0) },
+                "visible": [view.visibleRect.minX, view.visibleRect.minY, view.visibleRect.width, view.visibleRect.height]])
             try await driver.wait("actual Razor hover at frame 60") { view.inputController.razorPreviewFrame == 60 }
         }
         var released = false

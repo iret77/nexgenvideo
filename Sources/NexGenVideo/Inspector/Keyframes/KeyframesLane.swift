@@ -121,9 +121,11 @@ struct KeyframesLaneRow: View {
                             width: AppTheme.Timeline.keyframeHitTolerance * 2,
                             height: AppTheme.Timeline.keyframeRowHeight
                         )
-                        .position(x: x, y: AppTheme.Timeline.keyframeRowHeight / 2)
+                        .contentShape(Rectangle())
                         .reviewAcceptanceProbe("editing.keyframe." + target.identifier + "." + String(kf))
                         .contextMenu { contextMenu(for: kf) }
+                        // Last, because a positioned view fills the whole lane.
+                        .position(x: x, y: AppTheme.Timeline.keyframeRowHeight / 2)
                 }
             }
             .contentShape(Rectangle())

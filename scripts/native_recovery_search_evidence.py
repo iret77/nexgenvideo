@@ -48,7 +48,8 @@ def search_overlap(value, directory, interactions):
     if any(json.loads((package / "ngv.json").read_text())["id"] != identity
            for package, identity in ((original, value["originalID"]), (copied, value["copyID"]))):
         return False
-    if (original / "project.json").read_bytes() != (copied / "project.json").read_bytes():
+    # The product encodes JSON without a fixed key order; the timeline itself must be identical.
+    if json.loads((original / "project.json").read_text()) != json.loads((copied / "project.json").read_text()):
         return False
     source = json.loads((original / "media.json").read_text())["entries"]
     target = json.loads((copied / "media.json").read_text())["entries"]

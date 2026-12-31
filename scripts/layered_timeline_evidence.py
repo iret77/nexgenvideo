@@ -182,8 +182,8 @@ def layered_timeline_evidence(rows, output, scale):
             or len(decode_action['filmHashBeforeResize']) != 64 or decode_action['trackHeightBefore'] != 50
             or decode_action['trackHeightAfter'] != row['height']):
             return False, []
-        labels = ['file-selected'] * 5 + ['import-candidates', 'title-one', 'title-two', 'track-reordered', 'track-removed', 'hidden-lottie',
-                  'track-flags-height', 'reopened-flags-height', 'layered-film-preview', 'export-settings', 'save-selected', 'export-verified', 'saved-final']
+        labels = ['file-panel', 'file-selected'] * 5 + ['import-candidates', 'title-one', 'title-two', 'track-reordered', 'track-removed', 'hidden-lottie',
+                  'track-flags-height', 'reopened-flags-height', 'layered-film-preview', 'export-settings', 'save-panel', 'save-selected', 'export-verified', 'saved-final']
         images = row['screenshots']
         if len(images) != len(labels) or any(not image.endswith('-' + label + '.png') for image, label in zip(images, labels)):
             return False, []

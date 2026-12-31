@@ -174,6 +174,11 @@ enum NativeSourceOperationsAcceptance {
     }
 
     private static func select(_ first: Clip, and second: Clip, editor: EditorViewModel, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        // A plain click keeps an existing multiple selection, so it is cleared first.
+        if editor.selectedClipIds.count > 1 {
+            try driver.pressKey(53, characters: "\u{1b}", in: window)
+            try await driver.wait("previous clip selection cleared") { editor.selectedClipIds.isEmpty }
+        }
         let (firstView, firstPoint) = try await visibleClip(first, editor: editor, window: window, driver: driver)
         try AppNativeMenuAcceptance.pointer(firstPoint, in: firstView, window: window, driver: driver, label: first.id)
         try await driver.wait("select reference") { editor.selectedClipIds == [first.id] }

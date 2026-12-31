@@ -683,6 +683,38 @@ struct NativeButtonInteractionTests {
         #expect(outcome.1.clean)
     }
 
+    /// The Media workspace keeps its folder list beside the viewer; a list's column has no children of its own.
+    @Test func theFolderListKeepsTheRestOfTheWindowReadable() async throws {
+        let fixture = Fixture()
+        defer { fixture.close() }
+        let editor = EditorViewModel()
+        _ = editor.createFolder(name: "Plates")
+        fixture.window.contentView = NSHostingView(rootView: HStack {
+            MediaFolderTreeView().environment(editor)
+            Button("Undo") {}.buttonStyle(.capsule())
+            ImageViewerButton(control: .fit) {}
+        })
+        fixture.window.contentView?.layoutSubtreeIfNeeded()
+        let outcome = try await NativeAXPeer.withSession { session in
+            let value = try await fixture.ready(using: session)
+            try #require(value.complete, "\(value.failure ?? "")")
+            #expect(value.nodes.contains { $0.role == kAXOutlineRole || $0.role == kAXTableRole })
+            #expect(value.nodes.contains { $0.role == kAXButtonRole && ($0.label ?? $0.title) == ImageViewerControl.fit.title })
+        }
+        #expect(outcome.1.clean)
+    }
+
+    @Test func onlyAnExplicitAnswerProvesThatAnElementHasNoChildren() {
+        let unsupported = AXError.attributeUnsupported.rawValue, noValue = AXError.noValue.rawValue
+        #expect(Query.childless(role: kAXColumnRole, status: noValue))
+        #expect(Query.childless(role: kAXButtonRole, status: noValue))
+        #expect(Query.childless(role: kAXGroupRole, status: unsupported))
+        #expect(!Query.childless(role: kAXGroupRole, status: noValue))
+        #expect(!Query.childless(role: kAXColumnRole, status: AXError.cannotComplete.rawValue))
+        #expect(!Query.childless(role: kAXButtonRole, status: nil))
+        #expect(!Query.childless(role: nil, status: unsupported))
+    }
+
     @Test func malformedOrAmbiguousWindowAttributeListsAreRejected() {
         let valid = [kAXRoleAttribute, kAXChildrenAttribute]
         #expect(Query.validatedWindowAttributes(valid) == valid)

@@ -1,4 +1,5 @@
 """Validate native browser actions, exact source ranges and saved package bytes."""
+from collections import Counter
 import hashlib
 import json
 import math
@@ -16,6 +17,8 @@ FLAGS = {
 CAPTURES = {"range-selection", "filtered-selection", "filtered-sorted-shift", "marquee-selection", "large-thumbnails",
             "group-folder-drop", "moment-source", "spoken-source", "segment-timeline",
             "search-before-save-as", "search-copy-old-complete-current-busy", "search-copy-current-results", "search-copy-reopened"}
+# The shared driver pictures every native file dialog before and after its selection: import, Save As, reopen of the copy.
+DIALOG_CAPTURES = {"file-panel": 2, "file-selected": 2, "save-panel": 1, "save-selected": 1}
 
 
 def local(root, relative, directory=False):
@@ -53,6 +56,16 @@ def contains(rect, point):
 
 def intersects(a, b):
     return (a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3])
+
+
+def image_labels(images, prefix):
+    labels = Counter()
+    for index, name in enumerate(images):
+        start = prefix + "-" + str(index) + "-"
+        if not name.startswith(start) or not name.endswith(".png"):
+            raise ValueError("Screenshot outside the driver sequence")
+        labels[name[len(start):-len(".png")]] += 1
+    return labels
 
 
 def cache_evidence(directory, sources, caches):
@@ -283,7 +296,7 @@ def validate(row, output, scale):
                     or any(intersects(frame, previous) for previous in frames[:index])):
                     return False
         images = row["screenshots"]
-        if (len(images) != len(CAPTURES) or len(set(images)) != len(CAPTURES) or not all(any(name.endswith("-" + label + ".png") for name in images) for label in CAPTURES)):
+        if image_labels(images, directory.name) != Counter({**dict.fromkeys(CAPTURES, 1), **DIALOG_CAPTURES}):
             return False
         for name in images:
             file = local(output, name)

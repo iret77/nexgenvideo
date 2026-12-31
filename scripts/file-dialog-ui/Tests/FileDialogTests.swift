@@ -429,15 +429,33 @@ final class FileDialogTests: XCTestCase {
                     try require(observed["selected"] == nil && receipt["typed"] == nil, "Unexpected input for Cancel")
                 }
                 try activeTargetWithoutPathEditor("A path editor is open before the file panel action")
-                let windows = try XCTUnwrap(CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                                       kCGNullWindowID) as? [[String: Any]])
-                let targetWindows = windows.filter {
-                    ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid)
-                        && ($0[kCGWindowAlpha as String] as? Double ?? 0) > 0
-                }.compactMap { $0[kCGWindowNumber as String] as? Int }
-                let current = targetWindows.first == panelNumber && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+                func visibleTargets() throws -> [Int] {
+                    try XCTUnwrap(CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                             kCGNullWindowID) as? [[String: Any]]).filter {
+                        ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid)
+                            && ($0[kCGWindowAlpha as String] as? Double ?? 0) > 0
+                    }.compactMap { $0[kCGWindowNumber as String] as? Int }
+                }
+                func inFront(_ windows: [Int]) -> Bool {
+                    windows.first == panelNumber && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+                }
+                let targetWindows = try visibleTargets()
+                let current = inFront(targetWindows)
                 let cancel = url == nil
-                if current { app.typeKey(cancel ? XCUIKeyboardKey.escape.rawValue : XCUIKeyboardKey.return.rawValue, modifierFlags: []) }
+                if current, cancel {
+                    // A panel that has only just opened can ignore Escape; a repeat must never reach the window behind it.
+                    var presses = 0
+                    var nextPress = 0.0
+                    try wait("The file panel did not close on Escape") {
+                        let windows = try visibleTargets()
+                        if !windows.contains(panelNumber) { return true }
+                        guard presses < 4, ProcessInfo.processInfo.systemUptime >= nextPress, inFront(windows) else { return false }
+                        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+                        presses += 1
+                        nextPress = ProcessInfo.processInfo.systemUptime + 4
+                        return false
+                    }
+                } else if current { app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: []) }
                 let key = cancel ? "sentEscape" : "sentReturn"
                 let proof: [String: Any] = ["window": panelNumber, "visibleTargetWindows": targetWindows, key: current]
                 try JSONSerialization.data(withJSONObject: proof)

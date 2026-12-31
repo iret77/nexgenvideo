@@ -27,7 +27,8 @@ enum ProductionStoryboardGenerationAcceptance {
                   open.asset == nil else {
                 throw failed("An automatic sketch needs an open moment without a user image.")
             }
-            let bytes = try ProductionPlanningAcceptanceFixture.imageBytes(index: index)
+            // Production Design holds the plain fixture image as the user's own; a generated picture never has its bytes.
+            let bytes = try OwnerFlowData.distinctImage(from: ProductionPlanningAcceptanceFixture.imageBytes(index: index))
             try MusicvideoGenerationHTTP.installCover(endpoint: modelID, output: bytes)
             let compiled = try await object("compile_storyboard_sketch", args: ["shot_id": shot.id,
                 "moment_id": moment.id, "model": modelID, "expected_fingerprint": before.fingerprint],

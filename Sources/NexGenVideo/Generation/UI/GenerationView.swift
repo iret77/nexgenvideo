@@ -662,8 +662,8 @@ struct GenerationView: View {
 
     // MARK: - Body
 
-    private var refGridColumns: [GridItem] {
-        [GridItem(.adaptive(minimum: AppTheme.GenerationPanel.referenceTileWidth), spacing: AppTheme.Spacing.xs)]
+    private func referenceGrid<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
+        PictureGrid(minimum: AppTheme.GenerationPanel.referenceTileWidth, spacing: AppTheme.Spacing.xs, content: content)
     }
 
     private func modelCount(for type: GenerationType) -> Int {
@@ -1364,11 +1364,7 @@ struct GenerationView: View {
                     .foregroundStyle(AppTheme.Text.mutedColor)
             }
 
-            LazyVGrid(
-                columns: refGridColumns,
-                alignment: .leading,
-                spacing: AppTheme.Spacing.xs
-            ) {
+            referenceGrid {
                 ForEach(allRefCardItems, id: \.asset.id) { item in
                     refCard(asset: item.asset, tag: item.tag) {
                         removeRef(item.type, byId: item.asset.id)
@@ -1629,11 +1625,7 @@ struct GenerationView: View {
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
                 .foregroundStyle(AppTheme.Text.tertiaryColor)
 
-            LazyVGrid(
-                columns: refGridColumns,
-                alignment: .leading,
-                spacing: AppTheme.Spacing.xs
-            ) {
+            referenceGrid {
                 ForEach(imageReferences) { asset in
                     refCard(asset: asset) {
                         imageReferences.removeAll { $0.id == asset.id }
@@ -1732,7 +1724,7 @@ struct GenerationView: View {
                 }
             }
             if selectedVideoCapabilities?.supportsReferences == true, imageReferences.count > 1 {
-                LazyVGrid(columns: refGridColumns, alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                referenceGrid {
                     ForEach(Array(imageReferences.dropFirst())) { asset in
                         refCard(asset: asset) { imageReferences.removeAll { $0.id == asset.id } }
                     }

@@ -308,6 +308,9 @@ enum FilmFlowOwnerAcceptance {
                   let root = DataRootResolver.dataRoot(of: home) else { throw failed("The saved project did not reopen.") }
             reopenedWindow.setContentSize(NSSize(width: 960, height: 640)); reopenedWindow.makeKeyAndOrderFront(nil)
             await document.editorViewModel.refreshEngineState()
+            try await driver.wait("reopened project offers its FilmFlow material", seconds: 30) {
+                reopenedWindow.isKeyWindow && FilmFlowImportPresenter.canPresent(editor: document.editorViewModel)
+            }
             let beforeCalls = FilmFlowAcceptanceHTTP.calls().count
             let sheet = try await open(editor: document.editorViewModel, window: reopenedWindow, driver: driver)
             try await openRetained(sheet, driver: driver)
@@ -452,7 +455,8 @@ enum FilmFlowOwnerAcceptance {
             return copied
         }
         private func fileInventory(_ root: URL) throws -> [String: String] {
-            guard let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else {
+            guard let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+                                                                 options: .producesRelativePathURLs) else {
                 throw failed("The evidence directory is missing.")
             }
             var files: [String: String] = [:]
@@ -460,7 +464,8 @@ enum FilmFlowOwnerAcceptance {
                 let properties = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                 guard properties.isSymbolicLink != true else { throw failed("Evidence must not contain symlinks.") }
                 if properties.isRegularFile == true {
-                    files[String(file.path.dropFirst(root.path.count + 1))] = try FileDigest.sha256(of: file)
+                    // Below /var the enumerator answers with /private/var, so the root's own length cannot cut the path.
+                    files[file.relativePath] = try FileDigest.sha256(of: file)
                 }
             }
             return files

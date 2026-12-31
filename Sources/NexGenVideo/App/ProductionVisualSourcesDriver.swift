@@ -1843,7 +1843,9 @@ final class ProductionVisualSourcesDriver {
         try record("adaptive choice", fields: ["id": id, "title": title, "style": segmented ? "segmented" : "menu"])
     }
 
-    func segment(_ id: String, title: String, titles: [String], expected: String? = nil, in target: NSWindow) async throws {
+    /// With `symbols`, the segments show icons, so the titles only name their order from left to right.
+    func segment(_ id: String, title: String, titles: [String], expected: String? = nil, symbols: Bool = false,
+                 in target: NSWindow) async throws {
         try await reveal(id, in: target)
         let settled = try await settle(id, in: target)
         try await refused(settled, id) { try visible([id], in: target) }
@@ -1854,7 +1856,7 @@ final class ProductionVisualSourcesDriver {
         let controls = views(root).compactMap { $0 as? NSSegmentedControl }.filter { control in
             !control.isHiddenOrHasHiddenAncestor && frame.insetBy(dx: -1, dy: -1).contains(control.convert(control.bounds, to: root))
                 && control.segmentCount == titles.count
-                && (0..<control.segmentCount).map { control.label(forSegment: $0) } == titles.map(Optional.some)
+                && (symbols || (0..<control.segmentCount).map { control.label(forSegment: $0) } == titles.map(Optional.some))
         }
         guard controls.count == 1, let control = controls.first, control.isEnabled, control.isEnabled(forSegment: segmentIndex) else {
             throw GateBlocked("The actual segmented control does not match its visible labels: " + id)
@@ -1874,13 +1876,15 @@ final class ProductionVisualSourcesDriver {
             observation["title"] = itemTitle
             observation["accessibilityEnabled"] = enabled
             observed.append(observation)
-            if ObjectIdentifier(element) != ObjectIdentifier(control), [label, itemTitle].contains(title),
+            let named = symbols ? element.accessibilityRole() == .radioButton : [label, itemTitle].contains(title)
+            if ObjectIdentifier(element) != ObjectIdentifier(control), named,
                screenFrame.width > 0 && screenFrame.height > 0 && enabled,
                let candidate = geometry.frame, !matches.contains(candidate) { matches.append(candidate) }
             pending += (element.accessibilityChildren() ?? []).compactMap { $0 as? any NSAccessibilityProtocol }
         }
         interactions.append(["kind": "segment-accessibility", "id": id, "item": title, "elements": observed])
         try persist()
+        if symbols { matches = matches.count == titles.count ? [matches.sorted { $0.minX < $1.minX }[segmentIndex]] : [] }
         guard matches.count == 1, let selected = matches.first else {
             throw GateBlocked("The actual segment has no unique visible accessibility frame: " + title)
         }

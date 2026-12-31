@@ -140,7 +140,7 @@ enum TextCaptionAcceptance {
                 "restoredExactTimeline": afterSize != beforeSize && sizeUndone && sizeRedone])
             try await driver.fill("inspector.value.Text opacity", value: "60", in: window, requireFocusExit: true)
             for control in ["Background", "Border", "Shadow"] { try await driver.click("text.toggle." + control, in: window) }
-            try await driver.click("text.alignment", in: window, fraction: .init(x: 5.0 / 6.0, y: 0.5))
+            try await driver.segment("text.alignment", title: "right", titles: ["left", "center", "right"], symbols: true, in: window)
             func styled() -> Bool {
                 guard let clip = editor.clipFor(id: title.id), let style = clip.textStyle else { return false }
                 return style.fontSize == Double(requestedTitleSize) && clip.opacity == 0.6 && style.background.enabled && style.border.enabled

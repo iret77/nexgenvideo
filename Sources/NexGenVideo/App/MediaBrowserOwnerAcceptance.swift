@@ -283,7 +283,8 @@ enum MediaBrowserOwnerAcceptance {
             point: .init(x: destination.bounds.midX, y: destination.bounds.midY), label: "Selected folder", in: window)
         try await driver.wait("native group folder drop") { a.folderId == folder.id && b.folderId == folder.id }
         let moved = a.folderId == folder.id && b.folderId == folder.id
-        try driver.record("group folder drop", fields: ["ids": [a.id, b.id].sorted(), "from": incoming.id, "to": folder.id, "folder": folder.name])
+        guard let renamed = editor.folders.first(where: { $0.id == folder.id }), renamed.name == "Selected" else { throw GateBlocked("The drop folder lost its new name.") }
+        try driver.record("group folder drop", fields: ["ids": [a.id, b.id].sorted(), "from": incoming.id, "to": folder.id, "folder": renamed.name])
         try driver.capture("group-folder-drop", target: window)
         try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
         try await driver.wait("one undo restores group folder drop") { a.folderId == incoming.id && b.folderId == incoming.id }

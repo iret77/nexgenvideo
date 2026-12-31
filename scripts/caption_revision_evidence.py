@@ -313,9 +313,9 @@ def validate(directory, expected_scale=None):
     clicks = Counter(row.get("id") for row in interactions if row.get("kind") == "pointer")
     require(clicks["agent.task.run"] == 5 and clicks["agent.dialog.cancel"] == 3
             and clicks["agent.dialog.confirm"] == 4 and clicks["editing.add-text"] == 1
-            and clicks["captions.revision.choice.caption-one"] == 3
+            and clicks["captions.revision.choice.caption-one"] == 2
             and clicks["captions.revision.choice.caption-two"] == 0
-            and clicks["captions.revision.choice.speech-cuts"] == 1
+            and clicks["captions.revision.choice.speech-cuts"] == 2
             and clicks["export.start"] == 1, "Native menu, selective decision or export pointer evidence is incomplete")
     menus = [row for row in interactions if row.get("kind") == "menu" and row.get("id") == "captions.actions"]
     require([row["item"] for row in menus] == ["Fix names & jargon"] * 3 + ["Propose speech cuts…"] * 2

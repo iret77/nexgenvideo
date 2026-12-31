@@ -78,8 +78,17 @@ enum ProductionSanityOwnerAcceptance {
             throw GateBlocked("The valid Script call was not refused by its actual phase capability contract: " + refusal)
         }
         try await rewind(context: context, driver: driver)
-        editor.inspectedObject = .shot(target.id)
-        guard editor.selectedObjectRevisionTask != nil else { throw GateBlocked("The selected shot has no actual scoped revision task.") }
+        try await selectShot(target.id, editor: editor, driver: driver)
+        let selected = AgentTaskSelectionContext.capture(editor: editor)
+        guard editor.selectedObjectRevisionTask != nil, selected.planningShotID == target.id,
+              selected.planningRevision == invalid.header.revision else {
+            throw GateBlocked("The selected shot has no actual scoped revision task: " + (selected.target ?? "no target"))
+        }
+        // Selecting a shot shows its inspector in the place of the AI activity, which holds the task menu.
+        if !editor.productionActivityVisible { try await driver.click("production.ai", in: window) }
+        try await driver.wait("AI activity offers a task choice") {
+            editor.productionActivityVisible && driver.state("agent.task.choose", in: window) == true
+        }
         let fixedProposal = try await proposal(in: context, missingAnchor: false)
         let direction = "Bind this shot's character blocking to the approved set image; retain its action, source, framing and timing."
         let arguments: [String: Any] = ["origin": "agentRevision", "proposal": try ProductionPlanningAcceptanceFixture.object(fixedProposal)]
@@ -95,6 +104,8 @@ enum ProductionSanityOwnerAcceptance {
             !editor.agentService.isStreaming && runtime.completedCalls == 1
         }
         guard editor.agentService.streamError == nil else { throw GateBlocked(editor.agentService.streamError?.localizedDescription ?? "The native correction failed.") }
+        if editor.productionActivityVisible { try await driver.click("production.ai", in: window) }
+        try await driver.wait("AI activity closed") { !editor.productionActivityVisible }
         let corrected = try await projection(root)
         guard corrected.header.revision > invalid.header.revision,
               corrected.shots.map(\.id) == invalid.shots.map(\.id), corrected.timings == invalid.timings,
@@ -158,6 +169,19 @@ enum ProductionSanityOwnerAcceptance {
         try await ProductionChronologyOwnerAcceptance.confirmRevision("Rewind to Shot List", phase: "shotlist", context: context, driver: driver)
         try await driver.wait("Shot List actually pending") { context.editor.projectState?.nextPhaseName == "shotlist" }
         try await ProductionV2PlanningAcceptance.selectPhase("shotlist", context: context, driver: driver)
+    }
+
+    /// The Shot List's tasks follow the shot selected in it, not the object a Sanity finding inspected.
+    private static func selectShot(_ id: String, editor: EditorViewModel, driver: ProductionVisualSourcesDriver) async throws {
+        let tile = "production.plan.select." + id
+        try await driver.wait("Shot List shows the shot " + id, seconds: 30) {
+            WorkspaceUIAcceptance.probeFrame(identifier: tile, in: driver.window) != nil
+        }
+        try await driver.click(tile, in: driver.window)
+        try await driver.wait("Shot List selects the shot " + id) {
+            editor.productionPlanSelection?.shotID == id && editor.productionPlanSelection?.reloading == false
+                && driver.text("production.plan.inputs." + id, in: driver.window) != nil
+        }
     }
 
     private static func projection(_ root: URL) async throws -> ProductionPlanProjectionV1 {

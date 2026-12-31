@@ -160,6 +160,7 @@ enum LayeredTimelineOwnerAcceptance {
                 throw failed("Save/Reopen lost the native track height, hidden/muted/sync-lock state or actual layered edits.")
             }
             try await NativeEditingOwnerAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
+            try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
             try await revealTrack(trackIDs[0], editor: editor, window: window, driver: driver)
             try driver.capture("reopened-flags-height", target: window)
             try await toggle("hidden", trackID: trackIDs[0], editor: editor, window: window, driver: driver)
@@ -202,6 +203,7 @@ enum LayeredTimelineOwnerAcceptance {
             try await layout(window, scale: scale, driver: driver)
             guard editor.timeline == final else { throw failed("The final saved layered movie changed on reopen.") }
             try await NativeEditingOwnerAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
+            try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
             try await revealTrack(trackIDs[0], editor: editor, window: window, driver: driver)
             try driver.capture("saved-final", target: window)
             return ["directory": name, "project": package.lastPathComponent, "movie": movie.lastPathComponent,

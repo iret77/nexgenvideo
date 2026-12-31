@@ -59,7 +59,11 @@
             "A request a provider refused also holds the same shot or sheet in other batches.",
             "Render no longer stays on Checking for long in films with many shots.",
             "Review deviations shows the whole picture and names the shot by its number.",
-            "Tab reaches every picture in a grid, also those below the visible part."
+            "Tab reaches every picture in a grid, also those below the visible part.",
+            "The Shot List no longer freezes the app while a shot is open next to its settings.",
+            "A shot that continues from the last frame of the shot before it can be rendered.",
+            "A shot can be extended from a reviewed range that does not start at the beginning of the video.",
+            "Spatial views, panoramas and blockout clips are accepted as references."
           ]
         },
         {
@@ -86,7 +90,8 @@
             "Media search no longer crashes when scroll bars are always shown.",
             "The Generate panel stays inside its column, with Approve and Discard always in view.",
             "XML and Final Cut Pro exports work when the file name contains a dot.",
-            "Clips with changed speed save as media at the project's frame rate."
+            "Clips with changed speed save as media at the project's frame rate.",
+            "Right-clicking a keyframe in the Inspector opens its menu exactly at the diamond."
           ]
         },
         {

@@ -435,6 +435,20 @@ enum NativeButtonAccessibility {
         }
     }
 
+    /// Roles that may answer "no value" for their children. A table column lists none: its cells belong to the rows.
+    private static let leafRoles: Set<String> = [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole,
+        kAXStaticTextRole, kAXHeadingRole, kAXTextFieldRole, kAXTextAreaRole, kAXImageRole,
+        kAXSliderRole, kAXProgressIndicatorRole, kAXValueIndicatorRole,
+        kAXScrollBarRole, kAXPopUpButtonRole, kAXSplitterRole, kAXColumnRole, kAXCellRole, kAXDisclosureTriangleRole]
+
+    /// Whether an element without a children value certainly has none. An element that does not support the attribute
+    /// cannot hold any; a container that supports it but gives no value stays unknown.
+    static func childless(role: String?, status: Int32?) -> Bool {
+        guard let role else { return false }
+        return status == AXError.attributeUnsupported.rawValue
+            || (status == AXError.noValue.rawValue && leafRoles.contains(role))
+    }
+
     /// AppKit fails the description of an unnamed text area; every other role must answer for its name.
     static func descriptionFailure(role: String?, status: Int32?) -> String? {
         guard let status, role != kAXTextAreaRole,
@@ -662,10 +676,6 @@ enum NativeButtonAccessibility {
             result.failure = "non-unique-content-root"; return result
         }
         var pending: [(AXUIElement, Int?)] = [(content, nil)], visited: [AXUIElement] = []
-        let leafRoles: Set<String> = [kAXButtonRole, kAXCheckBoxRole, kAXRadioButtonRole,
-            kAXStaticTextRole, kAXHeadingRole, kAXTextFieldRole, kAXTextAreaRole, kAXImageRole,
-            kAXSliderRole, kAXProgressIndicatorRole, kAXValueIndicatorRole,
-            kAXScrollBarRole, kAXPopUpButtonRole, kAXSplitterRole]
         while !pending.isEmpty {
             guard reader.available(), visited.count < nodeLimit else {
                 result.failure = reader.failure ?? "AX-node-budget"
@@ -705,9 +715,8 @@ enum NativeButtonAccessibility {
                         else { reader.failure = "unsupported-AX-child" }
                     }
                 } else { reader.failure = "invalid-AX-children" }
-            } else if !leafRoles.contains(role ?? "") || ![AXError.attributeUnsupported.rawValue, AXError.noValue.rawValue]
-                .contains(statuses[kAXChildrenAttribute] ?? AXError.failure.rawValue) {
-                reader.failure = reader.failure ?? "incomplete-AX-children"
+            } else if !childless(role: role, status: statuses[kAXChildrenAttribute]) {
+                reader.failure = reader.failure ?? "incomplete-AX-children:\(role ?? "no role"):\(statuses[kAXChildrenAttribute] ?? AXError.failure.rawValue)"
             }
             let index = result.nodes.count
             result.nodes.append(Node(parent: parent, pid: pid, role: role, title: title, label: label,

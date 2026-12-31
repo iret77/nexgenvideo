@@ -84,8 +84,8 @@ def fixture(root):
         actions += [{'kind': 'keyboard', 'code': code, 'modifiers': modifiers} for _ in range(count)]
     actions.append({'kind': 'verified-state', 'label': 'layered film independently decoded', 'evidence': {
         'filmHashBeforeResize': 'a' * 64, 'filmHashAfterResize': 'a' * 64, 'trackHeightBefore': 50, 'trackHeightAfter': 74}})
-    labels = ['file-selected'] * 5 + ['import-candidates', 'title-one', 'title-two', 'track-reordered', 'track-removed', 'hidden-lottie',
-              'track-flags-height', 'reopened-flags-height', 'layered-film-preview', 'export-settings', 'save-selected', 'export-verified', 'saved-final']
+    labels = ['file-panel', 'file-selected'] * 5 + ['import-candidates', 'title-one', 'title-two', 'track-reordered', 'track-removed', 'hidden-lottie',
+              'track-flags-height', 'reopened-flags-height', 'layered-film-preview', 'export-settings', 'save-panel', 'save-selected', 'export-verified', 'saved-final']
     screenshots = [directory.name + '-' + str(i) + '-' + label + '.png' for i, label in enumerate(labels)]
     for name in screenshots:
         (root / name).write_bytes(b'\x89PNG\r\n\x1a\nsynthetic validator pixels')

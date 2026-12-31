@@ -299,12 +299,12 @@ enum PipelineProductionInputMaterializer {
                   predecessor.selectedEndTicks == sourceRange.endTicks, sourceRange.endTicks == sourceRange.fullDurationTicks,
                   predecessor.sourceTimebase == sourceRange.timebase else { throw changed() }
             if chain.kind == .frameContinuation || sourceRange.startTicks == 0 {
-                guard predecessor.outputVideo.path == selected.record.output.path,
+                guard isSameFile(predecessor.outputVideo.path, selected.record.output.path, dataRoot: root),
                       predecessor.outputVideo.sha256 == selected.record.output.sha256 else { throw changed() }
             }
             if chain.kind == .frameContinuation {
                 guard let frame = selected.selection.lastFrame, let actual = predecessor.lastFrame,
-                      actual.path == frame.path, actual.sha256 == frame.sha256 else { throw changed() }
+                      isSameFile(actual.path, frame.path, dataRoot: root), actual.sha256 == frame.sha256 else { throw changed() }
             } else if predecessor.lastFrame != nil { throw changed() }
         } else if receipt.predecessor != nil { throw changed() }
         let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: FrameInventory.projectHome(of: root))
@@ -366,6 +366,14 @@ enum PipelineProductionInputMaterializer {
                 at: RenderShotProvenancePublicationV1.artifactPath(phase: "frames"), dataRoot: root)
             try requireFrameBindings(assets: graph.assets, publication: publication)
         }
+    }
+
+    /// The render record names the last frame from the project folder, the prepared inputs from the pipeline folder in it.
+    nonisolated static func isSameFile(_ first: String, _ second: String, dataRoot: URL) -> Bool {
+        if first == second { return true }
+        guard let left = try? ProjectLocalFile.resolve(first, dataRoot: dataRoot),
+              let right = try? ProjectLocalFile.resolve(second, dataRoot: dataRoot) else { return false }
+        return left == right
     }
 
     nonisolated static func requireSourceVideoBinding(assetID: String?, assets: [AssetGraphNodeV1],
