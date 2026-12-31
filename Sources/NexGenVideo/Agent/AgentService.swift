@@ -2745,10 +2745,11 @@ final class AgentService {
             guard self.pendingSpendApproval?.id == approvalID,
                   PhaseSpendApprovalController.covers(grant, priceKnown: selected.generationPackage?.payload.estimate != nil),
                   editor.phaseSpendApproval.isActive(grant, editor: editor),
-                  ProviderRefusalLog.permitsAutomaticStart(of: [selected.generationPackage].compactMap { $0?.refusalScope() },
+                  ProviderRefusalLog.permitsAutomaticStart(of: [selected.generationPackage?.refusalScope()
+                      ?? .init(shotID: nil, sheetSubject: nil, requestSHA256: nil)],
                       approvedAt: grant.grantedAt, home: editor.workingRoot) else { return }
             await self.approveSpendRecordingPhaseRun(selected, approvalID: approvalID, editor: editor,
-                recordSelection: false, approvedAt: grant.grantedAt)
+                recordSelection: false, approvedAt: grant.grantedAt, automatically: true)
         }
     }
 
@@ -2768,10 +2769,11 @@ final class AgentService {
         approvalID: String,
         editor: EditorViewModel,
         recordSelection: Bool,
-        approvedAt: Date = Date()
+        approvedAt: Date = Date(),
+        automatically: Bool = false
     ) async {
         let label = pendingSpendApproval?.actionLabel ?? option.modelName
-        await approveSpend(option, recordSelection: recordSelection, approvedAt: approvedAt)
+        await approveSpend(option, recordSelection: recordSelection, approvedAt: approvedAt, automatically: automatically)
         guard runningSpendStatus?.id == approvalID else { return }
         editor.phaseSpendApproval.recordRun(id: approvalID, label: label,
             detail: "\(option.modelName) via \(option.providerLabel)",
@@ -2830,7 +2832,8 @@ final class AgentService {
         }
     }
 
-    func approveSpend(_ option: SpendOption, recordSelection: Bool = true, approvedAt: Date = Date()) async {
+    func approveSpend(_ option: SpendOption, recordSelection: Bool = true, approvedAt: Date = Date(),
+                      automatically: Bool = false) async {
         guard runningSpendTask == nil else { return }
         guard let approval = pendingSpendApproval,
               approval.options.contains(option) else {
@@ -2904,7 +2907,8 @@ final class AgentService {
                     option: option,
                     operation: operation,
                     pipelineLease: pipelineLease,
-                    approvedAt: approvedAt
+                    approvedAt: approvedAt,
+                    automatically: automatically
                 )
             }
         }
@@ -2916,7 +2920,8 @@ final class AgentService {
         option: SpendOption,
         operation: PendingSpendOperation,
         pipelineLease: SpendPipelineMutationLease?,
-        approvedAt: Date
+        approvedAt: Date,
+        automatically: Bool
     ) async {
         defer {
             if let pipelineLease {
@@ -2939,7 +2944,9 @@ final class AgentService {
             return
         }
         do {
-            let result = try await GenerationController.$approvedAt.withValue(approvedAt) { try await operation.execute(option) }
+            let result = try await GenerationController.$startedAutomatically.withValue(automatically) {
+                try await GenerationController.$approvedAt.withValue(approvedAt) { try await operation.execute(option) }
+            }
             guard runningSpendStatus?.id == approvalID else { return }
             let message = result.content.compactMap { block -> String? in
                 guard case .text(let text) = block else { return nil }
@@ -3822,15 +3829,21 @@ final class AgentService {
             toolUseID: approval.sourceToolUseID,
             turnReference: approval.sourceHostTurnReference
         )
+        // An open card is the user's to answer. A handover waiting behind it could not start and would block the changes sent from it.
+        guard pendingGateApproval?.id != approval.id else { return .error(message) }
         enqueueGateFollowUp(
             "The user approved \(approval.phaseLabel), but the host could not write the gate: \(reason) "
-                + (pendingGateApproval?.id == approval.id
-                    ? "The approval card remains open. Address the stated cause before retrying. "
-                    : "Correct the stated cause before requesting approval again. ")
+                + "Correct the stated cause before requesting approval again. "
                 + "Do not claim approval, invent a support team, or ask the user to restart the app.",
             origin: origin
         )
         return .error(message)
+    }
+
+    /// The refusal named edits the user has discarded since.
+    func clearBriefApprovalError() {
+        guard pendingGateApproval?.phase == "brief", !gateApprovalIsWriting else { return }
+        gateApprovalError = nil
     }
 
     private func enqueueGateFollowUp(
@@ -5425,7 +5438,8 @@ final class AgentService {
         restoredWithoutTask = dialogActivities[saved.dialog.id] == nil ? saved.dialog.id : nil
         dialogSubmissionError = nil
         suspendToolCalls(from: saved.origin)
-        let restored = saved.dialog.withHostWording
+        let worded = saved.dialog.withHostWording
+        let restored = editor.map { $0.pipelineAgentHarness.numberedScenePlanDialog(worded, editor: $0) } ?? worded
         let imageEditor = restored.showsImages ? editor : nil
         pendingDialog = imageEditor == nil ? restored : restored.withholdingImages(intro: String(localized: "Checking these images…"))
         dialogDraft = saved.draft

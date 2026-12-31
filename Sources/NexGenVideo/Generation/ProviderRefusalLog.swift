@@ -194,7 +194,8 @@ enum ProviderRefusalLog {
         }
 
         fileprivate func holdsAutomaticStart(of scope: ProviderRefusalScope, approvedAt: Date?) -> Bool {
-            holds(scope, approvedAt: approvedAt) || (self.scope.isUnattributed && approvedAt.map { refusedAt >= $0 } ?? true)
+            holds(scope, approvedAt: approvedAt)
+                || ((self.scope.isUnattributed || scope.isUnattributed) && approvedAt.map { refusedAt >= $0 } ?? true)
         }
     }
 
@@ -228,6 +229,19 @@ enum ProviderRefusalLog {
                 !binding.refusals.contains { $0.holdsAutomaticStart(of: scope, approvedAt: approvedAt) }
             }
         } catch { return false }
+    }
+
+    /// Why a released request stays unsent. One that started without a card stops for every refusal that would have asked the user.
+    static func holdReason(for scope: ProviderRefusalScope, approvedAt: Date?, isAutomatic: Bool, home: URL) throws -> String? {
+        guard let binding = try bindingRefusals(home: home) else { return nil }
+        if let refusal = binding.refusals.last(where: { $0.holds(scope, approvedAt: approvedAt) && !$0.scope.isUnattributed }) {
+            return holdReason(refusal.asset)
+        }
+        guard isAutomatic || approvedAt == nil,
+              binding.unreadableRows > 0 || binding.refusals.contains(where: { $0.holdsAutomaticStart(of: scope, approvedAt: approvedAt) })
+        else { return nil }
+        return "Not sent. The provider's content check refused a request in this project that cannot be matched to a shot or asset. "
+            + "Prepare this request again, so the director can review and approve it."
     }
 
     /// A batch journal also counts, since a refusal is told to the user even when this record could not be written.
@@ -323,7 +337,7 @@ extension GenerationService {
         return record.statement
     }
 
-    /// Runs when a job starts and again right before a send that had to wait. A batch item counts from its batch's approval.
+    /// Runs when a job starts and, through `PaidSend`, right before every send. A batch item counts from its batch's approval.
     func requireApprovalSinceRefusal(
         genInput: GenerationInput?, authorization: GenerationAuthorization, editor: EditorViewModel
     ) throws {
@@ -338,8 +352,9 @@ extension GenerationService {
         }
         let scope = authorization.generationPackage?.refusalScope()
             ?? ProviderRefusalScope(shotID: genInput?.promptShotId, sheetSubject: nil, requestSHA256: nil)
-        if let refusal = try ProviderRefusalLog.refusal(binding: scope, approvedAt: authorization.approvedAt, home: home) {
-            throw GenerationRequestError.gate(ProviderRefusalLog.holdReason(refusal.asset))
+        if let reason = try ProviderRefusalLog.holdReason(for: scope, approvedAt: authorization.approvedAt,
+            isAutomatic: authorization.startedAutomatically, home: home) {
+            throw GenerationRequestError.gate(reason)
         }
     }
 }

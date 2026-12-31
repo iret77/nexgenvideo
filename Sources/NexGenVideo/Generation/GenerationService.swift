@@ -337,16 +337,21 @@ final class GenerationService {
                         binding: authorization.generationPackage?.payload.binding, target: target, references: references, editor: editor)
                 }
                 try authorization.requireCurrentSource()
-                await self.runJob(
-                    placeholders: placeholders,
-                    params: params,
-                    genInput: finalGenInput,
-                    target: target,
-                    authorization: authorization,
-                    editor: editor,
-                    onComplete: onComplete,
-                    onFailure: onFailure
-                )
+                let sentInput = finalGenInput
+                await PaidSend.$approval.withValue({
+                    try self.requireApprovalSinceRefusal(genInput: sentInput, authorization: authorization, editor: editor)
+                }) {
+                    await self.runJob(
+                        placeholders: placeholders,
+                        params: params,
+                        genInput: sentInput,
+                        target: target,
+                        authorization: authorization,
+                        editor: editor,
+                        onComplete: onComplete,
+                        onFailure: onFailure
+                    )
+                }
             } catch is CancellationError {
                 guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
                 let message = MediaAsset.GenerationStatus.generationCanceledMessage
@@ -583,12 +588,13 @@ final class GenerationService {
                     self.recordResumedRunFailure(error, providerFinished: providerFinished, cost: recoveredCost,
                         billed: billed, authorization: authorization, editor: editor)
                     self.failRun(placeholders, error.localizedDescription, after: error, requestID: requestID,
-                        batchItem: providerFinished ? nil : item, authorization: authorization, editor: editor, onFailure: nil)
+                        batchItem: providerFinished ? nil : item, authorization: authorization, delivered: completedIDs,
+                        editor: editor, onFailure: nil)
                 } else {
                     if !providerFinished {
                         self.endBatchItem(item, after: error, message: error.localizedDescription, editor: editor)
                     }
-                    self.failJob(placeholders, error.localizedDescription, nil)
+                    self.failJob(placeholders, error.localizedDescription, nil, delivered: completedIDs)
                 }
             }
             guard GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
@@ -1253,10 +1259,11 @@ final class GenerationService {
         )
     }
 
+    /// `delivered` results stay as they are: only the missing ones failed.
     private func failJob(_ placeholders: [MediaAsset], _ message: String, _ onFailure: (@MainActor () -> Void)?,
-                         logged: String? = nil) {
+                         delivered: Set<String> = [], logged: String? = nil) {
         Log.generation.error("generation failed: \(logged ?? message)")
-        for placeholder in placeholders {
+        for placeholder in placeholders where !delivered.contains(placeholder.id) {
             placeholder.generationStatus = .failed(message)
         }
         onFailure?()
@@ -1270,6 +1277,7 @@ final class GenerationService {
         requestID: String?,
         batchItem: GenerationBatchAuthorization? = nil,
         authorization: GenerationAuthorization,
+        delivered: Set<String> = [],
         editor: EditorViewModel,
         onFailure: (@MainActor () -> Void)?
     ) {
@@ -1283,7 +1291,7 @@ final class GenerationService {
             endBatchItem(batchItem, after: error, message: shown,
                 refused: authorization.transactionId.map(refusedTransactions.contains) ?? false, editor: editor)
         }
-        failJob(placeholders, shown, onFailure, logged: logged)
+        failJob(placeholders, shown, onFailure, delivered: delivered, logged: logged)
     }
 
     nonisolated static func contentRefusal(in error: any Error) -> ProviderContentRefusal? {
@@ -1733,8 +1741,6 @@ final class GenerationService {
                 try authorization.projectMutationScope?.requireCurrent(editor: editor)
             }
             try authorization.requireCurrentSource()
-            // The upload took time in which another request may have been refused.
-            try requireApprovalSinceRefusal(genInput: genInput, authorization: authorization, editor: editor)
             Log.generation.notice(
                 "MCP submit provider=\(provider.rawValue) tool=\(tool.name) model=\(modelParam ?? "<implicit>") fields=\(arguments.keys.sorted().joined(separator: ","))"
             )
@@ -1853,6 +1859,8 @@ final class GenerationService {
         didDispatch: Bool,
         providerName: String
     ) -> MCPFailureHandling {
+        // No attempt of a withheld request ran, even one that left before the check.
+        if error is PaidSend.Withheld { return .failBeforeSubmission(error.localizedDescription) }
         let message: String
         if error is CancellationError {
             message = MediaAsset.GenerationStatus.generationCanceledMessage
@@ -2096,6 +2104,19 @@ final class GenerationService {
         }
     }
 
+    /// Books a provider that answers in one call as submitted at the moment it is sent, not while it is still being prepared.
+    private func bookingSend<Output: Sendable>(
+        _ state: MCPSubmissionDispatchState, authorization: GenerationAuthorization, editor: EditorViewModel,
+        _ send: @MainActor () async throws -> Output
+    ) async throws -> Output {
+        let approval = PaidSend.approval
+        return try await PaidSend.$approval.withValue({
+            try approval?()
+            state.recordDispatch()
+            self.markSubmitted(authorization: authorization, providerRequestId: UUID().uuidString, editor: editor)
+        }) { try await send() }
+    }
+
     /// #212 — Google AI on the user's own key: the Gemini image line, all on `:generateContent`.
     private func runGoogleImageJob(
         apiModel: String,
@@ -2126,21 +2147,19 @@ final class GenerationService {
                 try await GenerationPackageInputs.requireCurrentReferences(package: package, editor: editor)
                 try authorization.projectMutationScope?.requireCurrent(editor: editor)
             }
-            try requireApprovalSinceRefusal(genInput: placeholders.first?.generationInput, authorization: authorization, editor: editor)
         } catch {
             return failBeforeSubmission(
                 placeholders, error.localizedDescription,
                 authorization: authorization, editor: editor, onFailure: onFailure)
         }
+        let submissionState = MCPSubmissionDispatchState()
         do {
-            markSubmitted(
-                authorization: authorization,
-                providerRequestId: UUID().uuidString,
-                editor: editor
-            )
             let images: [Data]
-            do { images = try await client.geminiImage(prepared: prepared) }
-            catch { throw Self.googleImageOutcome(error) }
+            do {
+                images = try await bookingSend(submissionState, authorization: authorization, editor: editor) {
+                    try await client.geminiImage(prepared: prepared)
+                }
+            } catch { throw Self.googleImageOutcome(error) }
             await finalizeBytes(
                 images,
                 placeholders: placeholders,
@@ -2152,6 +2171,10 @@ final class GenerationService {
             )
             markFinished(authorization: authorization, editor: editor)
         } catch {
+            guard submissionState.didDispatch else {
+                return failBeforeSubmission(placeholders, error.localizedDescription,
+                    authorization: authorization, editor: editor, onFailure: onFailure)
+            }
             failSubmittedJob(placeholders, error.localizedDescription, after: error, authorization: authorization, editor: editor, onFailure: onFailure)
         }
     }
@@ -2509,32 +2532,29 @@ final class GenerationService {
                 authorization: authorization, editor: editor, onFailure: onFailure)
         }
         var delivered: ElevenLabsClient.Audio?
+        let submissionState = MCPSubmissionDispatchState()
         do {
             let client = ElevenLabsClient(apiKey: apiKey)
-            markSubmitted(
-                authorization: authorization,
-                providerRequestId: UUID().uuidString,
-                editor: editor
-            )
-            let audio: ElevenLabsClient.Audio
-            switch endpoint {
-            case _ where directTextToSpeech:
-                audio = try await client.textToSpeech(
-                    text: params.prompt, voiceName: params.voice ?? "Rachel", modelID: endpoint,
-                    stability: params.voiceStability)
-            case "fal-ai/elevenlabs/tts/multilingual-v2":
-                audio = try await client.textToSpeech(
-                    text: params.prompt, voiceName: params.voice ?? "Rachel", stability: params.voiceStability)
-            case "fal-ai/elevenlabs/sound-effects":
-                audio = try await client.soundEffect(
-                    text: params.prompt, durationSeconds: params.durationSeconds.map(Double.init))
-            case "fal-ai/elevenlabs/music":
-                audio = try await client.music(
-                    prompt: params.prompt,
-                    lengthMs: (params.durationSeconds ?? 90) * 1000,
-                    forceInstrumental: params.instrumental)
-            default:
-                throw ProviderRunEndedError(message: "Unsupported ElevenLabs model: \(endpoint)")
+            let audio = try await bookingSend(submissionState, authorization: authorization, editor: editor) { () async throws -> ElevenLabsClient.Audio in
+                switch endpoint {
+                case _ where directTextToSpeech:
+                    return try await client.textToSpeech(
+                        text: params.prompt, voiceName: params.voice ?? "Rachel", modelID: endpoint,
+                        stability: params.voiceStability)
+                case "fal-ai/elevenlabs/tts/multilingual-v2":
+                    return try await client.textToSpeech(
+                        text: params.prompt, voiceName: params.voice ?? "Rachel", stability: params.voiceStability)
+                case "fal-ai/elevenlabs/sound-effects":
+                    return try await client.soundEffect(
+                        text: params.prompt, durationSeconds: params.durationSeconds.map(Double.init))
+                case "fal-ai/elevenlabs/music":
+                    return try await client.music(
+                        prompt: params.prompt,
+                        lengthMs: (params.durationSeconds ?? 90) * 1000,
+                        forceInstrumental: params.instrumental)
+                default:
+                    throw ProviderRunEndedError(message: "Unsupported ElevenLabs model: \(endpoint)")
+                }
             }
             delivered = audio
             try authorization.projectMutationScope?.requireCurrent(editor: editor)
@@ -2561,6 +2581,10 @@ final class GenerationService {
             )
             markFinished(authorization: authorization, providerCost: audio.cost, editor: editor)
         } catch {
+            guard submissionState.didDispatch else {
+                return failBeforeSubmission(placeholders, error.localizedDescription,
+                    authorization: authorization, editor: editor, onFailure: onFailure)
+            }
             var outcome: any Error = error
             if let delivered {
                 outcome = ProviderRunEndedError(message: error.localizedDescription, cost: delivered.cost)
@@ -2698,7 +2722,7 @@ final class GenerationService {
         let urlStrings = job.resultUrls ?? []
         guard !urlStrings.isEmpty else {
             Log.generation.error("backend job succeeded with no resultUrls")
-            for placeholder in placeholders {
+            for placeholder in placeholders where !completedAssetIDs.contains(placeholder.id) {
                 placeholder.generationStatus = .failed("No URL in response")
             }
             onFailure?()

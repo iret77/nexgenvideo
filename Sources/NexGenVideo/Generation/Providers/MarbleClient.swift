@@ -49,6 +49,7 @@ actor MarbleClient {
         guard let url = URL(string: "\(Self.endpointBase)/worlds:generate") else {
             throw GenerationBackendError.transport("Invalid Marble endpoint")
         }
+        try await PaidSend.requireApproval()
         let response: (Data, Int)
         do {
             response = try await send(makeRequest(url: url, method: "POST", body: body))

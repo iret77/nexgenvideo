@@ -79,6 +79,17 @@ enum PhaseArtifactReadState: Sendable, Equatable {
         } catch { return false }
     }
 
+    /// What the phase's saved documents hold now, with the fingerprint its writer recorded for all files of the phase.
+    static func contents(phase: String, dataRoot: URL) throws -> [String: String] {
+        var contents: [String: String] = [:]
+        for path in try documentPaths(phase: phase, dataRoot: dataRoot) ?? [] {
+            guard try exists(path, dataRoot: dataRoot) else { continue }
+            contents[path] = try FileDigest.sha256(of: ProjectLocalFile.resolve(path, dataRoot: dataRoot))
+        }
+        contents[PipelineLayout.lineageFile] = try PipelineLineageStore.loadIfPresent(dataRoot: dataRoot)?.phases[phase]?.artifactFingerprint
+        return contents
+    }
+
     private static func documentPaths(phase: String, dataRoot: URL) throws -> [String]? {
         switch phase {
         case "project_init": return [PipelineLayout.projectFile]

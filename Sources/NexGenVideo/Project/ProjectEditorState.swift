@@ -3,6 +3,7 @@ import Foundation
 // Portable editing layout is separate from canonical film bytes.
 enum ProjectEditorState {
     static let filename = "editor-state.json"
+    static let schema = 1
 
     private struct Stored: Codable {
         let schema: Int
@@ -23,14 +24,14 @@ enum ProjectEditorState {
         var heights: [String: Double] = [:]
         for track in timeline.tracks { heights[track.id] = validated(Double(track.displayHeight)) }
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(Stored(schema: 1, trackHeights: heights))
+        return try encoder.encode(Stored(schema: schema, trackHeights: heights))
     }
 
     static func restoring(_ data: Data?, to timeline: Timeline) -> Timeline {
         let state = data.flatMap { try? JSONDecoder().decode(Readable.self, from: $0) }
         var result = timeline
         for index in result.tracks.indices {
-            let height = state?.schema == 1 ? state?.trackHeights[result.tracks[index].id]?.value : nil
+            let height = state?.schema == schema ? state?.trackHeights[result.tracks[index].id]?.value : nil
             result.tracks[index].displayHeight = CGFloat(validated(height))
         }
         return result

@@ -162,7 +162,42 @@ struct ProductionCutChecksTests {
         let rising = cuts([(0, 0.2), (59, 1)])
         #expect(rising.map(\.incomingClipID) == ["b", "c"])
         #expect(rising.last?.cutFrame == 120 && rising.last?.outgoingFrame == 119)
+        #expect(rising.first?.outgoingFrame == 59 && rising.first?.incomingFrame == 60)
         #expect(cuts([(0, 0), (30, 1), (59, 0)]).map(\.incomingClipID) == ["b", "c"])
+    }
+
+    @Test func aPictureThatNeverHoldsStillKeepsItsCut() {
+        func cuts(_ values: [(Int, Double)]) -> [ProductionPictureCut] {
+            var animated = second
+            animated.opacityTrack = KeyframeTrack(keyframes: values.map { Keyframe(frame: $0.0, value: $0.1, interpolationOut: .linear) })
+            return visible([Fixtures.videoTrack(clips: [first, animated])]).cuts(in: 0..<100)
+        }
+        // A hard cut is measured where it is, whether the opacity rises past the end of the film or up to its last frame.
+        for last in [59, 39] {
+            #expect(cuts([(0, 0.9), (last, 1)]) == [.init(outgoingClipID: "a", incomingClipID: "b", outgoingShotID: "shot-a",
+                incomingShotID: "shot-b", cutFrame: 60, outgoingFrame: 59, incomingFrame: 60)], "\(last)")
+        }
+        // A fade-in that the film ends before is still a change of picture, seen best in the last frame.
+        let unfinished = cuts([(0, 0), (59, 1)])
+        #expect(unfinished.map(\.cutFrame) == [60] && unfinished.map(\.outgoingFrame) == [59] && unfinished.map(\.incomingFrame) == [99])
+    }
+
+    @Test func aFadeThatRunsAcrossASplitKeepsTheCutBeforeIt() {
+        var whole = Fixtures.clip(id: "b", mediaRef: "two", start: 60, duration: 60)
+        whole.fadeInFrames = 40
+        let faded = visible([Fixtures.videoTrack(clips: [first, whole])]).cuts(in: 0..<120)
+        #expect(faded.map(\.cutFrame) == [60] && faded.map(\.incomingFrame) == [100])
+        whole.fadeInFrames = 0
+        whole.opacityTrack = KeyframeTrack(keyframes: [Keyframe(frame: 0, value: 0, interpolationOut: .linear),
+            Keyframe(frame: 40, value: 1, interpolationOut: .linear)])
+        let left = whole.animationWindow(originOffset: 0, duration: 20)
+        var right = whole.animationWindow(originOffset: 20, duration: 40)
+        right.id = "rest"
+        right.startFrame = 80
+        right.trimStartFrame = 20
+        let split = visible([Fixtures.videoTrack(clips: [first, left, right])], shots: ["a": "shot-a", "b": "shot-b", "rest": "shot-b"])
+            .cuts(in: 0..<120)
+        #expect(split.map(\.cutFrame) == [60] && split.map(\.incomingFrame) == [100] && split.map(\.incomingClipID) == ["rest"])
     }
 
     @Test func aFadeAcrossASplitIsNoCut() {
@@ -239,6 +274,13 @@ struct ProductionCutChecksTests {
         #expect(used { _ in } == [0..<60])
         #expect(used { $0.fadeInFrames = 10 } == [0..<60])
         #expect(used { $0.transform.centerX = 2 } == [])
+        func opacity(_ values: [(Int, Double)]) -> KeyframeTrack<Double> {
+            KeyframeTrack(keyframes: values.map { Keyframe(frame: $0.0, value: $0.1, interpolationOut: .linear) })
+        }
+        // Only the edge of a real fade counts with its picture; frames without opacity inside or beside it do not.
+        #expect(used { $0.opacityTrack = opacity([(0, 0), (10, 1), (49, 1), (59, 0)]) } == [0..<60])
+        #expect(used { $0.opacityTrack = opacity([(29, 1), (30, 0), (31, 0), (32, 1)]) } == [0..<30, 32..<60])
+        #expect(used { $0.opacityTrack = opacity([(0, 0), (1, 0), (2, 1)]) } == [2..<60])
         #expect(used { $0.positionTrack = KeyframeTrack(keyframes: [Keyframe(frame: 0, value: AnimPair(a: 0, b: 0), interpolationOut: .hold),
             Keyframe(frame: 30, value: AnimPair(a: 2, b: 0), interpolationOut: .hold)]) } == [0..<30])
         // Two halves together cover the shot below them.
@@ -441,6 +483,29 @@ struct ProductionCutChecksTests {
         try requireCurrent()
         let stored = try #require(try await PipelineProductionSequenceReviewStore.loadCurrent(editor: editor))
         #expect(stored.0.cuts == decided(film, .clear) && stored.0.reel == film.reel)
+
+        // What the reviewer wrote survives a failed rebuild and leaving the review, until another film replaces it.
+        let draft = ProductionSequenceReviewView.Draft()
+        func appear(revision: Int) -> Bool {
+            draft.appear(home: film.home, workingCopyKey: film.key, generation: nil, revision: revision)
+        }
+        func isKept() -> Bool {
+            draft.observation == "The light flickers." && draft.addingFinding && draft.cuts.map(\.observation) == ["The arm drops."]
+        }
+        #expect(appear(revision: 1))
+        draft.load(stored.0, review: stored.1)
+        #expect(!appear(revision: 1) && draft.end == film.durationFrames)
+        draft.observation = "The light flickers."
+        draft.addingFinding = true
+        draft.cuts[0].observation = "The arm drops."
+        draft.stale = true
+        #expect(appear(revision: 1) && draft.stale && isKept())
+        draft.load(stored.0, review: stored.1)
+        #expect(!draft.stale && isKept())
+        #expect(appear(revision: 2) && draft.stale && isKept())
+        draft.rebuild(film, recorded: stored.1)
+        #expect(!draft.stale && isKept() && draft.cuts.map(\.verdict) == [.open])
+
         let original = editor.timeline
         let track = try #require(original.tracks.firstIndex { $0.clips.contains { $0.id == cut.cut.incomingClipID } })
         let clip = try #require(original.tracks[track].clips.firstIndex { $0.id == cut.cut.incomingClipID })
@@ -451,6 +516,9 @@ struct ProductionCutChecksTests {
         #expect(throws: (any Error).self) { try requireCurrent() }
         let repeated = try await PipelineProductionSequenceReviewStore.capture(editor: editor)
         #expect(repeated.cuts.first?.measurement?.isNearDuplicate == true && repeated.cuts.first?.verdict == .open)
+        draft.rebuild(repeated, recorded: nil)
+        #expect(draft.observation.isEmpty && !draft.addingFinding && draft.cuts == repeated.cuts)
+        #expect(draft.appear(home: film.home, workingCopyKey: "another project", generation: nil, revision: 2) && draft.snapshot == nil)
         await #expect(throws: GateBlocked.self) { try await save(repeated, decided(repeated, .clear)) }
         try await save(repeated, decided(repeated, .reject))
         #expect(throws: GateBlocked.self) { try requireCurrent() }

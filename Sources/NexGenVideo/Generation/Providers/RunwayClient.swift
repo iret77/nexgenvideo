@@ -313,6 +313,7 @@ actor RunwayClient {
     // MARK: - Task flow
 
     private func createTask(path: String, body: [String: Any]) async throws -> String {
+        try await PaidSend.requireApproval()
         let response: (Data, Int)
         do {
             response = try await send(method: "POST", path: path, body: body)

@@ -54,13 +54,6 @@ struct MediaManifest: Codable, Sendable, Equatable {
 }
 
 extension MediaManifest {
-    /// The version a project's media list was written in, read without decoding anything else in it.
-    static func savedVersion(in project: URL) -> Int? {
-        struct Header: Decodable { let version: Int? }
-        guard let data = try? Data(contentsOf: project.appendingPathComponent(Project.manifestFilename)) else { return nil }
-        return (try? JSONDecoder().decode(Header.self, from: data))?.version
-    }
-
     /// Whether the app may replace this song clip. Its position does not decide that: an insert in front of the song moves it.
     /// Any other difference from what the app placed makes the clip the user's.
     /// With `adoptingAt`, a clip the user placed counts too while it equals what the app would place at that frame rate.

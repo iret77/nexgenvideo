@@ -16,6 +16,12 @@ extension EditorViewModel {
         return true
     }
 
+    /// The file a newer app wrote into the open copy counts from now on, so a later choice asks before it replaces it.
+    func adoptNewerModelPreferences() {
+        guard let workingRoot, let saved = projectModelPreferences.newerSaved(in: workingRoot) else { return }
+        projectModelPreferences = saved
+    }
+
     static func confirmReplacingUnreadableModelPreferencesWithAlert() -> Bool {
         let alert = NSAlert()
         alert.messageText = String(localized: "Replace this project's preferred models?")

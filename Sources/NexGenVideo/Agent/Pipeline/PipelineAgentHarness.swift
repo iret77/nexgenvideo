@@ -942,8 +942,13 @@ final class PipelineAgentHarness {
 
     /// Keeps a clarification answer with its open production phase.
     func recordPhaseAnswer(_ dialog: AgentDialog, result: AgentDialogResult, editor: EditorViewModel) throws {
+        if try storePhaseAnswer(dialog, result: result, editor: editor) { editor.onPipelineChanged?() }
+    }
+
+    /// Writes the answer without reporting it, for a caller that has more to write. Returns whether this production keeps answers.
+    func storePhaseAnswer(_ dialog: AgentDialog, result: AgentDialogResult, editor: EditorViewModel) throws -> Bool {
         guard dialog.purpose == .chatClarification,
-              let dataRoot = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return }
+              let dataRoot = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { return false }
         let prepared = try PipelinePhaseAccess.prepare(
             dataRoot: dataRoot,
             declaredBinding: editor.declaredPluginBinding,
@@ -951,10 +956,10 @@ final class PipelineAgentHarness {
         )
         guard let contract = prepared.contract,
               prepared.packName == "musicvideo" || contract.manifest.contractID == "core.production.v2",
-              let phase = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: prepared.order).nextPhase else { return }
+              let phase = try ProjectStateBuilder.buildSnapshot(dataRoot: dataRoot, order: prepared.order).nextPhase else { return false }
         if let key = editor.openWorkingCopyKey { try ProjectWorkingCopy.markDirty(key: key) }
         try PhaseDecisionLedger.record(dialog, result: result, phase: phase, dataRoot: dataRoot)
-        editor.onPipelineChanged?()
+        return true
     }
 
     /// Returns the format pack of the production the variants belong to.

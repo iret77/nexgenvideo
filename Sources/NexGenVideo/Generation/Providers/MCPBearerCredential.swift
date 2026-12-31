@@ -81,6 +81,9 @@ final class MCPBearerCredential: HTTPClientAuthorizer, @unchecked Sendable {
             return state.sentToken
         }
         guard let rejected else { return false }
-        return await renewAfterRejection(of: rejected)
+        guard await renewAfterRejection(of: rejected) else { return false }
+        // The renewal took time in which the paid request may have lost its approval.
+        try await PaidSend.SDKCall.current?.requireApproval()
+        return true
     }
 }

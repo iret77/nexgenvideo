@@ -54,7 +54,17 @@ enum GenerationBatchStore {
         guard let project else {
             throw GenerationRequestError.storage("The generation batch is not recorded for this project.")
         }
-        return project
+        return Snapshot(batch: project.batch, journal: project.journal, recoveredOutputs: projectOutputs(project, home: home))
+    }
+
+    /// The results a project copy carries with their receipts, for a Mac without the execution record. Damaged ones do not count.
+    nonisolated private static func projectOutputs(_ project: Snapshot, home: URL) -> [GenerationBatchOutput] {
+        project.journal.executions.flatMap { execution in
+            execution.placeholders.compactMap { placeholder in
+                try? GenerationBatchOutput.load(authorization: .init(batchID: project.batch.id, itemID: execution.itemID),
+                    assetID: placeholder.id, home: home, snapshot: project)
+            }
+        }
     }
 
     nonisolated static func all(home: URL,
@@ -91,6 +101,7 @@ enum GenerationBatchStore {
                         approval: GenerationBatchApproval = .verifiedPrices,
                         authority supplied: GenerationExecutionAuthorityStore? = nil,
                         at date: Date = Date(),
+                        automatically: Bool = false,
                         confirm: (@MainActor () throws -> Void)? = nil) async throws -> Snapshot {
         guard let home = editor.workingRoot else {
             throw GenerationRequestError.storage("Save this project before approving a generation batch.")
@@ -103,7 +114,8 @@ enum GenerationBatchStore {
         let workingCopyGeneration = editor.openWorkingCopyGeneration
         let authorityID = try authority.authorityID(projectKey: batch.payload.projectKey, batchID: batch.id)
         let snapshot = Snapshot(batch: batch,
-            journal: try GenerationBatchJournal(approving: batch, authorityID: authorityID, approval: approval, at: date),
+            journal: try GenerationBatchJournal(approving: batch, authorityID: authorityID, approval: approval, at: date,
+                automatically: automatically),
             authorityAvailable: true)
         var checked = Set<String>()
         for item in batch.payload.items where checked.insert(item.package.id).inserted {
@@ -169,6 +181,7 @@ enum GenerationBatchStore {
             recoveredOutputs: current.recoveredOutputs)
         try candidate.validate()
         guard updatedJournal.approvedAt == current.journal.approvedAt,
+              updatedJournal.startedAutomatically == current.journal.startedAutomatically,
               updatedJournal.pricingOverrideItemIDs == current.journal.pricingOverrideItemIDs,
               updatedJournal.revision >= current.journal.revision,
               updatedJournal.revision > current.journal.revision || !addingSpendEvents.isEmpty || candidate == current else {
@@ -288,7 +301,8 @@ enum GenerationBatchStore {
         if changedLog { try editor.persistGenerationLog() }
 
         var changedMedia = false
-        for receipt in snapshots.flatMap(\.recoveredOutputs) {
+        // Without this Mac's execution record, the project's own media list decides.
+        for receipt in snapshots.filter(\.authorityAvailable).flatMap(\.recoveredOutputs) {
             guard case .project(let path) = receipt.asset.source else { continue }
             let url = try ProjectLocalFile.resolve(path, dataRoot: home)
             if let asset = editor.mediaAssets.first(where: { $0.id == receipt.asset.id }) {

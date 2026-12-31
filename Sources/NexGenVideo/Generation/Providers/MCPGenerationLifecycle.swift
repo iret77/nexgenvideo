@@ -151,14 +151,17 @@ enum MCPGenerationLifecycle {
     private static let moderationStatuses: Set<String> = ["nsfw", "ipdetected"]
     private static let failureMessageKeys = ["error_message", "errorMessage", "error", "message", "detail"]
 
+    static func statesRefusal(_ payloads: [String]) -> Bool {
+        explicitStatus(from: payloads).map { moderationStatuses.contains(normalize($0)) } == true
+    }
+
     /// The refusal a job payload states through its status word; its message text decides nothing.
     static func contentRefusal(
         from payloads: [String],
         provider: GenerationProvider,
         endpoint: String? = nil
     ) -> ProviderContentRefusal? {
-        guard let status = explicitStatus(from: payloads),
-              moderationStatuses.contains(normalize(status)) else { return nil }
+        guard statesRefusal(payloads), let status = explicitStatus(from: payloads) else { return nil }
         return ProviderContentRefusal(provider: provider, endpoint: endpoint, stage: nil, code: status,
             message: firstString(keys: failureMessageKeys, in: jsonObjects(payloads)))
     }

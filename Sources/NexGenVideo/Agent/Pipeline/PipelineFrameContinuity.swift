@@ -181,16 +181,20 @@ enum PipelineFrameContinuity {
     static func frameID(_ shotID: String, _ role: String) -> String { "earlier-frame-" + shotID + "-" + role }
 
     /// The frames of the shots right before and after this one that show another view: a full frame carries its composition over.
+    /// The view is the framing and the camera the frame's own prompt states; an unplanned camera position is never the same one.
     static func neighboursWithAnotherView(shotID: String, role: String, shots: [StoryboardTimingV1.PlannedShot],
+                                          cameras: [String: ExecutionCameraPlanV1],
                                           endBoundaries: [String: ProductionFrameBoundaryV1]) -> Set<String> {
         guard let index = shots.firstIndex(where: { $0.id == shotID }) else { return [] }
-        func view(_ shot: StoryboardTimingV1.PlannedShot, _ role: String) -> [String] {
+        func view(_ shot: StoryboardTimingV1.PlannedShot, _ role: String) -> [String]? {
+            guard let camera = cameras[shot.id], PromptComposer.ShotProjection.cameraPosition(camera, role: role) != nil else { return nil }
             let end = role == "end" ? endBoundaries[shot.id] : nil
-            return [end?.framing ?? shot.framing.scale, end?.cameraAngle ?? shot.framing.cameraView].map(ProductionIdentifierNormalizerV1.canonical)
+            let line = PromptComposer.ShotProjection.cameraLine(camera, view: shot.framing.cameraView, role: role, endBoundary: end)
+            return [end?.framing ?? shot.framing.scale, line].map(ProductionIdentifierNormalizerV1.canonical)
         }
         let own = view(shots[index], role)
         return Set([index - 1, index + 1].filter(shots.indices.contains).flatMap { neighbour in
-            ["start", "end"].filter { view(shots[neighbour], $0) != own }.map { frameID(shots[neighbour].id, $0) }
+            ["start", "end"].filter { own == nil || view(shots[neighbour], $0) != own }.map { frameID(shots[neighbour].id, $0) }
         })
     }
 

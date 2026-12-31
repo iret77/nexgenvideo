@@ -14,6 +14,10 @@ struct ProjectModelPreferences: Sendable, Equatable {
     private(set) var entries: [String: String] = [:]
     /// Bytes this build can't read (a newer schema or damage), written back unchanged until the user replaces them.
     private(set) var unreadable: Data?
+    /// The unreadable bytes the user agreed to replace with these preferences.
+    private(set) var replaced: Data?
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.entries == rhs.entries && lhs.unreadable == rhs.unreadable }
 
     init() {}
 
@@ -40,7 +44,17 @@ struct ProjectModelPreferences: Sendable, Equatable {
 
     /// Empty preferences in place of unreadable ones; readable ones unchanged.
     func replacingUnreadable() -> ProjectModelPreferences {
-        isUnreadable ? ProjectModelPreferences() : self
+        guard let unreadable else { return self }
+        var result = ProjectModelPreferences()
+        result.replaced = unreadable
+        return result
+    }
+
+    /// What a newer app saved since these were read, nil when they already account for it.
+    func newerSaved(in root: URL) -> ProjectModelPreferences? {
+        guard let saved = try? Self.read(in: root), let bytes = saved.unreadable, bytes != unreadable, bytes != replaced,
+              ProjectFileFormat.isNewer(Self.filename, data: bytes) else { return nil }
+        return saved
     }
 
     static func decode(_ data: Data) -> ProjectModelPreferences {

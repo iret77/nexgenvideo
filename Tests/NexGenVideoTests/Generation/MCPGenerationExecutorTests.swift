@@ -21,13 +21,16 @@ struct MCPGenerationExecutorTests {
         private var argumentLog: [String: [[String: Value]]] = [:]
         private let suspendedTools: Set<String>
         private let failures: [String: String]
+        private let refusals: Set<String>
 
         init(
             responses: [String: [[String]]],
             suspendedTools: Set<String> = [],
-            failures: [String: String] = [:]
+            failures: [String: String] = [:],
+            refusals: Set<String> = []
         ) {
             self.responses = responses
+            self.refusals = refusals
             self.suspendedTools = suspendedTools
             self.failures = failures
         }
@@ -46,6 +49,7 @@ struct MCPGenerationExecutorTests {
             }
             let result = queue.removeFirst()
             responses[name] = queue
+            if refusals.contains(name) { throw MCPProviderClient.ClientError.refused("The tool failed.", payloads: result) }
             return result
         }
 
@@ -1302,8 +1306,8 @@ struct MCPGenerationExecutorTests {
         #expect(await client.calledTools() == ["generate_video", "jobs_wait", "jobs_wait", "jobs_wait"])
     }
 
-    @Test("a refusal only the result tool reports is kept on every path")
-    func aRefusalInTheResultIsKept() async throws {
+    @Test("a refusal only the result tool reports is kept on every path, also when the tool reports it as its error", arguments: [false, true])
+    func aRefusalInTheResultIsKept(asToolError: Bool) async throws {
         let job: [String: Value] = ["job_id": .object(["type": .string("string")])]
         let generate = tool("generate_image", properties: ["prompt": .object(["type": .string("string")])])
         let tools = [generate, tool("job_status", properties: job), tool("job_result", properties: job)]
@@ -1314,7 +1318,7 @@ struct MCPGenerationExecutorTests {
                 "generate_image": [[#"{"job_id":"one","status":"\#(acceptance)"}"#]],
                 "job_status": [done, done, done],
                 "job_result": [refused, refused, refused],
-            ])
+            ], refusals: asToolError ? ["job_result"] : [])
             do {
                 _ = try await MCPGenerationExecutor.run(generationTool: generate, arguments: ["prompt": .string("compiled anchor")],
                     tools: tools, provider: .higgsfield, client: client, maxPollAttempts: 1, pollIntervalNanoseconds: 0)

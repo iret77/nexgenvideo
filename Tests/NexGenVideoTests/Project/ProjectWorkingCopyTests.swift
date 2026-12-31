@@ -1199,6 +1199,7 @@ struct ProjectWorkingCopyTests {
         ("pipeline/shotlist/v1.v6.yaml", "schema: shotlist/v6\n"),
         ("ngv.json", #"{"productionContract":{"id":"core.production.v2","version":"2.1.0"}}"#),
         ("media.json", #"{"version":99,"entries":[],"folders":[],"laterField":"kept"}"#),
+        ("generation-log.json", #"{"version":99,"entries":[],"spendEvents":[],"laterField":"kept"}"#),
         ("pipeline/production-knowledge-pin.json", #"{"revision":"99.0.0"}"#),
         ("pipeline/production-knowledge-pin.json", #"{"revision":"3.8.1"}"#),
     ])
@@ -1300,6 +1301,87 @@ struct ProjectWorkingCopyTests {
         try FileManager.default.createDirectory(at: absent, withIntermediateDirectories: false)
         try ProjectWorkingCopy.commit(key: key, change: change)
         #expect(try songState(in: home) == ["second", "second", "second.wav"])
+    }
+
+    private static let newerList = Data(#"{"version":99,"entries":[],"folders":[],"laterField":"kept"}"#.utf8)
+    private static let newerPreferences = Data(#"{"schema":2,"preferred":{"video_from_text":{"id":"fal-ai/veo3"}}}"#.utf8)
+
+    @Test("a media list a newer app writes while a change is prepared or installed stays", arguments: ["prepared", "installed"])
+    func newerListWrittenDuringAChangeStays(moment: String) throws {
+        let pkg = try tempPackage(), key = uniqueKey()
+        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: pkg) }
+        let home = try openWithSong(pkg, key: key)
+        let list = home.appendingPathComponent(Project.manifestFilename)
+        var change = songChange("second")
+        if moment == "prepared" {
+            change.folders.append(("extra", {
+                try FileManager.default.createDirectory(at: $0, withIntermediateDirectories: false)
+                try Self.newerList.write(to: list, options: .atomic)
+            }))
+        }
+        #expect(throws: ProjectWorkingCopy.PersistError.self) {
+            try WorkingCopyCommit.perform(change, in: home, beforeInstall: {
+                if moment == "installed" { try Self.newerList.write(to: list, options: .atomic) }
+            })
+        }
+        #expect(try songState(in: home) == ["first", String(decoding: Self.newerList, as: UTF8.self), "first.wav", "retired"])
+        #expect(!WorkingCopyCommit.isUnsettled(home))
+        #expect(try Data(contentsOf: list) == Self.newerList)
+    }
+
+    @Test("completing or taking back an interrupted change keeps what a newer app wrote since", arguments: [
+        (false, false), (false, true), (true, true),
+    ])
+    func newerListSurvivesRecovery(reverting: Bool, installed: Bool) throws {
+        let pkg = try tempPackage(), key = uniqueKey(), fm = FileManager.default
+        defer { ProjectWorkingCopy.discard(key: key); try? fm.removeItem(at: pkg) }
+        let home = try openWithSong(pkg, key: key)
+        try WorkingCopyCommit.decide(try WorkingCopyCommit.stage(songChange("second"), in: home))
+        let decided = home.appendingPathComponent(WorkingCopyCommit.name)
+        if installed {
+            for (path, item) in [("pipeline/audio", "folder-0"), (Project.timelineFilename, "file-0"), (Project.manifestFilename, "file-1")] {
+                let destination = home.appendingPathComponent(path), staged = decided.appendingPathComponent(item)
+                let previous = decided.appendingPathComponent("previous")
+                try fm.moveItem(at: destination, to: previous)
+                try fm.moveItem(at: staged, to: destination)
+                try fm.moveItem(at: previous, to: staged)
+            }
+            try fm.moveItem(at: home.appendingPathComponent("retired.json"), to: decided.appendingPathComponent("file-2"))
+        }
+        if reverting { try fm.moveItem(at: decided, to: home.appendingPathComponent(WorkingCopyCommit.revertName)) }
+        try Self.newerList.write(to: home.appendingPathComponent(Project.manifestFilename), options: .atomic)
+
+        // Refused as a newer project, not set aside as damaged.
+        let error = #expect(throws: ProjectWorkingCopy.PersistError.self) { try ProjectWorkingCopy.open(key: key, packageURL: pkg) }
+        #expect(error?.recoverySuggestion?.contains("Update NexGenVideo") == true)
+        let list = String(decoding: Self.newerList, as: UTF8.self)
+        #expect(try songState(in: home) == (installed && !reverting
+            ? ["second", list, "second.wav"] : ["first", list, "first.wav", "retired"]))
+        #expect(!WorkingCopyCommit.isUnsettled(home))
+    }
+
+    @Test("newer model preferences stay while the rest of a change is written", arguments: ["before", "installed", "interrupted"])
+    func newerPreferencesDoNotStopAChange(moment: String) throws {
+        let pkg = try tempPackage(), key = uniqueKey()
+        defer { ProjectWorkingCopy.discard(key: key); try? FileManager.default.removeItem(at: pkg) }
+        let home = try openWithSong(pkg, key: key)
+        let preferences = home.appendingPathComponent(ProjectModelPreferences.filename)
+        for data in [nil, Data(#"{"preferred":{},"schema":1}"#.utf8)] as [Data?] {
+            try? FileManager.default.removeItem(at: preferences)
+            var change = songChange(data == nil ? "second" : "third")
+            change.files.append((ProjectModelPreferences.filename, data))
+            func newerAppWrites() throws { try Self.newerPreferences.write(to: preferences, options: .atomic) }
+            if moment == "before" { try newerAppWrites() }
+            if moment == "interrupted" {
+                try WorkingCopyCommit.decide(try WorkingCopyCommit.stage(change, in: home))
+                try newerAppWrites()
+                try WorkingCopyCommit.finishInterrupted(in: home)
+            } else {
+                try WorkingCopyCommit.perform(change, in: home, beforeInstall: { if moment == "installed" { try newerAppWrites() } })
+            }
+            #expect(try Data(contentsOf: preferences) == Self.newerPreferences)
+            #expect(try songState(in: home).first == (data == nil ? "second" : "third"))
+        }
     }
 
     @Test("taking a change back also restores the files it removed")
@@ -1590,6 +1672,7 @@ struct ProjectWorkingCopyTests {
     @Test("a save is refused when a newer app wrote into the open copy", arguments: [
         ("pipeline/brief.yaml", "schema: brief/v9\n"),
         ("media.json", #"{"version":99,"entries":[],"folders":[],"laterField":"kept"}"#),
+        ("generation-log.json", #"{"version":99,"entries":[],"spendEvents":[],"laterField":"kept"}"#),
     ])
     @MainActor func newerFilesInTheOpenCopyAreNeverSaved(path: String, contents: String) async throws {
         let directory = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
@@ -1603,13 +1686,15 @@ struct ProjectWorkingCopyTests {
         let file = working.appendingPathComponent(path)
         try Data(contents.utf8).write(to: file)
         let before = try packageFiles(pkg)
-        if path == Project.manifestFilename {
+        if !path.hasPrefix("pipeline/") {
             // Every edit and chat draft writes this checkpoint, long before the next save or refresh.
             #expect(throws: ProjectWorkingCopy.PersistError.self) { try document.checkpointForProductionUpgrade() }
             let key = try #require(document.editorViewModel.openWorkingCopyKey)
-            let list = try JSONEncoder().encode(MediaManifest())
             #expect(throws: ProjectWorkingCopy.PersistError.self) {
-                try ProjectWorkingCopy.commit(key: key, change: .init(files: [(path, list)]))
+                try ProjectWorkingCopy.commit(key: key, change: .init(files: [(path, Data("{}".utf8))]))
+            }
+            if path == Project.generationLogFilename {
+                #expect(throws: ProjectWorkingCopy.PersistError.self) { try document.editorViewModel.persistGenerationLog() }
             }
             #expect(try Data(contentsOf: file) == Data(contents.utf8))
         }

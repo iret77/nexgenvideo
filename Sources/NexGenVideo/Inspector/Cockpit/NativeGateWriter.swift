@@ -79,7 +79,7 @@ enum NativeGateWriter {
     /// Approve `phase` (with optional notes) and persist. Port of `gates.approve` / MCP `approve_gate`.
     /// Enforces the active pack's deterministic hard-gate precondition first — the same guard the agent
     /// tool path uses — so a manual Pipeline-panel approval can't rubber-stamp a phase whose real
-    /// artifact is missing.
+    /// artifact is missing. `reviewed` is what the documents held at the user's click; without it, what they hold now.
     static func approve(
         projectDir: URL,
         phase: String,
@@ -88,7 +88,8 @@ enum NativeGateWriter {
         declaredProductionContract: HostProductionContractBinding?,
         editor: EditorViewModel? = nil,
         executionCoordinator: PipelinePhaseRunCoordinator,
-        notes: String? = nil
+        notes: String? = nil,
+        reviewed: [String: String]? = nil
     ) async throws {
         try editor?.requireAppliedBriefEdits(phase: phase)
         let lease = try beginGateMutation(
@@ -102,6 +103,7 @@ enum NativeGateWriter {
                 id: lease.id
             )
         }
+        let reviewed = reviewed ?? (try? PhaseArtifactReadState.contents(phase: phase, dataRoot: lease.root))
         try await requireApprovalReady(
             projectDir: projectDir,
             phase: phase,
@@ -120,7 +122,15 @@ enum NativeGateWriter {
             declaredBinding: declaredBinding,
             declaredProductionContract: declaredProductionContract
         ) { gates in
+            try requireUnchanged(since: reviewed, phase: phase, dataRoot: lease.root)
             GatesOperations.approve(&gates, phase: phase, notes: notes)
+        }
+    }
+
+    /// The check runs beside the app, so the documents can be replaced meanwhile. An approval covers only what was there at the click.
+    private static func requireUnchanged(since reviewed: [String: String]?, phase: String, dataRoot: URL) throws {
+        guard let reviewed, (try? PhaseArtifactReadState.contents(phase: phase, dataRoot: dataRoot)) == reviewed else {
+            throw WriteError.failed("\(PhaseDisplay.label(phase)) changed during the check. Review it, then approve again.")
         }
     }
 
@@ -262,6 +272,8 @@ enum NativeGateWriter {
         executionCoordinator: PipelinePhaseRunCoordinator,
         notes: String? = nil
     ) async throws {
+        let approves = state == .approved || state == .approvedWithNotes
+        if approves { try editor?.requireAppliedBriefEdits(phase: phase) }
         let lease = try beginGateMutation(
             projectDir: projectDir,
             label: "Update \(phase)",
@@ -273,7 +285,8 @@ enum NativeGateWriter {
                 id: lease.id
             )
         }
-        if state == .approved || state == .approvedWithNotes {
+        let reviewed = try? PhaseArtifactReadState.contents(phase: phase, dataRoot: lease.root)
+        if approves {
             try await requireApprovalReady(
                 projectDir: projectDir,
                 phase: phase,
@@ -292,6 +305,7 @@ enum NativeGateWriter {
             declaredProductionContract: declaredProductionContract
         )
         let order = try PhaseContractRuntime.order(workflow: resolved.workflow)
+        if approves { try editor?.requireAppliedBriefEdits(phase: phase) }
         try mutate(
             projectDir: projectDir,
             declaredPack: declaredPack,
@@ -306,6 +320,7 @@ enum NativeGateWriter {
                     "Can't revise future phase \"\(phase)\" before reaching it."
                 )
             }
+            if approves { try requireUnchanged(since: reviewed, phase: phase, dataRoot: lease.root) }
             try GatesOperations.setStateAndInvalidateDownstream(
                 &gates,
                 phase: phase,

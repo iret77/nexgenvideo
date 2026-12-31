@@ -131,6 +131,7 @@ enum PipelineProductionPromptCompiler {
                 let role = frameRole ?? "start"
                 let otherViews = try ProductionKnowledgePinStoreV1.revision(dataRoot: dataRoot).appliesEvidenceDoctrine
                     ? PipelineFrameContinuity.neighboursWithAnotherView(shotID: shotID, role: role, shots: board.timing.shots,
+                                                                        cameras: Dictionary(projection.shots.map { ($0.id, $0.camera) }, uniquingKeysWith: { first, _ in first }),
                                                                         endBoundaries: projection.endFrameBoundaries) : []
                 bindings += PipelineFrameContinuity.anchors(shotID: shotID, role: role, rows: context.shots ?? [],
                     order: board.timing.mode == .multicam ? [shotID] : board.timing.shots.map(\.id),

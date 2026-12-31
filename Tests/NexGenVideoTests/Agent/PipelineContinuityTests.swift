@@ -146,19 +146,44 @@ struct PipelineContinuityTests {
             .init(id: id, primaryStepID: "step", startTicks: 0, durationTicks: 24, cameraID: nil,
                   framing: .init(scale: "wide", composition: id, cameraView: view), moments: [])
         }
-        func anchors(_ views: [String]) throws -> [String] {
+        func anchors(_ views: [String], cameras: [ExecutionCameraPlanV1]? = nil, role: String = "start",
+                     ends: [String: ProductionFrameBoundaryV1] = [:]) throws -> [String] {
             let shots = views.enumerated().map { shot("shot-\($0.offset + 1)", view: $0.element) }
             let last = try #require(shots.last?.id)
-            let excluded = PipelineFrameContinuity.neighboursWithAnotherView(shotID: last, role: "start", shots: shots, endBoundaries: [:])
-            return PipelineFrameContinuity.anchors(shotID: last, role: "start", rows: shots.map { opening($0.id) }, order: shots.map(\.id),
+            let excluded = PipelineFrameContinuity.neighboursWithAnotherView(shotID: last, role: role, shots: shots,
+                cameras: Dictionary(uniqueKeysWithValues: shots.enumerated().map {
+                    ($0.element.id, cameras?[$0.offset] ?? .init(movementID: CameraMovement.static.rawValue, placement: "At the door"))
+                }), endBoundaries: ends)
+            return PipelineFrameContinuity.anchors(shotID: last, role: role, rows: shots.map { opening($0.id) }, order: shots.map(\.id),
                 predecessorShotID: shots.dropLast().last?.id, canon: try canon(), planned: [], excluding: excluded) { shotID, role in
-                    role == "start" ? Frame(shotID: shotID, role: role, path: "frames/\(shotID).png", sha256: "") : nil
+                    shotID != last && role == (ends.isEmpty ? "start" : "end")
+                        ? Frame(shotID: shotID, role: role, path: "frames/\(shotID).png", sha256: "") : nil
                 }.map(\.path)
         }
         #expect(try anchors(["frontal", "Frontal"]) == ["frames/shot-1.png"])
         #expect(try anchors(["frontal", "from behind"]).isEmpty)
         // A frame that is not adjacent may still prove an identity.
         #expect(try anchors(["frontal", "frontal", "from behind"]) == ["frames/shot-1.png"])
+
+        // The same angle from another position, endpoint or height is another view.
+        func camera(_ placement: String?, to endpoint: String? = nil) -> ExecutionCameraPlanV1 {
+            .init(movementID: endpoint == nil ? CameraMovement.static.rawValue : CameraMovement.dollyIn.rawValue, placement: placement, endpoint: endpoint)
+        }
+        func end(_ height: String?) -> ProductionFrameBoundaryV1 {
+            .init(characterCount: 0, characterPositions: "", gaze: "", visibleZones: [], framing: "wide", cameraAngle: "frontal", cameraHeight: height)
+        }
+        let views = ["frontal", "frontal"]
+        #expect(try anchors(views, cameras: [camera("At the door"), camera("At the door")]) == ["frames/shot-1.png"])
+        #expect(try anchors(views, cameras: [camera("At the door"), camera("At the window")]).isEmpty)
+        func endAnchors(_ cameras: [ExecutionCameraPlanV1], _ heights: [String?]) throws -> [String] {
+            try anchors(views, cameras: cameras, role: "end", ends: ["shot-1": end(heights[0]), "shot-2": end(heights[1])])
+        }
+        let moves = [camera("At the door", to: "At the table"), camera("At the window", to: "At the table")]
+        #expect(try endAnchors(moves, ["eye level", "eye level"]) == ["frames/shot-1.png"])
+        #expect(try endAnchors(moves, ["eye level", "at the floor"]).isEmpty)
+        #expect(try endAnchors([moves[0], camera("At the door", to: "At the stove")], ["eye level", "eye level"]).isEmpty)
+        let unplanned = ExecutionCameraPlanV1(movementID: CameraMovement.dollyIn.rawValue, placement: "At the door")
+        #expect(try endAnchors([unplanned, unplanned], ["eye level", "eye level"]).isEmpty)
     }
 
     @Test func eachBoundaryFrameUsesOnlyTheStateItShows() throws {

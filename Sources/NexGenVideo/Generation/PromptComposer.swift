@@ -108,6 +108,18 @@ enum PromptComposer {
             return videoDirectives + ["Approved rescue-cut fallback: \(rescueCut)"]
         }
 
+        /// Where the camera stands in a boundary frame; nil at the end of a move whose endpoint is not planned.
+        static func cameraPosition(_ camera: ExecutionCameraPlanV1, role: String?) -> String? {
+            guard role == "end" else { return camera.placement }
+            return camera.endpoint ?? (camera.movementID == CameraMovement.static.rawValue ? camera.placement : nil)
+        }
+
+        /// Position, angle and height of the camera as the prompt of a boundary frame states them.
+        static func cameraLine(_ camera: ExecutionCameraPlanV1, view: String, role: String?, endBoundary: ProductionFrameBoundaryV1?) -> String {
+            [cameraPosition(camera, role: role), endBoundary?.cameraAngle ?? view, endBoundary?.cameraHeight]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "; ")
+        }
+
         init(execution: ExecutionShotV1, intent: ShotPlanningDraftV1.ShotIntent, bible: Bible,
              entityIDs: [String] = [], boundaryRole: String? = nil, visualDirectives: [String] = [],
              endBoundary: ProductionFrameBoundaryV1? = nil, cutHandles: PipelineProductionCutHandles.Planned? = nil) {
@@ -118,11 +130,7 @@ enum PromptComposer {
             }
             frameRole = boundaryRole
             let boundary = boundaryRole == "end" ? endBoundary : nil
-            let endCamera = execution.camera.endpoint
-                ?? (execution.camera.movementID == CameraMovement.static.rawValue ? execution.camera.placement : nil)
-            let boundaryCamera = boundaryRole == "end" ? endCamera : execution.camera.placement
-            camera = [boundaryCamera, boundary?.cameraAngle ?? intent.camera.framing.cameraView, boundary?.cameraHeight]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "; ")
+            camera = Self.cameraLine(execution.camera, view: intent.camera.framing.cameraView, role: boundaryRole, endBoundary: boundary)
             cameraMovement = intent.camera.movement.promptProse(detail: intent.camera.movementDetail)
             cameraMovementKind = intent.camera.movement
             cameraMovementDetail = intent.camera.movementDetail

@@ -8,7 +8,15 @@ enum PipelineScenePlanWaiver {
 
     struct Scene: Equatable {
         let id: String
+        /// The scene's place in the Script, as the Script shows it.
+        let number: Int
         let title: String
+
+        /// The choice in the director's words: the number first, so equal or long titles stay apart, then what choosing it does.
+        var choiceLabel: String {
+            String(localized: "scene.plan.waiver.skip", defaultValue: "Scene \(number) without a plan · \(title)",
+                comment: "Choice that skips the continuity plan of one scene: its number in the Script and its title")
+        }
     }
 
     /// The scenes of the approved Shot Planning that need a plan, with their Script titles.
@@ -19,11 +27,28 @@ enum PipelineScenePlanWaiver {
         let needsPlan = Set(zip(draft.shots, board.timing.shots).compactMap { intent, shot -> String? in
             intent.sourceMode == .imported ? nil : sceneByStep[shot.primaryStepID]
         })
-        return try PlanningWriterIO.script(dataRoot: dataRoot).scenes
-            .filter { needsPlan.contains($0.id) }.map { Scene(id: $0.id, title: $0.title) }
+        return try PlanningWriterIO.script(dataRoot: dataRoot).scenes.enumerated()
+            .filter { needsPlan.contains($0.element.id) }
+            .map { Scene(id: $0.element.id, number: $0.offset + 1, title: $0.element.title) }
     }
 
-    /// The card's wording belongs to the host: it shows each scene by its title and never by a short name that says something else.
+    /// The card as the director sees it: the agent names each scene by its title, the host adds the number and the action.
+    /// A scene the agent named wrongly keeps that name, which `validate` refuses.
+    static func numbered(_ dialog: AgentDialog, scenes: [Scene]) -> AgentDialog {
+        guard dialog.workflowDecision == .scenePlanWaiver else { return dialog }
+        let named = Dictionary(scenes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return dialog.replacingSections(dialog.sections.map { section in
+            guard section.id == sectionID, case .choices(let options, let multiSelect) = section.kind else { return section }
+            return AgentDialog.Section(id: section.id, label: section.label, shortLabel: section.shortLabel,
+                kind: .choices(options: options.map { option in
+                    guard option.id != keepOptionID, let scene = named[option.id], scene.title == option.label else { return option }
+                    return AgentDialog.Choice(id: option.id, label: scene.choiceLabel, shortLabel: scene.choiceLabel)
+                }, multiSelect: multiSelect),
+                allowsCustom: section.allowsCustom, required: section.required)
+        })
+    }
+
+    /// The card's wording belongs to the host: it shows each scene by its label and never by a short name that says something else.
     static func display(_ sections: [AgentDialog.Section]) -> (title: String, sections: [AgentDialog.Section], confirmLabel: String) {
         let keep = String(localized: "scene.plan.waiver.keep", defaultValue: "Keep the plan",
             comment: "Choice that skips no scene continuity plan")
@@ -44,12 +69,12 @@ enum PipelineScenePlanWaiver {
     }
 
     static func validate(_ dialog: AgentDialog, scenes: [Scene]) throws {
-        let titles = Dictionary(scenes.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+        let labels = Dictionary(scenes.map { ($0.id, $0.choiceLabel) }, uniquingKeysWith: { first, _ in first })
         guard dialog.workflowDecision == .scenePlanWaiver, dialog.fileIntake == nil, dialog.withHostWording == dialog,
               dialog.intro?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false,
               dialog.sections.count == 1, let section = dialog.sections.first, section.id == sectionID, !section.allowsCustom,
               case .choices(let options, let multiSelect) = section.kind, multiSelect,
-              options.last?.id == keepOptionID, options.dropLast().allSatisfy({ titles[$0.id] == $0.label }) else {
+              options.last?.id == keepOptionID, options.dropLast().allSatisfy({ labels[$0.id] == $0.label }) else {
             throw ToolError(
                 "The scene plan waiver dialog needs an intro that says what is skipped and one multi-select scene_plan_waiver section without an Other field: one option per scene the director asked to skip, with the scene ID as id and the exact scene title as label, and keep_plan as the last option. Scenes that need a plan: "
                     + scenes.map { "\($0.id) = \"\($0.title)\"" }.joined(separator: "; ")
@@ -91,8 +116,17 @@ enum PipelineScenePlanWaiver {
 }
 
 extension PipelineAgentHarness {
-    /// Keeps the answer with its phase and logs the director's waiver or its revocation with it. A choice that says nothing or
-    /// contradicts itself leaves both files as they were.
+    /// The host's wording of a scene plan card, for one the agent presents and for one saved before the host numbered the scenes.
+    func numberedScenePlanDialog(_ dialog: AgentDialog, editor: EditorViewModel) -> AgentDialog {
+        guard dialog.workflowDecision == .scenePlanWaiver,
+              let dataRoot = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+              let scenes = try? PipelineScenePlanWaiver.scenes(dataRoot: dataRoot) else { return dialog }
+        return PipelineScenePlanWaiver.numbered(dialog, scenes: scenes)
+    }
+
+    /// Logs the director's waiver or its revocation and keeps the answer with its phase. The log is written first and alone
+    /// decides; an answer that does not match it, as after an interruption between the two writes, no longer counts
+    /// (`PhaseDecisionLedger.current`). A choice that says nothing or contradicts itself leaves both files as they were.
     func recordScenePlanAnswer(_ dialog: AgentDialog, result: AgentDialogResult, editor: EditorViewModel) throws {
         guard let dataRoot = editor.workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else {
             throw ToolError("Open the production before answering this question.")
@@ -107,15 +141,16 @@ extension PipelineAgentHarness {
         }
         try PipelineScenePlanWaiver.guardPresentation(dialog, phase: phase, dataRoot: dataRoot)
         let decisions = try PipelineScenePlanWaiver.resolve(dialog, result: result, recordedAt: currentTimestamp())
-        let ledger = PhaseDecisionLedger.url(dataRoot: dataRoot)
-        let earlier = FileManager.default.fileExists(atPath: ledger.path) ? try Data(contentsOf: ledger) : nil
-        try recordPhaseAnswer(dialog, result: result, editor: editor)
+        let log = dataRoot.appendingPathComponent(ScenePlanWaiverLogV1.relativePath)
+        let earlier = FileManager.default.fileExists(atPath: log.path) ? try Data(contentsOf: log) : nil
+        if let key = editor.openWorkingCopyKey { try ProjectWorkingCopy.markDirty(key: key) }
+        let changed = try SceneContinuityPlanStoreV1.record(decisions, dataRoot: dataRoot)
         do {
-            if let key = editor.openWorkingCopyKey { try ProjectWorkingCopy.markDirty(key: key) }
-            guard try SceneContinuityPlanStoreV1.record(decisions, dataRoot: dataRoot) else { return }
+            guard try storePhaseAnswer(dialog, result: result, editor: editor) || changed else { return }
         } catch {
-            if let earlier { try earlier.write(to: ledger, options: .atomic) }
-            else if FileManager.default.fileExists(atPath: ledger.path) { try FileManager.default.removeItem(at: ledger) }
+            if changed {
+                if let earlier { try earlier.write(to: log, options: .atomic) } else { try FileManager.default.removeItem(at: log) }
+            }
             throw error
         }
         editor.onPipelineChanged?()

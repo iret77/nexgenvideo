@@ -6,8 +6,8 @@ extension GenerationBatchStore.Snapshot {
     func refusalHold(itemID: String, home: URL) throws -> String? {
         guard let item = batch.payload.items.first(where: { $0.id == itemID }) else { return nil }
         if let refused = batch.refusedItem(holding: itemID, journal: journal) { return ProviderRefusalLog.holdReason(refused.purpose) }
-        let refusal = try ProviderRefusalLog.refusal(binding: item.refusalScope, approvedAt: journal.approvedAt, home: home)
-        return refusal.map { ProviderRefusalLog.holdReason($0.asset) }
+        return try ProviderRefusalLog.holdReason(for: item.refusalScope, approvedAt: journal.approvedAt,
+            isAutomatic: journal.startedAutomatically == true, home: home)
     }
 }
 

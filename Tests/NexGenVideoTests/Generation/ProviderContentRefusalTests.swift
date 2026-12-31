@@ -594,6 +594,67 @@ struct ProviderContentRefusalTests {
         #expect(editor.generationLog.spendEvents.contains { $0.kind == .released } == refusedMeanwhile)
     }
 
+    @Test("an automatic start also stops for a refusal nobody can match, up to the send", arguments: [true, false])
+    func anUnmatchedRefusalDuringThePreparationStopsAnAutomaticStart(automatic: Bool) async throws {
+        let (root, editor, dataRoot) = try pipelineEditor(.v3_8_2)
+        defer { cleanup(root) }
+        let approvedAt = Date()
+        let refusal = record(transaction: "lost", input: nil, at: approvedAt.addingTimeInterval(1))
+        let client = WaitingMCPClient { _ = try ProviderRefusalLog.append(refusal, dataRoot: dataRoot) }
+        editor.generationService.reconciliation = ProviderRunReconciliation(mcpClient: { _ in client })
+        let target = ResolvedGenerationTarget(modelId: "seedance", provider: .higgsfield, endpoint: "generate_image",
+            binding: ProviderBinding(provider: .higgsfield, transport: .mcp, kind: .generation, providerRef: "generate_image", billing: .perCall))
+        editor.generationLog.spendEvents = [GenerationSpendEvent(transactionId: "run", kind: .reserved, model: target.modelId,
+            provider: target.provider, transport: target.transport, endpoint: target.endpoint)]
+        var authorization = GenerationAuthorization(transactionId: "run", target: target, estimate: nil)
+        authorization.approvedAt = approvedAt
+        authorization.startedAutomatically = automatic
+        let id = editor.generationService.generate(genInput: shotInput(), assetType: .image, placeholderDuration: 1,
+            buildParams: { _ in .image(.init(prompt: "The mouse turns left.", aspectRatio: "16:9", resolution: nil,
+                quality: nil, imageURLs: [], numImages: 1)) },
+            fileExtension: "png", projectURL: editor.workingRoot, editor: editor, authorization: authorization)
+        await editor.generationService.waitForGeneration(placeholderId: id)
+
+        #expect(await client.sent == (automatic ? 0 : 1))
+        #expect(editor.generationLog.spendEvents.contains { $0.kind == .released } == automatic)
+    }
+
+    @Test func anUnmatchedRefusalHoldsOnlyABatchThatStartedWithoutACard() async throws {
+        let (root, editor, package, _) = try await preparedProject(.v3_8_2)
+        defer { cleanup(root) }
+        let home = try #require(editor.workingRoot), dataRoot = try #require(DataRootResolver.dataRoot(of: home))
+        let refusedAt = Date()
+        #expect(try ProviderRefusalLog.append(record(transaction: "lost", input: nil, at: refusedAt), dataRoot: dataRoot))
+        for (automatic, offset) in [(true, -1.0), (false, -1.0), (true, 1.0)] {
+            let batch = try GenerationBatch(payload: .init(nonce: UUID(), projectKey: package.payload.binding.projectKey, phase: nil, items: [
+                .init(id: UUID().uuidString, purpose: "Lantern", package: package),
+            ]))
+            _ = try await GenerationBatchStore.approve(batch, editor: editor, at: refusedAt.addingTimeInterval(offset), automatically: automatic)
+            let saved = try GenerationBatchStore.load(id: batch.id, home: home)
+            #expect((try saved.refusalHold(itemID: batch.payload.items[0].id, home: home) != nil) == (automatic && offset < 0))
+            // An approval by card writes the same journal as before.
+            let text = String(decoding: try GenerationPackageV1.canonicalData(saved.journal), as: UTF8.self)
+            #expect(text.contains("startedAutomatically") == automatic)
+        }
+    }
+
+    @Test func noProviderClientSendsAPaidRequestWithoutItsApproval() async throws {
+        struct Withdrawn: Error {}
+        let session = HTTPFixture.session([:])
+        defer { session.invalidateAndCancel() }
+        let fal = FalClient(apiKey: "test-key", session: session, pollIntervalNanoseconds: 0, retryBaseDelayNanoseconds: 0)
+        let elevenLabs = ElevenLabsClient(apiKey: "test-key", session: session)
+        await PaidSend.$approval.withValue({ throw Withdrawn() }) {
+            await #expect(throws: PaidSend.Withheld.self) {
+                _ = try await fal.submit(endpoint: Self.endpoint, inputBody: Data("{}".utf8))
+            }
+            await #expect(throws: PaidSend.Withheld.self) {
+                _ = try await elevenLabs.soundEffect(text: "A door closes.", durationSeconds: 2)
+            }
+        }
+        #expect(HTTPFixture.requests().isEmpty)
+    }
+
     @Test func aRunWithoutItsPlaceholderKeepsWhatWasRefused() async throws {
         let (root, editor, package, _) = try await preparedProject(.v3_8_2)
         defer { cleanup(root) }

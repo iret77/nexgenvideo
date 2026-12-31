@@ -383,18 +383,18 @@ final class GenerationBatchCoordinator {
     /// Under a phase grant, authority is created only while that grant still holds; else the batch stays pending.
     @discardableResult
     func approve(editor: EditorViewModel, expectedBatchID: String, approval: GenerationBatchApproval = .verifiedPrices,
-                 underPhaseApproval grant: PhaseSpendApproval? = nil) async -> Bool {
+                 underPhaseApproval grant: PhaseSpendApproval? = nil, reviewedByUser: Bool = false) async -> Bool {
         var approved = false
         let approvedAt = Date()
         await prepareOwned(editor: editor) {
             approved = await self.performApprove(editor: editor, expectedBatchID: expectedBatchID, approval: approval,
-                underPhaseApproval: grant, at: approvedAt)
+                underPhaseApproval: grant, reviewedByUser: reviewedByUser, at: approvedAt)
         }
         return approved
     }
 
     private func performApprove(editor: EditorViewModel, expectedBatchID: String, approval: GenerationBatchApproval,
-                                underPhaseApproval grant: PhaseSpendApproval?, at approvedAt: Date) async -> Bool {
+                                underPhaseApproval grant: PhaseSpendApproval?, reviewedByUser: Bool, at approvedAt: Date) async -> Bool {
         guard let manifest = pending, manifest.id == expectedBatchID, !approving, !isRecovering,
               manifest.totalEUR != nil || approval == .acceptUnknownPrices else { return false }
         approving = true
@@ -411,7 +411,8 @@ final class GenerationBatchCoordinator {
                       approvedAt: grant.grantedAt, home: editor.workingRoot) else { throw PhaseSpendApprovalEnded() }
         }
         do {
-            _ = try await GenerationBatchStore.approve(manifest, editor: editor, approval: approval, at: approvedAt, confirm: confirm)
+            _ = try await GenerationBatchStore.approve(manifest, editor: editor, approval: approval, at: approvedAt,
+                automatically: grant != nil && !reviewedByUser, confirm: confirm)
             pending = nil
             recoveries = [:]
             error = nil
@@ -448,7 +449,7 @@ final class GenerationBatchCoordinator {
             error = "This phase can't be approved as a whole right now. Approve this batch on its own."
             return
         }
-        await approveRecordingPhaseRun(manifest, editor: editor, grant: grant)
+        await approveRecordingPhaseRun(manifest, editor: editor, grant: grant, reviewedByUser: true)
     }
 
     /// Approves a presented batch under an active phase approval through the same call the approve
@@ -473,15 +474,18 @@ final class GenerationBatchCoordinator {
     }
 
     func approveRecordingPhaseRun(_ manifest: GenerationBatch, editor: EditorViewModel,
-                                  grant: PhaseSpendApproval?) async {
-        await prepareOwned(editor: editor) { await self.performApproveRecordingPhaseRun(manifest, editor: editor, grant: grant) }
+                                  grant: PhaseSpendApproval?, reviewedByUser: Bool = false) async {
+        await prepareOwned(editor: editor) {
+            await self.performApproveRecordingPhaseRun(manifest, editor: editor, grant: grant, reviewedByUser: reviewedByUser)
+        }
     }
 
     private func performApproveRecordingPhaseRun(_ manifest: GenerationBatch, editor: EditorViewModel,
-                                                 grant: PhaseSpendApproval?) async {
+                                                 grant: PhaseSpendApproval?, reviewedByUser: Bool) async {
         if let grant, !PhaseSpendApprovalController.covers(grant, priceKnown: manifest.totalEUR != nil) { return }
         let approved = await approve(editor: editor, expectedBatchID: manifest.id,
-            approval: manifest.totalEUR == nil ? .acceptUnknownPrices : .verifiedPrices, underPhaseApproval: grant)
+            approval: manifest.totalEUR == nil ? .acceptUnknownPrices : .verifiedPrices, underPhaseApproval: grant,
+            reviewedByUser: reviewedByUser)
         guard approved, !Task.isCancelled, GenerationBatchExecutionLifetime.current?.isAbandoned != true else { return }
         let count = manifest.payload.items.count
         editor.phaseSpendApproval.recordRun(

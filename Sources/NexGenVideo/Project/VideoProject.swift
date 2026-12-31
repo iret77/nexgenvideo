@@ -441,6 +441,7 @@ final class VideoProject: NSDocument {
             try requireEditableWorkingCopy()
             snapshotTimeline = try JSONEncoder().encode(editorViewModel.timeline)
             snapshotEditorState = try ProjectEditorState.capture(editorViewModel.timeline)
+            editorViewModel.adoptNewerModelPreferences()
             snapshotModelPreferences = editorViewModel.projectModelPreferences
             snapshotManifest = try JSONEncoder().encode(editorViewModel.mediaManifest)
             snapshotGenerationLog = try JSONEncoder().encode(editorViewModel.generationLog)
@@ -502,6 +503,7 @@ final class VideoProject: NSDocument {
         draftCheckpointTask = nil
         try requireEditableWorkingCopy()
         guard let key = editorViewModel.openWorkingCopyKey else { throw CocoaError(.fileWriteUnknown) }
+        editorViewModel.adoptNewerModelPreferences()
         var chatFiles: [(name: String, data: Data)] = []
         for session in editorViewModel.agentService.sessions where session.hasPersistedContent {
             guard let data = ChatSessionStore.encodeSession(session) else { throw CocoaError(.fileWriteUnknown) }

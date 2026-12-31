@@ -215,10 +215,54 @@ extension EditorViewModel {
         return storyPanelDrafts.unappliedCommand(against: brief)
     }
 
-    /// An approval never covers a Brief whose shown edits are not in the file.
+    /// An approval never covers a Brief that lacks an edit the user made, whether it is still in the form or already
+    /// sent to the AI. Every approval path calls this directly before it writes; it reads the file, not the last refresh.
     func requireAppliedBriefEdits(phase: String) throws {
-        guard phase == "brief", pendingBriefEdits != nil else { return }
-        throw GateBlocked("Apply or discard the Brief changes before approving.")
+        guard phase == "brief" else { return }
+        let saved = workingRoot.flatMap { DataRootResolver.dataRoot(of: $0) }
+            .flatMap { try? NativeCockpitReader.briefJSON(dataRoot: $0) }
+            .flatMap { try? JSONDecoder().decode(BriefData.self, from: $0) }
+        guard let current = saved ?? brief else { return }
+        let working = agentService.isStreaming || agentService.hasPendingHostFollowUp
+        // Nobody works on them any more: they return to the form, where the user applies or discards them.
+        if !working { storyPanelDrafts.settleSentEdits(brief: current) }
+        if storyPanelDrafts.unappliedCommand(against: current) != nil {
+            throw GateBlocked("Apply or discard the Brief changes before approving.")
+        }
+        if storyPanelDrafts.awaitsSentEdits(in: current) {
+            throw GateBlocked("Your Brief changes are still being applied. Approve when they are in the Brief.")
+        }
+    }
+
+    /// Why the Brief edits cannot be applied right now. An approval that is being checked finishes first.
+    var briefEditsBlocker: String? {
+        let gate = agentService.pendingGateApproval
+        let answersCard = gate?.phase == "brief" && gate?.isRewind == false
+        if answersCard, agentService.gateApprovalIsWriting { return "Wait for the Brief approval to finish." }
+        if let root = workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }),
+           pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) != nil {
+            return "Wait for the current phase operation to finish."
+        }
+        return answersCard ? nil : agentService.newWorkBlockReason
+    }
+
+    /// Orders the form's Brief edits and returns why it could not; the form then keeps them.
+    func applyBriefEdits(_ command: String) async -> String? {
+        if let briefEditsBlocker { return briefEditsBlocker }
+        let gate = agentService.pendingGateApproval
+        let draft = DecisionNoteDraft(phase: "brief", action: .changes)
+        draft.text = command
+        guard await submitDecisionNote(draft, approvalID: gate?.phase == "brief" ? gate?.id : nil) else {
+            return draft.error ?? agentService.sendRefusalReason
+        }
+        if let brief { storyPanelDrafts.send(brief: brief) }
+        return nil
+    }
+
+    func discardBriefEdits() {
+        guard let brief else { return }
+        storyPanelDrafts.discard(brief: brief)
+        agentService.clearBriefApprovalError()
     }
 
     /// After a turn: edits the agent did not write into the Brief are the user's again.
@@ -234,18 +278,13 @@ struct BriefEditsDecision: View {
     @State private var failure: String?
     @State private var submitting = false
 
-    private var blocker: String? {
-        if let gate = editor.agentService.pendingGateApproval, gate.phase == "brief", !gate.isRewind {
-            return editor.agentService.gateApprovalIsWriting ? "Wait for the Brief approval to finish." : nil
-        }
-        return editor.agentService.newWorkBlockReason
-    }
+    private var blocker: String? { editor.briefEditsBlocker }
 
     var body: some View {
         DecisionBar(systemImage: "pencil.circle", tint: editor.projectPalette.accent, title: "You changed the Brief.") {
             Text(failure ?? blocker ?? "Apply these changes before approving the Brief.")
         } details: { EmptyView() } secondary: {
-            Button("Discard") { if let brief = editor.brief { editor.storyPanelDrafts.discard(brief: brief) } }
+            Button("Discard") { editor.discardBriefEdits() }
                 .disabled(submitting)
                 .reviewAcceptanceProbe("production.brief.discard")
         } primary: {
@@ -253,12 +292,7 @@ struct BriefEditsDecision: View {
                 guard !submitting, blocker == nil else { return }
                 submitting = true
                 Task {
-                    let draft = DecisionNoteDraft(phase: "brief", action: .changes)
-                    draft.text = command
-                    let accepted = await editor.submitDecisionNote(draft,
-                        approvalID: editor.agentService.pendingGateApproval?.phase == "brief" ? editor.agentService.pendingGateApproval?.id : nil)
-                    if accepted, let brief = editor.brief { editor.storyPanelDrafts.send(brief: brief) }
-                    else { failure = draft.error }
+                    failure = await editor.applyBriefEdits(command)
                     submitting = false
                 }
             }

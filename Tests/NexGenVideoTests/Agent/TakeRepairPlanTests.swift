@@ -167,13 +167,16 @@ struct TakeRepairPlanTests {
     }
 
     @Test func withoutADecisionAKnowledge382TakeIsNotRepeatedWithALongerPrompt() throws {
-        func refusal(_ prompt: String, _ revision: ProductionKnowledgeRevisionV1, plan: String = "plan", hasDecision: Bool = false) throws -> String? {
+        func refusal(_ prompt: String, _ revision: ProductionKnowledgeRevisionV1, plan: String = "plan", decision: String? = nil,
+                     madeUnder previousDecision: String? = nil) throws -> String? {
             let fixture = try Fixture(revision)
             defer { try? FileManager.default.removeItem(at: fixture.root) }
             try YAMLArtifactStore(dataRoot: fixture.root).save(ProjectMeta(project: "demo", mode: .generic), to: PipelineLayout.projectFile)
             let take = try fixture.take(input(), bytes: Data("a filmed turn".utf8))
+            var made = input()
+            made.takeRepairPlanID = previousDecision
             let history = GenerationRunHistory(home: fixture.root, dataRoot: fixture.root, runs: [.init(order: "one", createdAt: Date(), type: .video,
-                input: input(), package: nil, delivered: true,
+                input: made, package: nil, delivered: true,
                 outputs: [.init(assetID: take.generationEventID, url: fixture.root.appendingPathComponent(take.output.path))])])
             var next = input()
             next.prompt = prompt
@@ -181,14 +184,19 @@ struct TakeRepairPlanTests {
             next.retake = .init(previousAssetID: take.generationEventID, previousSHA256: take.output.sha256, cause: .wording,
                 finding: "The mouse turns too late.", change: "The turn starts at once.", observationReceiptID: "inspected")
             do {
-                try GenerationRetake.requireChecked(target: .take(shotID: "s001"), input: next, history: history, hasDecision: hasDecision)
+                try GenerationRetake.requireChecked(target: .take(shotID: "s001"), input: next, history: history, decisionID: decision)
                 return nil
             } catch { return error.localizedDescription }
         }
         let longer = "Wide view.\nThe small grey mouse turns left at once."
         #expect(try refusal(longer, .v3_8_2)?.contains("recorded repair decision") == true)
         #expect(try refusal("Wide view.\nThe mouse turns now.", .v3_8_2) == nil)
-        #expect(try refusal(longer, .v3_8_2, hasDecision: true) == nil)
+        #expect(try refusal(longer, .v3_8_2, decision: "about-this-take") == nil)
+        #expect(try refusal(longer, .v3_8_2, decision: "about-this-take", madeUnder: "an-earlier-one") == nil)
+        // The checked take already ran under the decision, which was made about an older and longer prompt.
+        #expect(try refusal(longer, .v3_8_2, decision: "about-an-older-take", madeUnder: "about-an-older-take")?.contains("recorded repair decision") == true)
+        #expect(try refusal("Wide view.\nThe mouse turns now.", .v3_8_2, decision: "about-an-older-take", madeUnder: "about-an-older-take") == nil)
+        #expect(try refusal(longer, .v3_6_0, decision: "about-an-older-take", madeUnder: "about-an-older-take") == nil)
         #expect(try refusal(longer, .v3_8_2, plan: "new-plan") == nil)
         #expect(try refusal(longer, .v3_6_0) == nil)
     }

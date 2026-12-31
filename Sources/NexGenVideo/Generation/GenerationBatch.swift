@@ -148,6 +148,8 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
     let batchID: String
     let authorityID: String?
     let approvedAt: Date
+    /// True when a phase approval released this batch without its own card. Missing otherwise and in older journals.
+    let startedAutomatically: Bool?
     let pricingOverrideItemIDs: [String]?
     private(set) var revision: Int
     private(set) var executions: [Execution]
@@ -169,7 +171,7 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
     }
 
     init(approving batch: GenerationBatch, authorityID: String,
-         approval: GenerationBatchApproval = .verifiedPrices, at date: Date = Date()) throws {
+         approval: GenerationBatchApproval = .verifiedPrices, at date: Date = Date(), automatically: Bool = false) throws {
         try batch.validate()
         let unpriced = batch.payload.items.filter { $0.package.payload.estimate == nil }.map(\.id).sorted()
         guard !authorityID.isEmpty,
@@ -179,6 +181,7 @@ struct GenerationBatchJournal: Codable, Sendable, Equatable {
         batchID = batch.id
         self.authorityID = authorityID
         approvedAt = date
+        startedAutomatically = automatically ? true : nil
         pricingOverrideItemIDs = approval == .acceptUnknownPrices && !unpriced.isEmpty ? unpriced : nil
         revision = 0
         executions = batch.payload.items.map {

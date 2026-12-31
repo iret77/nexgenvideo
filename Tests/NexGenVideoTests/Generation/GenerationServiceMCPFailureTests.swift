@@ -70,6 +70,14 @@ struct GenerationServiceMCPFailureTests {
         ))
     }
 
+    @Test func aWithheldRequestReleasesItsSpendEvenAfterARejectedAttempt() {
+        #expect(GenerationService.classifyMCPFailure(
+            PaidSend.Withheld(message: "Not sent."),
+            didDispatch: true,
+            providerName: providerName
+        ) == .failBeforeSubmission("Not sent."))
+    }
+
     @Test func onlyASingleJobBehindAStatusToolBooksAResumableReceipt() {
         let tools = HiggsfieldMCPSurface.lifecycleTools
 

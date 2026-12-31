@@ -787,8 +787,17 @@ struct AgentDialog: Identifiable, Equatable, Sendable, Codable {
     var withHostWording: AgentDialog {
         let display = Self.canonicalWorkflowDisplay(title: title, sections: sections, confirmLabel: confirmLabel, workflowDecision: workflowDecision)
         guard display.title != title || display.sections != sections || display.confirmLabel != confirmLabel else { return self }
-        var dialog = AgentDialog(id: id, title: display.title, symbol: symbol, intro: workflowDecision == .treatmentPath ? nil : intro,
-            costHint: costHint, confirmLabel: display.confirmLabel, textField: textField, sections: display.sections,
+        return replacing(title: display.title, intro: workflowDecision == .treatmentPath ? nil : intro,
+            confirmLabel: display.confirmLabel, sections: display.sections)
+    }
+
+    func replacingSections(_ sections: [Section]) -> AgentDialog {
+        replacing(title: title, intro: intro, confirmLabel: confirmLabel, sections: sections)
+    }
+
+    private func replacing(title: String, intro: String?, confirmLabel: String, sections: [Section]) -> AgentDialog {
+        var dialog = AgentDialog(id: id, title: title, symbol: symbol, intro: intro,
+            costHint: costHint, confirmLabel: confirmLabel, textField: textField, sections: sections,
             fileIntake: fileIntake, projection: projection, purpose: purpose, workflowDecision: workflowDecision,
             mediaOrganization: mediaOrganization, captionRevision: captionRevision, modelChoice: modelChoice,
             storyDecision: storyDecision, imageBatchID: imageBatchID)

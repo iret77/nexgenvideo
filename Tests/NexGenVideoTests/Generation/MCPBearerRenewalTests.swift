@@ -14,8 +14,13 @@ struct MCPBearerRenewalTests {
         private static let lock = NSLock()
         nonisolated(unsafe) private static var authorizations: [String] = []
         nonisolated(unsafe) private static var accepted = "renewed"
+        nonisolated(unsafe) private static var legacy = false
+        nonisolated(unsafe) private static var failedStatus: String?
 
-        static func reset() { lock.withLock { authorizations = []; accepted = "renewed" } }
+        /// `legacy` answers with the older protocol; `failedStatus` makes every tool call a tool error stating that status.
+        static func reset(legacy: Bool = false, failedStatus: String? = nil) {
+            lock.withLock { authorizations = []; accepted = "renewed"; self.legacy = legacy; self.failedStatus = failedStatus }
+        }
         static func accept(_ token: String) { lock.withLock { accepted = token } }
         static func sentAuthorizations() -> [String] { lock.withLock { authorizations } }
 
@@ -32,15 +37,35 @@ struct MCPBearerRenewalTests {
                 respond(status: 401, body: Data(), headers: ["WWW-Authenticate": #"Bearer error="invalid_token""#])
                 return
             }
-            guard let body = Self.body(of: request),
-                  let envelope = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
-                  let method = envelope["method"] as? String,
-                  let id = envelope["id"] else {
+            let (legacy, failedStatus) = Self.lock.withLock { (Self.legacy, Self.failedStatus) }
+            let envelope = Self.body(of: request).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+            if legacy, envelope?["method"] != nil, envelope?["id"] == nil {
+                respond(status: 202, body: Data(), headers: [:])
+                return
+            }
+            guard let envelope, let method = envelope["method"] as? String, let id = envelope["id"] else {
                 client?.urlProtocol(self, didFailWithError: URLError(.cannotParseResponse))
                 return
             }
             let result: [String: Any]
             switch method {
+            case "server/discover" where legacy:
+                let failure: [String: Any] = ["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "Method not found"]]
+                respond(status: 200, body: try! JSONSerialization.data(withJSONObject: failure), headers: [:])
+                return
+            case "initialize":
+                result = [
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": ["tools": [:]],
+                    "serverInfo": ["name": "fixture", "version": "1"],
+                ]
+            case "tools/call" where failedStatus != nil:
+                result = [
+                    "resultType": "complete",
+                    "isError": true,
+                    "content": [["type": "text", "text": "The job failed."]],
+                    "structuredContent": ["job_id": "one", "status": failedStatus ?? ""],
+                ]
             case "server/discover":
                 result = [
                     "resultType": "complete",
@@ -124,6 +149,74 @@ struct MCPBearerRenewalTests {
             },
             renewBearer: renew
         )
+    }
+
+    private func makeLegacyClient(
+        session: URLSession,
+        renew: @escaping @Sendable (String) async -> String?
+    ) -> MCPProviderClient {
+        let credential = MCPBearerCredential(token: "renewed", renew: renew)
+        return MCPProviderClient(
+            config: .init(endpoint: URL(string: "https://provider.example/mcp")!, bearerToken: "renewed"),
+            urlSession: session,
+            legacyTransportFactory: { endpoint, _ in
+                let configuration = URLSessionConfiguration.ephemeral
+                configuration.protocolClasses = [RejectingURLProtocol.self]
+                return HTTPClientTransport(endpoint: endpoint, configuration: configuration, streaming: false, authorizer: credential)
+            }
+        )
+    }
+
+    private final class Approval: @unchecked Sendable {
+        private struct Withdrawn: Error {}
+        private let lock = NSLock()
+        private var withdrawn = false
+        func withdraw() { lock.withLock { withdrawn = true } }
+        func require() throws { if lock.withLock({ withdrawn }) { throw Withdrawn() } }
+    }
+
+    @Test("a paid request whose approval ends while the sign-in is renewed is not sent again", arguments: [false, true])
+    func approvalEndsDuringTheRenewal(legacy: Bool) async throws {
+        RejectingURLProtocol.reset(legacy: legacy)
+        let session = stubSession()
+        defer { session.invalidateAndCancel() }
+        let approval = Approval()
+        let renew: @Sendable (String) async -> String? = { rejected in
+            guard rejected == "renewed" else { return "renewed" }
+            approval.withdraw()
+            return "renewed-again"
+        }
+        let client = legacy ? makeLegacyClient(session: session, renew: renew) : makeClient(session: session, renew: renew)
+        #expect(try await client.discoverTools().map(\.name) == ["generate"])
+        RejectingURLProtocol.accept("renewed-again")
+
+        await #expect(throws: PaidSend.Withheld.self) {
+            try await PaidSend.$approval.withValue({ try approval.require() }) {
+                _ = try await client.callGenerationTool(name: "generate", arguments: ["prompt": .string("A harbor")], onDispatched: {})
+            }
+        }
+        #expect(!RejectingURLProtocol.sentAuthorizations().contains("Bearer renewed-again"))
+        await client.disconnect()
+    }
+
+    @Test("a tool error that states a content refusal keeps its payload; another tool error stays one", arguments: [false, true])
+    func aToolErrorKeepsItsRefusal(legacy: Bool) async throws {
+        for status in ["nsfw", "failed"] {
+            RejectingURLProtocol.reset(legacy: legacy, failedStatus: status)
+            let session = stubSession()
+            defer { session.invalidateAndCancel() }
+            let client = legacy ? makeLegacyClient(session: session) { _ in nil } : makeClient(session: session) { _ in "renewed" }
+            do {
+                _ = try await client.callTool(name: "generate", arguments: ["prompt": .string("A harbor")])
+                Issue.record("Expected the tool error to throw")
+            } catch MCPProviderClient.ClientError.refused(_, let payloads) {
+                #expect(status == "nsfw")
+                #expect(MCPGenerationLifecycle.contentRefusal(from: payloads, provider: .higgsfield)?.code == "nsfw")
+            } catch MCPProviderClient.ClientError.toolFailed {
+                #expect(status == "failed")
+            }
+            await client.disconnect()
+        }
     }
 
     private func stubSession() -> URLSession {

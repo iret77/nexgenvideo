@@ -799,15 +799,16 @@ struct PipelinePanelView: View {
     private func approve(_ phase: ProjectPhase) {
         guard editor.pendingBriefEdits == nil || phase.phase != "brief" else { return }
         let decision = editor.agentService.nativeGateDecision(phase: phase.phase)
+        let reviewed = Result { try editor.reviewedContents(phase: phase.phase) }
         apply(failureMessage: "\(PhaseDisplay.label(phase.phase)) isn't ready for approval yet.") {
-            try editor.requireShownDocument(phase: phase.phase)
             try await NativeGateWriter.approve(
                 projectDir: $0,
                 phase: phase.phase,
                 declaredPack: editor.declaredPluginName,
                 declaredBinding: editor.declaredPluginBinding,
                 declaredProductionContract: editor.declaredProductionContract,
-                editor: editor, executionCoordinator: editor.pipelinePhaseRunCoordinator
+                editor: editor, executionCoordinator: editor.pipelinePhaseRunCoordinator,
+                reviewed: reviewed.get()
             )
             if let decision { editor.agentService.recordGateDecision(decision, state: .approved, note: nil) }
         }
@@ -832,17 +833,18 @@ struct PipelinePanelView: View {
         Menu {
             // Only the active (next) phase is approvable — no approving out of order.
             Button("Approve") {
+                let reviewed = Result { try editor.reviewedContents(phase: phase.phase) }
                 apply(
                     failureMessage: "\(PhaseDisplay.label(phase.phase)) isn't ready for approval yet."
                 ) {
-                    try editor.requireShownDocument(phase: phase.phase)
                     try await NativeGateWriter.approve(
                         projectDir: $0,
                         phase: phase.phase,
                         declaredPack: editor.declaredPluginName,
                         declaredBinding: editor.declaredPluginBinding,
                         declaredProductionContract: editor.declaredProductionContract,
-                        editor: editor, executionCoordinator: editor.pipelinePhaseRunCoordinator
+                        editor: editor, executionCoordinator: editor.pipelinePhaseRunCoordinator,
+                        reviewed: reviewed.get()
                     )
                 }
             }

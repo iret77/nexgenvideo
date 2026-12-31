@@ -104,6 +104,85 @@ struct ProductionSequenceReviewView: View {
             cuts = []
             mirrors = []
         }
+
+        /// Whether the recorded review has to be read when the review appears. Everything written stays until the inputs
+        /// are compared; only another project empties the draft.
+        func appear(home: URL?, workingCopyKey: String?, generation: UUID?, revision: Int) -> Bool {
+            if self.home != home || self.workingCopyKey != workingCopyKey || self.generation != generation {
+                clear()
+                self.home = home
+                self.workingCopyKey = workingCopyKey
+                self.generation = generation
+                self.revision = revision
+            }
+            guard !busy, snapshot == nil || stale || self.revision != revision else { return false }
+            stale = snapshot != nil
+            return true
+        }
+
+        /// The recorded review of the current film replaces what was written about another film, never about the same one.
+        func load(_ value: PipelineProductionSequenceReviewStore.Snapshot, review: ProductionSequenceReviewV2) {
+            let isSameFilm = snapshot?.input == value.input
+            snapshot = value
+            stale = false
+            persistedBlocking = Set(review.writtenFindings.filter { $0.severity == .blocking }.map(\.id))
+            guard !isSameFilm else { return }
+            adjacent = review.adjacentPairCompleted
+            whole = review.wholePlaybackCompleted
+            findings = review.writtenFindings
+            cuts = value.cuts
+            mirrors = value.mirrors
+            resolutions = Dictionary(uniqueKeysWithValues: review.findingResolutions.map { ($0.findingID, $0.reason) })
+            cut = value.cutFrames.first ?? 0
+            closeFindingEditor()
+            start = 0
+            end = value.durationFrames
+            musicObservations = Dictionary(uniqueKeysWithValues: review.musicCoverage.map {
+                ($0.id, CoverageDraft(visible: $0.visible, startFrame: $0.startFrame, endFrame: $0.endFrame, evidence: $0.evidence))
+            })
+        }
+
+        /// A new film starts undecided; for an identical input everything the reviewer wrote remains, and only the decisions
+        /// are made again.
+        func rebuild(_ value: PipelineProductionSequenceReviewStore.Snapshot, recorded: ProductionSequenceReviewV2?) {
+            let isSameFilm = snapshot?.input == value.input
+            snapshot = value
+            stale = false
+            adjacent = value.cutFrames.isEmpty
+            whole = false
+            let writtenCuts = isSameFilm ? cuts : []
+            cuts = value.cuts.map { row in
+                var row = row
+                if let written = writtenCuts.first(where: { $0.cut == row.cut })?.observation, !written.isEmpty { row.observation = written }
+                return row
+            }
+            mirrors = ProductionCutChecksV1.mirrors(value.mirrors, keeping: isSameFilm ? mirrors : [])
+            let recordedFindings = recorded?.writtenFindings ?? []
+            var retained = Dictionary(uniqueKeysWithValues: recordedFindings.map { ($0.id, $0) })
+            if isSameFilm { for finding in findings where retained[finding.id] == nil { retained[finding.id] = finding } }
+            findings = retained.values.sorted { $0.id < $1.id }
+            persistedBlocking = Set(recordedFindings.filter { $0.severity == .blocking }.map(\.id))
+            let writtenResolutions = isSameFilm ? resolutions.filter { !$0.value.isEmpty } : [:]
+            resolutions = Dictionary(uniqueKeysWithValues: (recorded?.findingResolutions ?? []).map { ($0.findingID, $0.reason) })
+                .merging(writtenResolutions) { _, written in written }
+            let writtenCoverage = isSameFilm ? musicObservations : [:]
+            musicObservations = Dictionary(uniqueKeysWithValues: value.input.musicRequirements.map {
+                var coverage = writtenCoverage[$0.id] ?? CoverageDraft(endFrame: value.durationFrames)
+                coverage.visible = false
+                return ($0.id, coverage)
+            })
+            guard !isSameFilm else { return }
+            cut = value.cutFrames.first ?? 0
+            closeFindingEditor()
+            start = 0
+            end = value.durationFrames
+        }
+
+        func closeFindingEditor() {
+            observation = ""
+            selectedShots = []
+            addingFinding = false
+        }
     }
 
     private var draft: Draft { editor.productionSequenceReviewDraft }
@@ -294,15 +373,8 @@ struct ProductionSequenceReviewView: View {
                 stale = true; message = "The cut changed while loading its review. Build the current film."
                 return
             }
-            snapshot = saved.0; player = AVPlayer(url: url); stale = false; draft.revision = editor.timelineRenderRevision
-            adjacent = saved.1.adjacentPairCompleted; whole = saved.1.wholePlaybackCompleted; findings = saved.1.writtenFindings
-            draft.cuts = saved.0.cuts; draft.mirrors = saved.0.mirrors
-            persistedBlocking = Set(saved.1.writtenFindings.filter { $0.severity == .blocking }.map(\.id))
-            resolutions = Dictionary(uniqueKeysWithValues: saved.1.findingResolutions.map { ($0.findingID, $0.reason) })
-            cut = saved.0.cutFrames.first ?? 0; end = saved.0.durationFrames
-            musicObservations = Dictionary(uniqueKeysWithValues: saved.1.musicCoverage.map {
-                ($0.id, CoverageDraft(visible: $0.visible, startFrame: $0.startFrame, endFrame: $0.endFrame, evidence: $0.evidence))
-            })
+            draft.load(saved.0, review: saved.1)
+            player = AVPlayer(url: url); draft.revision = editor.timelineRenderRevision
             message = hasBlockingFindings || hasBlockedCuts || saved.1.musicCoverage.contains { !$0.visible }
                 ? "Current film review loaded. Blocking findings still prevent delivery."
                 : "Current film review loaded. The unchanged cut remains reviewed."
@@ -425,7 +497,7 @@ struct ProductionSequenceReviewView: View {
     }
 
     private func closeFindingEditor() {
-        observation = ""; selectedShots = []; addingFinding = false
+        draft.closeFindingEditor()
     }
 
     private func validFinding(_ snapshot: PipelineProductionSequenceReviewStore.Snapshot) -> Bool {
@@ -446,10 +518,6 @@ struct ProductionSequenceReviewView: View {
         guard available else { return }
         let operation = UUID(); operationID = operation
         let revision = editor.timelineRenderRevision
-        let previousInput = snapshot?.input
-        let previousFindings = findings
-        let previousCoverage = musicObservations
-        let previousCuts = draft.cuts, previousMirrors = draft.mirrors
         player?.pause(); busyLabel = String(localized: "Preparing film review…"); busy = true; stale = true; message = nil
         Task {
             defer { if operationID == operation { busy = false } }
@@ -464,28 +532,8 @@ struct ProductionSequenceReviewView: View {
                     stale = true; message = "The cut changed while building its review. Build the current film."
                     return
                 }
-                snapshot = value; player = AVPlayer(url: url); stale = false; draft.revision = editor.timelineRenderRevision
-                adjacent = value.cutFrames.isEmpty; whole = false
-                // A new film starts undecided; for an identical input the reviewer's notes and earlier rejections remain.
-                draft.cuts = value.cuts.map { row in
-                    var row = row
-                    if previousInput == value.input, row.verdict == .open { row.observation = previousCuts.first { $0.cut == row.cut }?.observation ?? "" }
-                    return row
-                }
-                draft.mirrors = ProductionCutChecksV1.mirrors(value.mirrors, keeping: previousInput == value.input ? previousMirrors : [])
-                var retained = Dictionary(uniqueKeysWithValues: (recorded?.1.writtenFindings ?? []).map { ($0.id, $0) })
-                if previousInput == value.input { for finding in previousFindings where retained[finding.id] == nil { retained[finding.id] = finding } }
-                findings = retained.values.sorted { $0.id < $1.id }
-                persistedBlocking = Set((recorded?.1.writtenFindings ?? []).filter { $0.severity == .blocking }.map(\.id))
-                resolutions = Dictionary(uniqueKeysWithValues: (recorded?.1.findingResolutions ?? []).map { ($0.findingID, $0.reason) })
-                cut = value.cutFrames.first ?? 0
-                start = 0; end = value.durationFrames; closeFindingEditor()
-                musicObservations = Dictionary(uniqueKeysWithValues: value.input.musicRequirements.map {
-                    var draft = previousInput == value.input ? previousCoverage[$0.id] ?? CoverageDraft(endFrame: value.durationFrames)
-                        : CoverageDraft(endFrame: value.durationFrames)
-                    draft.visible = false
-                    return ($0.id, draft)
-                })
+                draft.rebuild(value, recorded: recorded?.1)
+                player = AVPlayer(url: url); draft.revision = editor.timelineRenderRevision
                 message = Self.reviewReadyMessage
             } catch { if operationID == operation { message = error.localizedDescription } }
         }
@@ -550,25 +598,14 @@ struct ProductionSequenceReviewView: View {
     }
 
     private func prepareDraft() async {
-        if draft.home != editor.workingRoot || draft.workingCopyKey != editor.openWorkingCopyKey
-            || draft.generation != editor.openWorkingCopyGeneration { reset() }
-        guard !busy else { return }
-        guard snapshot == nil || stale || draft.revision != editor.timelineRenderRevision else { return }
-        reset()
+        guard draft.appear(home: editor.workingRoot, workingCopyKey: editor.openWorkingCopyKey,
+            generation: editor.openWorkingCopyGeneration, revision: editor.timelineRenderRevision) else { return }
         busy = true
         let identity = draft.id
         Task {
             guard draft.id == identity else { return }
             await loadExisting()
         }
-    }
-
-    private func reset() {
-        draft.clear()
-        draft.home = editor.workingRoot
-        draft.workingCopyKey = editor.openWorkingCopyKey
-        draft.generation = editor.openWorkingCopyGeneration
-        draft.revision = editor.timelineRenderRevision
     }
 
     private func label(_ severity: SequenceReviewSeverityV1) -> String {

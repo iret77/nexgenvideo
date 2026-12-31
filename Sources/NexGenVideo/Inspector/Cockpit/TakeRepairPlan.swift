@@ -359,7 +359,7 @@ struct TakeRepairPlan: Codable, Sendable, Equatable {
                 try StoryEvidenceStore.imageRequest(packageID: $0, batch: batch, dataRoot: history.dataRoot)
             }
             if let target = GenerationRetakeTarget(type: type, input: input, frameRole: frameRole, story: request, dataRoot: history.dataRoot) {
-                try GenerationRetake.requireChecked(target: target, input: input, history: history, hasDecision: decision != nil)
+                try GenerationRetake.requireChecked(target: target, input: input, history: history, decisionID: decision)
             }
             return decision
         }.value

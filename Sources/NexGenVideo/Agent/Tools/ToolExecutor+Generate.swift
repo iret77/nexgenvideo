@@ -616,13 +616,14 @@ extension ToolExecutor {
         success: @escaping (String) -> String
     ) async throws -> ToolResult {
         let request = generation.request
-        let approvedAt = GenerationController.approvedAt
+        let approvedAt = GenerationController.approvedAt, startedAutomatically = GenerationController.startedAutomatically
         let result = try await AgentGenerationAwaiter.waitForSubmission(
             start: { awaiter in
                 let submission = await GenerationController.submitPrepared(
                     generation,
                     editor: editor,
                     approvedAt: approvedAt,
+                    startedAutomatically: startedAutomatically,
                     onSuccess: { asset in awaiter.resolve(.succeeded(asset)) },
                     onFailure: { awaiter.resolve(.failed(nil)) },
                     quoteLoader: self.generationQuoteLoader
@@ -2593,6 +2594,7 @@ extension ToolExecutor {
         let choices = try validateDialogMediaChoices(dialog, editor: editor)
         try GeneratedImageQuestion.requireLooks(try await GeneratedImageQuestion.unchecked(choices, editor: editor)
             .map { (title: $0.name, id: $0.id) })
+        dialog = editor.pipelineAgentHarness.numberedScenePlanDialog(dialog, editor: editor)
         try editor.pipelineAgentHarness.guardAgentDecision(dialog, editor: editor)
         try editor.agentService.presentDialog(dialog, origin: origin)
         // Canvas projection (A3, #124): reveal the Review gallery at the shot so its candidates are

@@ -34,7 +34,16 @@ struct PhaseDecisionLedger: Codable, Equatable, Sendable {
         let ledger = try JSONDecoder().decode(PhaseDecisionLedger.self, from: Data(contentsOf: file))
         guard ledger.schema == schemaVersion, ledger.phase == phase,
               ledger.phaseOpening == (try opening(phase: phase, dataRoot: dataRoot)) else { return [] }
-        return ledger.answers.filter { !namesOtherTreatmentPath($0) }
+        return try ledger.answers.filter { try !namesOtherTreatmentPath($0) && !contradictsWaivers($0, dataRoot: dataRoot) }
+    }
+
+    /// The waiver log decides which scenes go without a plan. The two files are written one after the other, so an answer that
+    /// says something else was left behind by an interruption and is not what the director last decided.
+    private static func contradictsWaivers(_ answer: Answer, dataRoot: URL) throws -> Bool {
+        guard answer.sectionID == PipelineScenePlanWaiver.sectionID else { return false }
+        let offered = Set(answer.optionIDs).subtracting([PipelineScenePlanWaiver.keepOptionID])
+        return try SceneContinuityPlanStoreV1.waivedSceneIDs(dataRoot: dataRoot).intersection(offered)
+            != offered.intersection(answer.selectedOptionIDs)
     }
 
     /// Older cards let the agent word the paths, so "user_supplied" could carry the label of the AI path.

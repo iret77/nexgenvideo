@@ -161,6 +161,8 @@ struct GenerationOutcome: Sendable {
 enum GenerationController {
     /// When the user approved the agent run that executes in this task; nil for a run that started without a card.
     @TaskLocal static var approvedAt: Date?
+    /// True while a phase approval runs this task without a card of its own.
+    @TaskLocal static var startedAutomatically = false
 
     @MainActor
     final class PreparedGeneration {
@@ -590,6 +592,7 @@ enum GenerationController {
         _ generation: PreparedGeneration,
         editor: EditorViewModel,
         approvedAt: Date? = Date(),
+        startedAutomatically: Bool = false,
         musicProgress: MusicProgress? = nil,
         onSuccess: (@MainActor (MediaAsset?) -> Void)? = nil,
         onFailure: (@MainActor () -> Void)? = nil,
@@ -667,6 +670,7 @@ enum GenerationController {
                     compileRecipe: generation.recipe, referenceSnapshot: referenceSnapshot, generationPackage: package,
                     batchItem: generation.batchItem)
                 released.approvedAt = approvedAt
+                released.startedAutomatically = startedAutomatically
                 authorization = released
             } catch {
                 try? editor.recordSpendEvent(authorization: priced, kind: .released, note: error.localizedDescription)

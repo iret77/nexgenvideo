@@ -98,7 +98,9 @@ enum ProjectWorkingCopy {
            let supported = SemanticVersion(HostProductionContractBinding.current.version), saved > supported {
             throw PersistError.newerProject
         }
-        if holdsNewerMediaList(project) { throw PersistError.newerProject }
+        if ProjectFileFormat.required.contains(where: { ProjectFileFormat.isNewer($0, at: project.appendingPathComponent($0)) }) {
+            throw PersistError.newerProject
+        }
         guard let dataRoot = DataRootResolver.dataRoot(of: project) else { return }
         if SchemaVersions.anyAhead(SchemaVersions.checkProjectVersions(dataRoot: dataRoot)) || SchemaVersions.planIsAhead(dataRoot: dataRoot) {
             throw PersistError.newerProject
@@ -115,10 +117,6 @@ enum ProjectWorkingCopy {
         guard let data = try? Data(contentsOf: dataRoot.appendingPathComponent(ProductionKnowledgePinV1.filename)),
               let pin = try? JSONDecoder().decode(SavedPin.self, from: data) else { return nil }
         return SemanticVersion(pin.revision)
-    }
-
-    private static func holdsNewerMediaList(_ project: URL) -> Bool {
-        MediaManifest.savedVersion(in: project).map { $0 > MediaManifest.currentVersion } ?? false
     }
 
     static func holdsNewerFiles(_ project: URL) -> Bool {
@@ -293,9 +291,6 @@ enum ProjectWorkingCopy {
         guard isComplete(root, fm: fm) else {
             throw PersistError.noWorkingCopy(key: key)
         }
-        // The media list is the only file with a format version that this replaces.
-        if holdsNewerMediaList(root) { throw PersistError.newerProjectFiles }
-        try markDirty(key: key)
         var change = WorkingCopyCommit.Change(files: [
             (Project.timelineFilename, snapshot.timeline),
             (Project.manifestFilename, snapshot.manifest),
@@ -305,8 +300,9 @@ enum ProjectWorkingCopy {
         if let editorState = snapshot.editorState { change.files.append((ProjectEditorState.filename, editorState)) }
         if let preferences = snapshot.modelPreferences {
             change.files.append((ProjectModelPreferences.filename, try preferences.encoded()))
+            if let replaced = preferences.replaced { change.replaceable.append(replaced) }
         }
-        try WorkingCopyCommit.perform(change, in: root)
+        try commit(key: key, change: change)
         // Separate, so a chat that can't be written never costs the edit.
         let chats = WorkingCopyCommit.Change(folders: [(ChatSessionStore.dirName, { directory in
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -320,7 +316,9 @@ enum ProjectWorkingCopy {
     /// Writes the named files and folders of the open working copy together, or none of them.
     static func commit(key: String, change: WorkingCopyCommit.Change) throws {
         guard isComplete(home(key), fm: .default) else { throw PersistError.noWorkingCopy(key: key) }
-        if holdsNewerMediaList(home(key)) { throw PersistError.newerProjectFiles }
+        // `WorkingCopyCommit` decides; checked first so a refused write doesn't mark the copy as changed.
+        if change.files.contains(where: { ProjectFileFormat.required.contains($0.name)
+            && ProjectFileFormat.isNewer($0.name, at: home(key).appendingPathComponent($0.name)) }) { throw PersistError.newerProjectFiles }
         try markDirty(key: key)
         try WorkingCopyCommit.perform(change, in: home(key))
     }
@@ -741,7 +739,6 @@ enum ProjectWorkingCopy {
             throw PersistError.noWorkingCopy(key: key)
         }
         try WorkingCopyCommit.finishInterrupted(in: source)
-        try requireSavable(key: key)
         let parent = packageURL.deletingLastPathComponent()
         try fm.createDirectory(at: parent, withIntermediateDirectories: true)
         let staging = parent.appendingPathComponent(
@@ -750,6 +747,8 @@ enum ProjectWorkingCopy {
         )
         do {
             try fm.copyItem(at: source, to: staging)
+            // The copy is what gets saved, so nothing written meanwhile is missed.
+            if holdsNewerFiles(staging) { throw PersistError.newerProjectFiles }
             try sanitizePackageStaging(staging, fm: fm)
             if mintNewIdentity {
                 let oldKey = ProjectIdentity.existingKey(for: staging)
@@ -765,6 +764,8 @@ enum ProjectWorkingCopy {
                 fm: fm,
                 validateBeforeCommit: {
                     try validateSourceBeforeCommit(source)
+                    // A newer app saved this project meanwhile; replacing another project is the user's choice in Save As.
+                    if !mintNewIdentity, holdsNewerFiles(packageURL) { throw PersistError.newerProjectFiles }
                 }
             )
         } catch {

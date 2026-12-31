@@ -63,20 +63,31 @@ final class StoryPanelDrafts {
         isSeeded = true
     }
 
+    /// Hands the form's edits to the agent. Fields of an earlier order that are not settled yet stay with them.
     func send(brief: BriefData) {
         rebase(onto: brief)
-        sentEdits = SentEdits(fields: fields, base: BriefFields(brief))
+        let current = BriefFields(brief)
+        sentEdits = SentEdits(fields: fields.edits(since: current, on: openSentFields(on: current) ?? current), base: current)
         discard(brief: brief)
     }
 
     func settleSentEdits(brief: BriefData?) {
-        guard let sent = sentEdits, let brief else { return }
+        guard let brief, let open = openSentFields(on: BriefFields(brief)) else { return }
         sentEdits = nil
         rebase(onto: brief)
+        // A newer edit in the form goes first.
+        fields = fields.edits(since: BriefFields(brief), on: open)
+    }
+
+    /// The Brief with every sent field the agent has not written yet; nil when nothing was sent.
+    private func openSentFields(on current: BriefFields) -> BriefFields? {
+        sentEdits.map { current.edits(since: $0.base, on: $0.fields) }
+    }
+
+    /// Whether an edit the agent received is still missing in this Brief.
+    func awaitsSentEdits(in brief: BriefData) -> Bool {
         let current = BriefFields(brief)
-        // A field the agent wrote is settled, and a newer edit in the form goes first.
-        let written = current.edits(since: sent.base, on: sent.fields)
-        fields = fields.edits(since: current, on: written)
+        return openSentFields(on: current).map { $0 != current } ?? false
     }
 
     struct ShownTreatment: Equatable {
@@ -116,6 +127,14 @@ extension EditorViewModel {
 
     func requireShownDocument(phase: String) throws {
         if let block = shownDocumentBlock(phase: phase) { throw GateBlocked(block) }
+    }
+
+    /// What the user approves with this click. Reads the files before it compares the screen, so no change falls between the two.
+    func reviewedContents(phase: String) throws -> [String: String] {
+        guard let root = workingRoot.flatMap({ DataRootResolver.dataRoot(of: $0) }) else { throw NativeGateWriter.WriteError.notInitialized }
+        let contents = Result { try PhaseArtifactReadState.contents(phase: phase, dataRoot: root) }
+        try requireShownDocument(phase: phase)
+        return try contents.mapError { GateBlocked(PhaseReadFailure($0).message) }.get()
     }
 }
 

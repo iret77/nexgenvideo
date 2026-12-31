@@ -121,4 +121,33 @@ struct CoreProductionKnowledgeTests {
         #expect(!render.contains(medium))
         #expect(try context(other.root, "frames").contains(medium))
     }
+
+    @Test(arguments: [ProductionKnowledgeRevisionV1.v3_6_0, .v3_8_2])
+    func noSelectedChapterLinksTheChapterOfAnotherTechnique(revision: ProductionKnowledgeRevisionV1) throws {
+        // The render context of technique A carries a chapter that links the medium chapter of technique C.
+        let made = try project(brief: brief())
+        defer { try? FileManager.default.removeItem(at: made.home) }
+        try ProductionPlanningAcceptanceFixture.pin(revision, dataRoot: made.root)
+        #expect(try context(made.root, "render").contains("style-control-229b9a58a150"))
+        try ProductionTechniqueStoreV1.record(technique: .captionSpine, status: .assumed, recommended: .captionSpine,
+            reason: "One clear action.", phase: "treatment", answer: nil, dataRoot: made.root)
+        let render = try context(made.root, "render")
+        #expect(render.contains("## Production library: film-production-video-prompting/video-prompting-c6e17974822b"))
+        #expect(!render.contains("style-control-229b9a58a150"))
+
+        // The same for every technique and every chapter, whatever the budget of a phase lets through.
+        let catalog = try EngineProductionKnowledgeResourcesV1.loadCatalog(revision: revision)
+        let assembler = ProductionKnowledgeContextAssemblerV1(catalog: catalog, predicates: try ProductionMachinePredicateRegistryV1.standard())
+        let query = ProductionKnowledgeAssemblyQueryV1(packID: "fixture-film", phase: "render",
+            intentTags: ["video-prompting", "production-pipeline", "workflows", "skill"], activeProfileIDs: ["generative_film"],
+            activeLibraryIDs: ["film-production-video-prompting", "film-production-production-pipeline", "film-production-workflows", "film-production-skill"],
+            budget: .init(maximumUTF8Bytes: 4_000_000, maximumEstimatedTokens: 1_000_000))
+        let techniques = try EngineProductionKnowledgeResourcesV1.loadArchive(revision: revision).techniques
+        for technique in techniques {
+            let others = Set(techniques.filter { $0.id != technique.id }.flatMap(\.techniqueEntryIDs))
+            let prompt = try assembler.assemble(query, preferredLibraryOrder: [], excludingEntryIDs: others).prompt
+            #expect(!others.contains(where: { prompt.contains($0) }), "\(technique.id)")
+            #expect(technique.techniqueEntryIDs.allSatisfy({ prompt.contains($0) }), "\(technique.id)")
+        }
+    }
 }

@@ -301,11 +301,15 @@ struct PhaseApprovalReadinessTests {
         #expect(editor.shownDocumentBlock(phase: "script") != nil)
         editor.storyPanelDrafts.shownScript = .init(sha256: FileDigest.sha256(of: first))
         #expect(editor.shownDocumentBlock(phase: "script") == nil)
+        let reviewed = try editor.reviewedContents(phase: "script")
+        #expect(reviewed == [ScriptV1.currentPath: FileDigest.sha256(of: first)])
         try second.write(to: url)
         #expect(throws: GateBlocked.self) { try editor.requireShownDocument(phase: "script") }
+        #expect(throws: GateBlocked.self) { try editor.reviewedContents(phase: "script") }
         #expect(editor.shownDocumentBlock(phase: "treatment") == nil)
         editor.storyPanelDrafts.shownScript = .init(sha256: FileDigest.sha256(of: second))
         #expect(editor.shownDocumentBlock(phase: "script") == nil)
+        #expect(try editor.reviewedContents(phase: "script") != reviewed)
     }
 
     @Test("A starting check already knows whether the phase has a document")

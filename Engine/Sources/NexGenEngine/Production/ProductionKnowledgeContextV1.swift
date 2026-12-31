@@ -427,7 +427,7 @@ public struct ProductionKnowledgeContextAssemblerV1: Sendable {
         try assemble(query, preferredLibraryOrder: preferredLibraryOrder, excludingEntryIDs: [])
     }
 
-    /// Excluded entries are neither assembled nor offered as additional guidance.
+    /// Excluded entries are neither assembled nor offered as additional guidance nor linked from another entry.
     public func assemble(
         _ query: ProductionKnowledgeAssemblyQueryV1,
         preferredLibraryOrder: [CreativeKnowledgeLibraryIDV1],
@@ -527,7 +527,7 @@ public struct ProductionKnowledgeContextAssemblerV1: Sendable {
                 optionalChunks.append((
                     libraryID: library.id,
                     id: id,
-                    text: renderEntry(library, entry: entry)
+                    text: renderEntry(library, entry: entry, excluding: excludedEntryIDs)
                 ))
             }
         }
@@ -616,7 +616,8 @@ public struct ProductionKnowledgeContextAssemblerV1: Sendable {
 
     private func renderEntry(
         _ library: CreativeKnowledgeLibraryV1,
-        entry: CreativeKnowledgeEntryV1
+        entry: CreativeKnowledgeEntryV1,
+        excluding excludedEntryIDs: Set<String>
     ) -> String {
         var sections = [
             "## Production library: \(library.id.rawValue)/\(entry.id.rawValue)",
@@ -628,12 +629,25 @@ public struct ProductionKnowledgeContextAssemblerV1: Sendable {
                 "- \($0.role)\($0.required ? " (required)" : ""): \($0.purpose)"
             }.joined(separator: "\n"))
         }
-        sections.append("Guidance:\n" + entry.guidance.map { "- \($0)" }.joined(separator: "\n"))
+        let guidance = entry.guidance.compactMap { Self.guidance($0, withoutLinksTo: excludedEntryIDs) }
+        sections.append("Guidance:\n" + guidance.map { "- \($0)" }.joined(separator: "\n"))
         sections.append("Verify:\n" + entry.verifyCriteria.map { "- \($0)" }.joined(separator: "\n"))
         if !entry.incompatibilities.isEmpty {
             sections.append("Avoid:\n" + entry.incompatibilities.map { "- \($0)" }.joined(separator: "\n"))
         }
         return sections.joined(separator: "\n")
+    }
+
+    /// The line of an entry that links other entries, as `scripts/materialize_production_knowledge.py` writes it.
+    private static let linkLine = "Read applicable linked procedures and exceptions by exact entryID: "
+
+    /// Nil when every entry the line links is excluded.
+    private static func guidance(_ line: String, withoutLinksTo excludedEntryIDs: Set<String>) -> String? {
+        guard !excludedEntryIDs.isEmpty, line.hasPrefix(linkLine) else { return line }
+        let links = line.dropFirst(linkLine.count).components(separatedBy: ", ").filter { link in
+            !excludedEntryIDs.contains(link.components(separatedBy: "/").last ?? link)
+        }
+        return links.isEmpty ? nil : linkLine + links.joined(separator: ", ")
     }
 
     public static func estimatedTokens(_ text: String) -> Int {

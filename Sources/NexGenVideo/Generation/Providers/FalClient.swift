@@ -155,6 +155,7 @@ actor FalClient {
     func submit(endpoint: String, inputBody: Data) async throws -> String {
         let route = try Self.route(endpoint: endpoint)
         let request = makeRequest(url: route.submitURL, method: "POST", body: inputBody)
+        try await PaidSend.requireApproval()
         let response: Response
         do {
             response = try await send(request)

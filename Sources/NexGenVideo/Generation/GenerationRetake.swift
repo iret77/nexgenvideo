@@ -388,9 +388,10 @@ enum GenerationEdit: Sendable {
 
 /// The check before a repeated run. `TakeRepairPlan.requireForGeneration` is its only caller before a request is sent.
 extension GenerationRetake {
-    /// `hasDecision`: the request already passed the user's recorded repair decision, which measures the prompt against its own take.
+    /// `decisionID`: the user's recorded repair decision the request already passed. It measures the prompt against the take it was
+    /// made about; a take that already ran under it is newer, so the prompt is measured against that one too.
     static func requireChecked(target: GenerationRetakeTarget, input: GenerationInput, history: GenerationRunHistory,
-                               hasDecision: Bool = false) throws {
+                               decisionID: String? = nil) throws {
         let newest = history.newestResults(for: target, checked: input.retake?.previousAssetID)
         guard let previous = newest, !previous.isEmpty else {
             guard input.retake == nil else {
@@ -420,7 +421,8 @@ extension GenerationRetake {
             throw refused("Media \(retake.previousAssetID) changed after it was checked. Look at it again. " + lookInstruction(target))
         }
         try requireLook(retake, file: checked.output.url, target: target, dataRoot: history.dataRoot)
-        if case .take = target, !hasDecision, checked.run.input.promptShotFingerprint == input.promptShotFingerprint {
+        if case .take = target, decisionID == nil || checked.run.input.takeRepairPlanID == decisionID,
+           checked.run.input.promptShotFingerprint == input.promptShotFingerprint {
             let revision = try ProductionKnowledgePinStoreV1.revision(dataRoot: history.dataRoot)
             if revision.appliesEvidenceDoctrine, let violation = ProductionTakePolicyV1.videoRepairWordBudgetViolation(revision: revision,
                     failedPrompt: checked.run.input.prompt, repairedPrompt: input.prompt, recordedNeed: nil) {

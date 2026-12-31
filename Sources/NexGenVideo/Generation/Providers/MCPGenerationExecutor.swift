@@ -16,6 +16,7 @@ extension MCPToolCalling {
         arguments: [String: Value],
         onDispatched: @escaping @MainActor @Sendable () -> Void
     ) async throws -> [String] {
+        try await PaidSend.requireApproval()
         let payloads = try await callTool(name: name, arguments: arguments)
         await onDispatched()
         return payloads
@@ -80,13 +81,16 @@ enum MCPGenerationExecutor {
         // Without a listener nothing waits for the main actor between the submission and its first poll.
         let payloads: [String]
         if let onSubmissionDispatched {
-            payloads = try await client.callGenerationTool(
-                name: generationTool.name,
-                arguments: arguments,
-                onDispatched: onSubmissionDispatched
-            )
+            payloads = try await answer {
+                try await client.callGenerationTool(
+                    name: generationTool.name,
+                    arguments: arguments,
+                    onDispatched: onSubmissionDispatched
+                )
+            }
         } else {
-            payloads = try await client.callTool(name: generationTool.name, arguments: arguments)
+            try await PaidSend.requireApproval()
+            payloads = try await answer { try await client.callTool(name: generationTool.name, arguments: arguments) }
         }
         let allowRootURL = MCPGenerationLifecycle.outputSchemaAllowsRootURL(
             generationTool.outputSchema
@@ -298,6 +302,11 @@ enum MCPGenerationExecutor {
         lifecycleGap(tools: tools) == nil
     }
 
+    /// A tool error that states a refusal is the provider's answer about the job, not a failed call.
+    private static func answer(_ call: () async throws -> [String]) async throws -> [String] {
+        do { return try await call() } catch MCPProviderClient.ClientError.refused(_, let payloads) { return payloads }
+    }
+
     /// What keeps an accepted job from yielding its media, or nil when the lifecycle is usable.
     static func lifecycleGap(
         tools: [MCPProviderClient.DiscoveredTool]
@@ -422,7 +431,7 @@ enum MCPGenerationExecutor {
     ) async throws -> ProviderRunStatus {
         guard let resultTool = usableResultTool(in: tools) else { return .completed(nil) }
         let arguments = try MCPGenerationArguments.makeJob(jobID: jobID, schema: resultTool.inputSchema)
-        let payloads = try await client.callTool(name: resultTool.name, arguments: arguments)
+        let payloads = try await answer { try await client.callTool(name: resultTool.name, arguments: arguments) }
         switch MCPGenerationLifecycle.status(from: payloads) {
         case .pending where MCPGenerationLifecycle.resultOutput(from: payloads).isEmpty:
             return .running
@@ -481,7 +490,7 @@ enum MCPGenerationExecutor {
     ) async throws -> [String] {
         do {
             let arguments = try MCPGenerationArguments.makeJob(jobID: jobID, schema: statusTool.inputSchema, sync: false)
-            return try await client.callTool(name: statusTool.name, arguments: arguments)
+            return try await answer { try await client.callTool(name: statusTool.name, arguments: arguments) }
         } catch {
             throw JobFailure(jobID: jobID, message: error.localizedDescription, providerRunEnded: false)
         }
@@ -523,7 +532,7 @@ enum MCPGenerationExecutor {
                 schema: statusTool.inputSchema,
                 sync: false
             )
-            let payloads = try await client.callTool(name: statusTool.name, arguments: arguments)
+            let payloads = try await answer { try await client.callTool(name: statusTool.name, arguments: arguments) }
             switch jobStatus(from: payloads, statusTool: statusTool) {
             case .pending:
                 unknownStatuses = 0
@@ -578,7 +587,7 @@ enum MCPGenerationExecutor {
         let payloads: [String]
         do {
             let arguments = try MCPGenerationArguments.makeJob(jobID: jobID, schema: resultTool.inputSchema)
-            payloads = try await client.callTool(name: resultTool.name, arguments: arguments)
+            payloads = try await answer { try await client.callTool(name: resultTool.name, arguments: arguments) }
         } catch {
             throw TerminalProviderState(message: error.localizedDescription, resultUnread: true)
         }

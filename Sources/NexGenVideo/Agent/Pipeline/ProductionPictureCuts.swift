@@ -84,10 +84,20 @@ struct ProductionCutScope: Sendable, Equatable {
 
 /// The picture the audience sees at each frame, without titles and overlays.
 struct ProductionVisiblePicture: Sendable, Equatable {
-    private struct Run {
+    /// Successive frames that show one clip.
+    private struct Piece {
         let clip: Clip
         let start: Int
         var end: Int
+    }
+
+    /// One picture between two changes, from its first to its last frame outside a fade or dissolve.
+    private struct Run {
+        let pieces: [Piece]
+        let start: Int
+        let end: Int
+
+        func clip(at frame: Int) -> Clip { (pieces.last { $0.start <= frame } ?? pieces[0]).clip }
     }
 
     /// Topmost track first.
@@ -157,10 +167,18 @@ struct ProductionVisiblePicture: Sendable, Equatable {
         }, uniquingKeysWith: { first, _ in first })
     }
 
-    /// A fade that starts or ends at zero belongs to the shown picture, so its outermost frame counts with its neighbour.
     private func isSeen(_ clip: Clip, under covers: [Clip], at frame: Int) -> Bool {
-        (frame - 1...frame + 1).contains { clip.contains(timelineFrame: $0) && clip.opacityAt(frame: $0) > 0 }
+        (clip.opacityAt(frame: frame) > 0 || isFadeEdge(clip, at: frame))
             && PipelineProductionSequenceReviewStore.isUncovered(clip, under: covers, at: frame, canvas: canvas)
+    }
+
+    /// The first or last frame of a clip where its own fade reaches zero. It belongs to the shown picture; every other
+    /// frame without opacity shows nothing.
+    private func isFadeEdge(_ clip: Clip, at frame: Int) -> Bool {
+        let step = frame == clip.startFrame ? 1 : -1
+        guard frame == clip.startFrame || frame == clip.endFrame - 1, clip.contains(timelineFrame: frame + step) else { return false }
+        let next = clip.opacityAt(frame: frame + step)
+        return next > 0 && (clip.rawOpacityAt(frame: frame) > 0 || clip.opacityAt(frame: frame + 2 * step) > next)
     }
 
     /// The planned shots seen at a timeline frame, down to the first layer that hides everything below it.
@@ -177,11 +195,11 @@ struct ProductionVisiblePicture: Sendable, Equatable {
 
     func cuts(in range: Range<Int>) -> [ProductionPictureCut] {
         let runs = runs(in: range)
-        return zip(runs, runs.dropFirst()).compactMap { previous, next in
-            guard !playsOn(previous, next) else { return nil }
-            return ProductionPictureCut(outgoingClipID: previous.clip.id, incomingClipID: next.clip.id,
-                outgoingShotID: shots[previous.clip.id], incomingShotID: shots[next.clip.id],
-                cutFrame: max(previous.end, min(next.start, next.clip.startFrame)) - range.lowerBound,
+        return zip(runs, runs.dropFirst()).map { previous, next in
+            let outgoing = previous.clip(at: previous.end - 1), incoming = next.clip(at: next.start)
+            return ProductionPictureCut(outgoingClipID: outgoing.id, incomingClipID: incoming.id,
+                outgoingShotID: shots[outgoing.id], incomingShotID: shots[incoming.id],
+                cutFrame: max(previous.end, min(next.start, next.pieces[0].clip.startFrame)) - range.lowerBound,
                 outgoingFrame: previous.end - 1 - range.lowerBound, incomingFrame: next.start - range.lowerBound)
         }
     }
@@ -195,31 +213,82 @@ struct ProductionVisiblePicture: Sendable, Equatable {
         }
     }
 
-    /// Stretches that steadily show one clip. Fades and dissolves between them belong to no stretch.
+    /// Every shown picture has exactly one run, so no change of picture can be missing between two of them.
     private func runs(in range: Range<Int>) -> [Run] {
         let bounds = bounds(in: range)
-        var runs: [Run] = []
-        func add(_ clip: Clip, _ start: Int, _ end: Int) {
-            if runs.last?.clip.id == clip.id { runs[runs.count - 1].end = end }
-            else { runs.append(Run(clip: clip, start: start, end: end)) }
+        let stretches = zip(bounds, bounds.dropFirst()).filter { $0.1 - $0.0 > 1 }
+        let pieces = self.pieces(in: range)
+        var groups: [[Piece]] = []
+        for piece in pieces {
+            if let last = groups.last?.last, carriesOn(last, piece) { groups[groups.count - 1].append(piece) }
+            else { groups.append([piece]) }
         }
-        for (start, end) in zip(bounds, bounds.dropFirst()) {
-            let first = clip(at: start), last = clip(at: end - 1)
-            if let first, first.id == last?.id, isSteady(first, from: start, to: end - 1) {
-                add(first, start, end)
-                continue
+        var before: Piece?
+        return groups.enumerated().map { index, group -> Run in
+            let first = group[0], last = group[group.count - 1]
+            defer { before = last }
+            let steady = group.flatMap { piece in
+                stretches.filter { $0.0 >= piece.start && $0.1 <= piece.end && isSteady(piece.clip, from: $0.0, to: $0.1 - 1) }
             }
-            // A picture that enters or leaves with a hard cut has its boundary there, whatever its opacity does next.
-            if let first, runs.last?.clip.id != first.id, end - start < 2 || first.opacityAt(frame: start) >= first.opacityAt(frame: start + 1),
-               !continues(start > range.lowerBound ? clip(at: start - 1) : nil, into: first, at: start) {
-                add(first, start, start + 1)
-            }
-            if let last, end - start < 2 || last.opacityAt(frame: end - 1) >= last.opacityAt(frame: end - 2),
-               let next = end < range.upperBound ? clip(at: end) : nil, next.id != last.id, !continues(last, into: next, at: end) {
-                add(last, end - 1, end)
+            let fullest = fullestFrame(group)
+            let startsHard = first.start == range.lowerBound || entersHard(first, after: before)
+            let endsHard = last.end == range.upperBound || leavesHard(last, before: index + 1 < groups.count ? groups[index + 1][0] : nil)
+            return Run(pieces: group, start: startsHard ? first.start : steady.first?.0 ?? fullest,
+                end: endsHard ? last.end : steady.last?.1 ?? fullest + 1)
+        }
+    }
+
+    private func pieces(in range: Range<Int>) -> [Piece] {
+        var pieces: [Piece] = []
+        for frame in range {
+            guard let clip = self.clip(at: frame) else { continue }
+            if let last = pieces.last, last.clip.id == clip.id, last.end == frame { pieces[pieces.count - 1].end = frame + 1 }
+            else { pieces.append(Piece(clip: clip, start: frame, end: frame + 1)) }
+        }
+        return pieces
+    }
+
+    /// The frame of a picture that never holds still at which it is shown most fully, nearest to its middle.
+    private func fullestFrame(_ group: [Piece]) -> Int {
+        let middle = (group[0].start + group[group.count - 1].end) / 2
+        var best = (frame: group[0].start, opacity: -1.0)
+        for piece in group {
+            for frame in piece.start..<piece.end {
+                let opacity = piece.clip.opacityAt(frame: frame)
+                if opacity > best.opacity || (opacity == best.opacity && abs(frame - middle) < abs(best.frame - middle)) {
+                    best = (frame, opacity)
+                }
             }
         }
-        return runs
+        return best.frame
+    }
+
+    /// Whether the picture is there at once, whatever its animation does next, and does not fade or slide in.
+    private func entersHard(_ piece: Piece, after previous: Piece?) -> Bool {
+        let clip = piece.clip, start = piece.start
+        guard jumps(clip, at: start, next: start + 1, in: piece) else { return false }
+        guard isShown(clip, at: start - 1) else { return true }
+        // It was there before: it slid in, grew over the picture below it, or lay below a picture that is gone now.
+        return isInPicture(clip, at: start - 1) && !(previous.map { isShown($0.clip, at: start) && isInPicture($0.clip, at: start) } ?? false)
+    }
+
+    /// Whether the picture ends at once and is not faded, dissolved or moved away.
+    private func leavesHard(_ piece: Piece, before next: Piece?) -> Bool {
+        let clip = piece.clip, end = piece.end
+        guard isShown(clip, at: end) else { return jumps(clip, at: end - 1, next: end - 2, in: piece) }
+        guard isInPicture(clip, at: end), let next, next.start == end else { return false }
+        return entersHard(next, after: piece)
+    }
+
+    /// Opacity at the edge of a picture far above what its own animation changes in one frame is a jump, not a fade.
+    private func jumps(_ clip: Clip, at frame: Int, next: Int, in piece: Piece) -> Bool {
+        guard next >= piece.start, next < piece.end else { return true }
+        let opacity = clip.opacityAt(frame: frame)
+        return opacity > 4 * abs(clip.opacityAt(frame: next) - opacity)
+    }
+
+    private func isShown(_ clip: Clip, at frame: Int) -> Bool {
+        clip.contains(timelineFrame: frame) && clip.opacityAt(frame: frame) > 0
     }
 
     /// Every frame at which a clip, one of its fades or one of its animations starts or ends.
@@ -268,15 +337,16 @@ struct ProductionVisiblePicture: Sendable, Equatable {
         return PipelineProductionSequenceReviewStore.PictureArea.fills(clip, at: frame, canvas: canvas)
     }
 
-    /// The same picture continues across a split: one shot's still, or its video without a jump in the source.
-    private func playsOn(_ previous: Run, _ next: Run) -> Bool {
+    /// The same picture continues after a moment without any, or across a split, also where a fade reaches zero at it.
+    private func carriesOn(_ previous: Piece, _ next: Piece) -> Bool {
+        if previous.clip.id == next.clip.id { return true }
         if previous.end == next.start { return continues(previous.clip, into: next.clip, at: next.start) }
-        // A fade that runs across the split belongs to no stretch and is no cut either.
         return previous.clip.endFrame == next.clip.startFrame && continues(previous.clip, into: next.clip, at: next.clip.startFrame)
     }
 
-    private func continues(_ before: Clip?, into after: Clip, at frame: Int) -> Bool {
-        guard let before, before.id != after.id, shots[before.id] == shots[after.id], before.mediaRef == after.mediaRef,
+    /// One shot's still, or its video without a jump in the source.
+    private func continues(_ before: Clip, into after: Clip, at frame: Int) -> Bool {
+        guard shots[before.id] == shots[after.id], before.mediaRef == after.mediaRef,
               keepsFraming(before, after, at: frame) else { return false }
         if before.mediaType == .image { return true }
         return before.speed == after.speed && after.startFrame == before.endFrame

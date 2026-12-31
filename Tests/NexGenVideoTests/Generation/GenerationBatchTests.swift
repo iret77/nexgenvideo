@@ -1066,6 +1066,31 @@ struct GenerationBatchTests {
         #expect(editor.generationBatchCoordinator.continuation(for: ended) == (expected == .blocked ? .recordedJobs : nil))
     }
 
+    @Test func aFailedResumeKeepsTheResultAlreadyDelivered() async throws {
+        let (root, editor, authorization) = try await runningJob("job-failed", outputs: 2)
+        defer { cleanup(root) }
+        let home = try #require(editor.workingRoot), batchItem = try #require(authorization.batchItem)
+        let planned = try stored(authorization, editor).journal.executions[0].placeholders
+        guard case .project(let path) = planned[0].source else { Issue.record("Expected a project output"); return }
+        let url = home.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("delivered picture".utf8).write(to: url)
+        let delivered = MediaAsset(entry: planned[0], resolvedURL: url)
+        editor.mediaAssets.append(delivered)
+        try await GenerationBatchOutput.record(asset: delivered, authorization: batchItem, editor: editor)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [RecordedJobURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        editor.generationService.reconciliation = ProviderRunReconciliation(session: session, providerKey: { _ in "unit-no-key" },
+            falCharge: { _, _, _ in nil })
+
+        try await editor.generationService.resumeBatchJob(batchItem, editor: editor)
+        #expect(delivered.generationStatus == .none)
+        let missing = try #require(editor.mediaAssets.first { $0.id == planned[1].id })
+        #expect(missing.generationStatus.isFailed)
+    }
+
     @Test func aFailedDownloadIsRecordedAsAnExistingResult() async throws {
         let (root, editor, authorization) = try await runningJob("job-download")
         defer { cleanup(root) }
@@ -2838,6 +2863,15 @@ struct GenerationBatchTests {
         try GenerationBatchStore.reconcileRuntime([restored], editor: editor)
         #expect(editor.mediaAssets.contains(where: { $0.id == entry.id && $0.generationStatus == .none }))
         #expect(editor.mediaManifest.entries.contains(entry))
+
+        // Another Mac has no execution record, only the project with its receipts.
+        let anotherHost = try GenerationExecutionAuthorityStore(root: authorityRoot, hostID: UUID().uuidString)
+        let foreign = try GenerationBatchStore.load(id: batch.id, home: home, authority: anotherHost)
+        #expect(!foreign.authorityAvailable)
+        #expect(foreign.recoveredOutputs == [receipt])
+        #expect(foreign.hasVerifiedOutput(entry.id, of: foreign.journal.executions[0]))
+        try Data("replaced bytes".utf8).write(to: outputURL)
+        #expect(try GenerationBatchStore.load(id: batch.id, home: home, authority: anotherHost).recoveredOutputs.isEmpty)
     }
 
     @Test func batchImagesAreCheckedAgainstOneLoadedArchive() async throws {
@@ -3131,6 +3165,7 @@ struct GenerationBatchTests {
         #expect(coordinator.pending == nil)
         #expect(editor.phaseSpendApproval.current?.runs.count == 1)
         #expect(try GenerationBatchStore.all(home: home).map(\.batch.id) == [replacement.id])
+        #expect(try GenerationBatchStore.all(home: home).first?.journal.startedAutomatically == true)
 
         let runs = try #require(editor.phaseSpendApproval.current?.runs)
         let images = replacement.payload.items.reduce(0) { $0 + $1.package.imageCount }

@@ -141,9 +141,11 @@ struct SceneContinuityPlanWriterTests {
         for malformed in [try waiverDialog([("red", "Scene one")]), try waiverDialog([("green", "Green"), ("red", "Red circle")]),
                           try waiverDialog([("red", "Red circle"), ("blue", "Blue square")], keep: false),
                           try waiverDialog([("red", "Red circle")], multiSelect: false)] {
-            #expect(throws: ToolError.self) { try harness.guardAgentDecision(malformed, editor: context.editor) }
+            let shown = harness.numberedScenePlanDialog(malformed, editor: context.editor)
+            #expect(throws: ToolError.self) { try harness.guardAgentDecision(shown, editor: context.editor) }
         }
-        let dialog = try waiverDialog([("red", "Red circle")])
+        let dialog = harness.numberedScenePlanDialog(try waiverDialog([("red", "Red circle")]), editor: context.editor)
+        #expect(dialog.sections.first?.kind.options?.map(\.label) == ["Scene 1 without a plan · Red circle", "Keep the plan"])
         try harness.guardAgentDecision(dialog, editor: context.editor)
         #expect(try SceneContinuityPlanStoreV1.waivers(dataRoot: root) == nil)
 
@@ -172,7 +174,7 @@ struct SceneContinuityPlanWriterTests {
         try submit([PipelineScenePlanWaiver.keepOptionID])
         #expect(try SceneContinuityPlanStoreV1.waivedSceneIDs(dataRoot: root).isEmpty)
         try submit(["red"], note: "We improvise this one.")
-        let both = try waiverDialog([("red", "Red circle"), ("blue", "Blue square")])
+        let both = harness.numberedScenePlanDialog(try waiverDialog([("red", "Red circle"), ("blue", "Blue square")]), editor: context.editor)
         try harness.recordScenePlanAnswer(both, result: answer(both, ["blue"]), editor: context.editor)
         #expect(try SceneContinuityPlanStoreV1.waivedSceneIDs(dataRoot: root) == ["blue"])
         try harness.recordScenePlanAnswer(both, result: answer(both, ["red"], note: "We improvise this one."), editor: context.editor)
@@ -186,6 +188,67 @@ struct SceneContinuityPlanWriterTests {
         #expect(try SceneContinuityPlanStoreV1.load(dataRoot: root).scenes == [blue])
         #expect(try ProductionPlanPresentation.load(dataRoot: root)?.continuity.scenes["red"]?.waiver == entry.directorWords)
         try await Fixture.approve("shotlist", in: context)
+    }
+
+    @Test func theAnswerAndTheWaiverAgreeAfterAnInterruption() async throws {
+        let context = try await Fixture.makePromotion(knowledge: .v3_8_2)
+        defer { context.document.close() }
+        let root = context.dataRoot, editor = context.editor, harness = editor.pipelineAgentHarness
+        let keep = PipelineScenePlanWaiver.keepOptionID
+        let dialog = harness.numberedScenePlanDialog(try waiverDialog([("red", "Red circle")]), editor: editor)
+        let ledger = PhaseDecisionLedger.url(dataRoot: root), log = root.appendingPathComponent(ScenePlanWaiverLogV1.relativePath)
+        func answers() throws -> [[String]] { try PhaseDecisionLedger.current(phase: "shotlist", dataRoot: root).map(\.selectedOptionIDs) }
+        func submit(_ selected: String) throws {
+            try harness.recordScenePlanAnswer(dialog, result: answer(dialog, [selected]), editor: editor)
+        }
+
+        // The change is reported once, when both files hold it.
+        let report = editor.onPipelineChanged
+        defer { editor.onPipelineChanged = report }
+        var reported: [Bool] = []
+        editor.onPipelineChanged = {
+            let waived = try? SceneContinuityPlanStoreV1.waivedSceneIDs(dataRoot: root)
+            reported.append(waived == ["red"] && (try? answers()) == [["red"]])
+        }
+        try submit("red")
+        #expect(reported == [true])
+        editor.onPipelineChanged = report
+        let waivedAnswer = try Data(contentsOf: ledger), waivedLog = try Data(contentsOf: log)
+
+        // Interrupted after the log: the revocation counts and the older answer no longer does.
+        try submit(keep)
+        let keptAnswer = try Data(contentsOf: ledger)
+        try waivedAnswer.write(to: ledger)
+        #expect(try SceneContinuityPlanStoreV1.waivedSceneIDs(dataRoot: root).isEmpty)
+        #expect(try answers().isEmpty)
+        #expect(try PhaseDecisionLedger.prompt(phase: "shotlist", dataRoot: root) == nil)
+        // The card is still open; answering it again completes both.
+        try submit(keep)
+        #expect(try answers() == [[keep]])
+
+        // An answer without its log entry does not claim that the plan is kept while the waiver stands.
+        try waivedLog.write(to: log); try keptAnswer.write(to: ledger)
+        #expect(try answers().isEmpty)
+
+        // A failed answer takes its log entry back.
+        try Data("damaged".utf8).write(to: ledger)
+        #expect(throws: (any Error).self) { try submit(keep) }
+        #expect(try Data(contentsOf: log) == waivedLog)
+    }
+
+    @Test func scenePlanChoicesStayApartWhateverTheScenesAreCalled() throws {
+        let long = String(repeating: "A long walk along the river ", count: 3)
+        let titles = ["Keep the plan", "Kitchen", "Kitchen", long + "at dawn", long + "at night"]
+        let scenes = titles.enumerated().map { PipelineScenePlanWaiver.Scene(id: "s\($0.offset)", number: $0.offset + 1, title: $0.element) }
+        let dialog = PipelineScenePlanWaiver.numbered(try waiverDialog(scenes.map { ($0.id, $0.title) }), scenes: scenes)
+        try PipelineScenePlanWaiver.validate(dialog, scenes: scenes)
+        let options = try #require(dialog.sections.first?.kind.options)
+        for shown in [options.map(\.label), options.map(\.shortLabel)] {
+            #expect(Set(shown).count == options.count)
+            #expect(shown.last == "Keep the plan")
+            for (index, label) in shown.dropLast().enumerated() { #expect(label.hasPrefix("Scene \(index + 1) without a plan")) }
+        }
+        #expect(PipelineScenePlanWaiver.numbered(dialog, scenes: scenes) == dialog)
     }
 
     @Test func theCardShowsWhatEachScenePlanChoiceDoes() throws {
