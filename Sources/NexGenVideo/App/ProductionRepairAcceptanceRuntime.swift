@@ -40,7 +40,8 @@ final class ProductionRepairAcceptanceRuntime: AgentRuntimeAdapter {
         let carriesText = request.currentMessage.content.contains { if case .text(let text) = $0 { text.contains(next.text) } else { false } }
         let namesTool = session.hostContext.phaseInstructions?.contains(next.tool) == true
         guard carriesText, ["write_treatment", "write_shotlist"].contains(next.tool), namesTool else {
-            failure = "Armed response refused: direction in the message \(carriesText), \(next.tool) in the phase instructions \(namesTool)"
+            let received = request.currentMessage.content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
+            failure = "Armed response refused: direction in the message \(carriesText), \(next.tool) in the phase instructions \(namesTool), received: \(received)"
             throw GateBlocked("The planning response did not originate from the current native scoped revision command.")
         }
         self.next = nil; state = .running(sessionID: request.sessionID, turnID: request.turnID)
