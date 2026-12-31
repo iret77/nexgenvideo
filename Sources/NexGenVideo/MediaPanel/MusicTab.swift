@@ -184,8 +184,11 @@ struct MusicTab: View {
                     )
                     .id(dialog.id)
                     .padding(.bottom, AppTheme.Spacing.sm)
+                    // The open question takes the height; the sections above are locked until it is answered.
+                    .layoutPriority(1)
                 }
                 generateBar
+                    .layoutPriority(1)
             }
             if isGenerating {
                 AppTheme.Background.surfaceColor.opacity(AppTheme.Opacity.prominent)
@@ -318,7 +321,7 @@ struct MusicTab: View {
                     .foregroundStyle(banner.kind == .error ? AppTheme.Status.errorColor : AppTheme.Status.successColor)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
-            } else if let guidance = validationNote {
+            } else if genDialog == nil, let guidance = validationNote {
                 // Calm guidance, not an error — an empty field is "not ready yet", not a failure.
                 Text(guidance)
                     .interfaceFont(size: AppTheme.Typography.ui)
@@ -432,6 +435,7 @@ struct MusicTab: View {
         let inputMode = effectiveMode, selectedSource = source, duration = textDuration
         let timeline = editor.timeline, selectedRange = editor.validSelectedTimelineRange
         let root = editor.workingRoot, generation = editor.openWorkingCopyGeneration, direction = prompt
+        banner = nil
         genDialog = dialog
         dialogPreselected = selections
         dialogDraft = AgentDialogDraft()

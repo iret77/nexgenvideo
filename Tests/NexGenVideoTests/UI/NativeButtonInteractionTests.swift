@@ -3905,6 +3905,51 @@ struct GenerationReviewCatalogTests {
         #expect(actionsShown())
     }
 
+    /// The Music tab of a 960 × 640 project window, the smallest one: the question's text field fits into the card at once.
+    @Test(arguments: [AppTheme.Typography.standardScale, AppTheme.Typography.largestScale])
+    func theMusicQuestionShowsItsWholeTextFieldInTheSmallestMediaColumn(scale: Double) async throws {
+        let events = try #require(ProcessInfo.processInfo.environment["NGV_APPKIT_TEST_EVENTS"])
+        let folder = URL(fileURLWithPath: events).deletingLastPathComponent()
+            .appendingPathComponent("music-column-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let defaultsName = "GenerationReviewCatalogTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let catalog = ModelCatalog()
+        catalog.load(entries: ModelCatalog.launchEntries)
+        let services = GenerationPanelServices(catalog: catalog, preferences: ModelPreferences(defaults: defaults),
+            activation: { .init(active: [.init(provider: .fal, transport: .api)]) },
+            quoteLoader: { _, _ in GenerationPackageFixture.money() })
+        let editor = EditorViewModel(agentService: AgentService(refreshBackendStatusOnInit: false))
+
+        let application = try await NativePointerApplicationLease.acquire()
+        defer { application.close() }
+        let column = NSSize(width: 295, height: 340)
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 100, y: 100), size: column),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        window.contentView = NSHostingView(rootView: MusicTab(services: services)
+            .frame(width: column.width, height: column.height)
+            .environment(editor).environment(\.interfaceScale, scale).environment(\.pipelineAcceptanceProbes, true))
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        let driver = ProductionVisualSourcesDriver(window: window, output: folder, name: "music-column")
+        try await driver.wait("music without a direction can be prepared") {
+            NSApp.isActive && window.isKeyWindow && driver.state("music.prepare", in: window) == true
+        }
+        try await driver.click("music.prepare", in: window)
+        try await driver.wait("the music question locks the sections above it") {
+            driver.text("agent.dialog.direction", in: window) != nil && driver.state("music.model", in: window) == false
+        }
+        for control in ["choice.mood.cinematic", "direction", "confirm"] {
+            try await driver.reveal("agent.dialog." + control, in: window)
+            #expect(driver.shown("agent.dialog." + control, in: window), "\(control)")
+        }
+        #expect(driver.shown("music.prepare", in: window))
+    }
+
     /// Presses Review Request and changes the catalog while the price is looked up.
     private func review(changing change: @escaping @MainActor (ModelCatalog) -> Void) async throws
         -> (approve: Bool, model: String?, error: String?) {
