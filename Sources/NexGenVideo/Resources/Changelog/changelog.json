@@ -3,7 +3,7 @@
   "entries": [
     {
       "version": "0.8.1",
-      "date": "2026-12-30",
+      "date": "2026-12-31",
       "sections": [
         {
           "heading": "Production",
@@ -56,7 +56,10 @@
             "Film and take findings show the right second and the shot that is visible there. Rejected cuts stay rejected when a check file is damaged.",
             "A film review keeps its approved model when you pick another one, and an interrupted review can be started anew.",
             "Requests canceled while their references upload show as canceled, not failed, and images from a stopped request count in the phase's spending.",
-            "A request a provider refused also holds the same shot or sheet in other batches."
+            "A request a provider refused also holds the same shot or sheet in other batches.",
+            "Render no longer stays on Checking for long in films with many shots.",
+            "Review deviations shows the whole picture and names the shot by its number.",
+            "Tab reaches every picture in a grid, also those below the visible part."
           ]
         },
         {
@@ -79,7 +82,11 @@
             "Opening large projects no longer freezes the app during the version check.",
             "A project changed by a newer version of NexGenVideo is no longer saved over by an older one, and production files without a readable project file are never overwritten.",
             "Start Production waits until a running export is finished.",
-            "The format pack update says that it installs the pack and updates a protected copy of the project."
+            "The format pack update says that it installs the pack and updates a protected copy of the project.",
+            "Media search no longer crashes when scroll bars are always shown.",
+            "The Generate panel stays inside its column, with Approve and Discard always in view.",
+            "XML and Final Cut Pro exports work when the file name contains a dot.",
+            "Clips with changed speed save as media at the project's frame rate."
           ]
         },
         {
@@ -89,7 +96,9 @@
             "Seedance models on Higgsfield offer their full reference limits, up to 30 images, 10 videos and 10 audio files.",
             "When a provider's content check refuses a request, NexGenVideo says so, records it in the project, holds only the requests that depend on it and sends nothing again by itself.",
             "Models and routes with the same name can be told apart, and image models in the Brief keep a readable name while their provider is disconnected.",
-            "An updated Claude Code is used from the next message, and Settings says when model research needs Claude Code."
+            "An updated Claude Code is used from the next message, and Settings says when model research needs Claude Code.",
+            "Aleph 2 keeps the format of the source video. A source that does not match the film's format is refused before anything is paid.",
+            "A prompt that is too long says how much to shorten."
           ]
         }
       ]
