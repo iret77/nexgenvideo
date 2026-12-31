@@ -41,7 +41,8 @@ struct RestyleModelTests {
             Issue.record("expected video capabilities"); return
         }
         #expect(caps.aspectRatios.isEmpty)
-        #expect(model.entry.offers?.first?.resolvedVideoCapabilities?.aspectRatios.isEmpty == true)
+        let offered = try #require(RunwayModelRegistry.entries.first { $0.id == "runway/aleph2" }?.offers?.first)
+        #expect(offered.resolvedVideoCapabilities?.aspectRatios.isEmpty == true)
         let body = RunwayClient.videoToVideoBody(model: model.apiModel, videoUri: "runway://clip", promptText: "Warm light")
         #expect(Set(body.keys) == ["model", "videoUri", "promptText"])
     }

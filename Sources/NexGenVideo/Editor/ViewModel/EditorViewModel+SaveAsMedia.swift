@@ -29,6 +29,9 @@ extension EditorViewModel {
             guard let url = resolver.resolveURL(for: clip.mediaRef) else {
                 throw ToolError("The clip source is offline. Relink it before saving the clip as media.")
             }
+            if clip.mediaType == .video, clip.speed != 1.0 {
+                return try await Self.renderRetimedClip(clip, sourceURL: url, fps: timeline.fps, resolver: resolver)
+            }
             let output = FileManager.default.temporaryDirectory.appendingPathComponent(Self.uniqueClipFilename(for: clip.mediaType))
             do {
                 try await Self.exportClipRange(sourceURL: url, destURL: output, fps: timeline.fps,
@@ -141,6 +144,35 @@ extension EditorViewModel {
         return "clip-\(UUID().uuidString).\(ext)"
     }
 
+    /// A direct export keeps every source frame, so a retimed clip would leave the project's frame rate.
+    private static func renderRetimedClip(_ clip: Clip, sourceURL: URL, fps: Int, resolver: MediaResolver) async throws -> URL {
+        let source = AVURLAsset(url: sourceURL)
+        guard let picture = try await source.loadTracks(withMediaType: .video).first else {
+            throw ToolError("The clip source has no picture.")
+        }
+        let size = try await picture.load(.naturalSize)
+        let upright = CGRect(origin: .zero, size: size).applying(try await picture.load(.preferredTransform))
+        func plain(_ type: ClipType, frames: Range<Int>) -> Track {
+            var part = Clip(mediaRef: clip.mediaRef, startFrame: frames.lowerBound, durationFrames: frames.count)
+            part.mediaType = type
+            part.trimStartFrame = clip.trimStartFrame + Int((Double(frames.lowerBound) * clip.speed).rounded(.up))
+            part.speed = clip.speed
+            return Track(type: type, clips: [part])
+        }
+        var tracks = [plain(.video, frames: 0..<clip.durationFrames)]
+        if let sound = try await source.loadTracks(withMediaType: .audio).first {
+            // The sound may start later or end earlier than the picture.
+            let available = try await sound.load(.timeRange)
+            func frame(_ time: CMTime) -> Double { (time.seconds * Double(fps) - Double(clip.trimStartFrame)) / clip.speed }
+            let first = max(0, frame(available.start).rounded(.up))
+            let last = min(Double(clip.durationFrames), frame(available.end).rounded(.down))
+            if first < last { tracks.append(plain(.audio, frames: Int(first)..<Int(last))) }
+        }
+        let timeline = Timeline(fps: fps, width: Int(abs(upright.width)), height: Int(abs(upright.height)), tracks: tracks)
+        return try await TimelineRenderer.render(timeline: timeline, resolver: resolver, startFrame: 0,
+            frameCount: clip.durationFrames, preset: AVAssetExportPresetHighestQuality)
+    }
+
     private static func exportClipRange(
         sourceURL: URL,
         destURL: URL,
@@ -204,23 +236,6 @@ extension EditorViewModel {
             }
         }
 
-        var retimed: AVMutableVideoComposition?
-        if mediaType == .video, speed != 1.0 {
-            // An export without a video composition keeps every source frame, so a retimed clip leaves the project's frame rate.
-            let transform = primaryComp.preferredTransform
-            let bounds = CGRect(origin: .zero, size: try await primarySource.load(.naturalSize)).applying(transform)
-            let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: primaryComp)
-            layer.setTransform(transform.concatenating(.init(translationX: -bounds.minX, y: -bounds.minY)), at: .zero)
-            let instruction = AVMutableVideoCompositionInstruction()
-            instruction.timeRange = CMTimeRange(start: .zero, duration: composition.duration)
-            instruction.layerInstructions = [layer]
-            let frames = AVMutableVideoComposition()
-            frames.renderSize = bounds.size
-            frames.frameDuration = CMTime(value: 1, timescale: timescale)
-            frames.instructions = [instruction]
-            retimed = frames
-        }
-
         try? FileManager.default.removeItem(at: destURL)
 
         let presetName = mediaType == .audio
@@ -229,7 +244,6 @@ extension EditorViewModel {
         guard let session = AVAssetExportSession(asset: composition, presetName: presetName) else {
             throw ExportError(reason: "export preset unsupported")
         }
-        session.videoComposition = retimed
         let outType: AVFileType = mediaType == .audio ? .m4a : .mp4
         try await session.export(to: destURL, as: outType)
     }
