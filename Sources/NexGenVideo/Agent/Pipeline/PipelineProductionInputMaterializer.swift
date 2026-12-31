@@ -144,6 +144,14 @@ enum PipelineProductionInputMaterializer {
             try Task.checkCancellation()
             try revalidate?()
             let media = try PlanningWriterIO.read(PipelineProductionInputMedia.Receipt.self, at: mediaRef.path, dataRoot: root)
+            if let capabilities = target.binding?.resolvedVideoCapabilities,
+               capabilities.inputPolicy.preservesSourceComposition, capabilities.aspectRatios.isEmpty {
+                try await PipelineProductionInputMedia.requireFilmFormat(
+                    source: ProjectLocalFile.resolve(media.output.path, dataRoot: root),
+                    brief: YAMLArtifactStore(dataRoot: root).load(Brief.self, at: PipelineLayout.briefFile))
+                try Task.checkCancellation()
+                try revalidate?()
+            }
             let asset = try PipelineProductionCoreInputs.upsertingAsset(path: media.output.path, modality: .video,
                 semanticJobID: CoreReferenceSemanticJobIDV1.sourceVideo,
                 provenance: .init(kindID: "core.selected-source-range", sourceAssetID: selected.source.id, recordedAt: media.recordedAt),

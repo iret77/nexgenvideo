@@ -276,6 +276,32 @@ struct FilmTileLayoutTests {
         }
     }
 
+    @Test func aFixedColumnCountHoldsAtEveryWidth() {
+        for width in [CGFloat(180), 333, 700] {
+            let frames = FilmTileGridLayout.frames(width: width, minimum: 88, spacing: 12, columns: 3, heights: Array(repeating: 50, count: 7))
+            #expect(frames.map(\.minY) == [0, 0, 0, 62, 62, 62, 124])
+            #expect(abs((frames.map(\.maxX).max() ?? 0) - width) < 0.01)
+        }
+    }
+
+    @Test func aPictureGridBuildsTheRowsBelowTheVisiblePart() async throws {
+        var built: Set<Int> = []
+        let host = NSHostingView(rootView: ScrollView {
+            PictureGrid(columns: 2) {
+                ForEach(0..<40, id: \.self) { index in
+                    AppTheme.Background.clearColor.frame(height: 100).onAppear { built.insert(index) }
+                }
+            }
+        }.frame(width: 300, height: 200))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        for _ in 0..<100 where built.count < 40 { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(built.count == 40)
+    }
+
     @Test func lengthsReadShort() {
         #expect(FilmTileView.duration(4) == "4 s")
         #expect(FilmTileView.duration(3.96) == "4 s")

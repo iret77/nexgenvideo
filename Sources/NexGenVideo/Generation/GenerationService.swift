@@ -1930,8 +1930,7 @@ final class GenerationService {
                         authorization: authorization, editor: editor, onFailure: onFailure)
                 }
                 taskId = try await client.createVideoToVideo(
-                    model: model.apiModel, videoUri: source, promptText: p.prompt,
-                    ratio: RunwayModelRegistry.videoRatio(for: p.aspectRatio))
+                    model: model.apiModel, videoUri: source, promptText: p.prompt)
             case .video(let p):
                 guard let image = p.referenceImageURLs.first ?? p.startFrameURL else {
                     return failBeforeSubmission(
@@ -1944,9 +1943,17 @@ final class GenerationService {
                         placeholders, "Runway does not support automatic video duration.",
                         authorization: authorization, editor: editor, onFailure: onFailure)
                 }
+                guard let ratio = RunwayModelRegistry.videoRatio(for: p.aspectRatio) else {
+                    return failBeforeSubmission(
+                        placeholders,
+                        p.aspectRatio.isEmpty
+                            ? "No picture format was chosen for \(model.entry.displayName). Choose 16:9, 9:16 or 1:1."
+                            : "\(model.entry.displayName) does not make \(p.aspectRatio). Choose 16:9, 9:16 or 1:1.",
+                        authorization: authorization, editor: editor, onFailure: onFailure)
+                }
                 taskId = try await client.createImageToVideo(
                     model: model.apiModel, promptImage: image, promptText: p.prompt,
-                    ratio: RunwayModelRegistry.videoRatio(for: p.aspectRatio), duration: duration)
+                    ratio: ratio, duration: duration)
             case .image(let p):
                 taskId = try await client.createTextToImage(model: model, params: p)
             default:

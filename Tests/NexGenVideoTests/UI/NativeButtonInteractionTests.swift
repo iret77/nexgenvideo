@@ -3770,8 +3770,31 @@ struct GenerationReviewCatalogTests {
         #expect(GenerationPanelLayout.heights(ideal: [12, 900, 30], maxHeight: 20, spacing: 8) == [12, 0, 30])
     }
 
+    // The composed prompt adds about 300 characters, and the model accepts 1000 in all.
+    private static let sentencesWithinTheLimit = 14
+    private static func sourceIntent(sentences: Int) -> String {
+        Array(repeating: "Preserve the source composition and motion.", count: sentences).joined(separator: " ")
+    }
+
+    @Test func aSourceVideoPromptOverTheModelsLimitSaysHowMuchToCut() async throws {
+        func compose(_ sentences: Int) async throws -> String {
+            try await PromptComposer.compose(intent: Self.sourceIntent(sentences: sentences), modality: .video,
+                modelId: "runway/aleph2", projectDir: nil, preserveComposition: true).text
+        }
+        #expect(try await compose(Self.sentencesWithinTheLimit).count <= 1000)
+        do {
+            _ = try await compose(20)
+            Issue.record("A prompt over the limit was composed.")
+        } catch let error as PromptComposer.ComposeError {
+            guard case .tooLong(let count, let cap, _) = error else { throw error }
+            #expect(cap == 1000 && count > cap)
+            let message = try #require(error.errorDescription)
+            #expect(message.contains("by about \(count - cap) characters") && !message.contains("runway/"), "\(message)")
+        }
+    }
+
     /// The media column of a 960 × 640 project window, the smallest one.
-    @Test(arguments: [1, 20])
+    @Test(arguments: [1, sentencesWithinTheLimit])
     func aSourceVideoReviewStaysInsideTheSmallestMediaColumn(sentences: Int) async throws {
         let events = try #require(ProcessInfo.processInfo.environment["NGV_APPKIT_TEST_EVENTS"])
         let folder = URL(fileURLWithPath: events).deletingLastPathComponent()
@@ -3797,8 +3820,7 @@ struct GenerationReviewCatalogTests {
         let editor = EditorViewModel(agentService: AgentService(refreshBackendStatusOnInit: false))
         editor.mediaAssets = [source]
         editor.setWorkspaceFocus(.media)
-        var stored = GenerationInput(prompt: Array(repeating: "Preserve the source composition and motion.", count: sentences)
-            .joined(separator: " "), model: sourceOnly, duration: 0, aspectRatio: "16:9")
+        var stored = GenerationInput(prompt: Self.sourceIntent(sentences: sentences), model: sourceOnly, duration: 0, aspectRatio: "16:9")
         stored.sourceVideoAssetId = source.id
         editor.seedGenerationPanel(asset: source, stored: stored)
 
@@ -3824,7 +3846,17 @@ struct GenerationReviewCatalogTests {
         #expect(driver.shown("generation.media.panel", in: window))
         #expect(driver.shown("generation.media.review", in: window))
         try await driver.click("generation.media.review", in: window)
-        try await driver.wait("source video review") { driver.state("generation.media.approve", in: window) == true }
+        // The panel shows its error only for some seconds, so it is noted while the review is awaited.
+        var shownError: String?
+        do {
+            try await driver.wait("source video review") {
+                shownError = driver.text("generation.media.error", in: window) ?? shownError
+                return driver.state("generation.media.approve", in: window) == true
+            }
+        } catch {
+            Issue.record("The panel showed: \(shownError ?? "no error")")
+            throw error
+        }
         func actionsShown() -> Bool {
             ["panel", "approve", "discard"].allSatisfy { driver.shown("generation.media." + $0, in: window) }
         }

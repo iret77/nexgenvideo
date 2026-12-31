@@ -62,8 +62,9 @@ enum PromptComposer {
                 return "Empty intent — describe what to generate."
             case .lintBlocked(let code, let message):
                 return "Prompt lint failed (\(code)): \(message)"
-            case .tooLong(let count, let cap, let modelId):
-                return "Compiled prompt is \(count) characters — \(modelId) accepts at most \(cap). Tighten the intent."
+            case .tooLong(let count, let cap, _):
+                return "The prompt is too long: \(count) characters with the text added to it, and this model accepts \(cap). "
+                    + "Shorten your text by about \(count - cap) characters."
             }
         }
     }

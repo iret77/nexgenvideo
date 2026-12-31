@@ -158,8 +158,7 @@ struct GenerationReferencesStrip: View {
     let inputs: [MediaInspectorInput]
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: AppTheme.ComponentSize.sheetTileMinWidth), spacing: AppTheme.Spacing.sm, alignment: .topLeading)],
-                  alignment: .leading, spacing: AppTheme.Spacing.sm) {
+        PictureGrid {
             ForEach(inputs) { MediaInspectorInputTile(input: $0) }
         }
     }

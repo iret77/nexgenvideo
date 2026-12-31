@@ -275,8 +275,7 @@ private struct ProductionObligationRow: View {
     }
 
     private func tiles(_ candidates: [ProductionReferenceCandidate]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: AppTheme.ComponentSize.sheetTileMinWidth), spacing: AppTheme.Spacing.sm)],
-                  alignment: .leading, spacing: AppTheme.Spacing.sm) {
+        PictureGrid {
             ForEach(candidates) { candidate in
                 let chosen = !skip && candidate.id == assetID
                 // While the typed range is not valid there is no frame that stands for it.

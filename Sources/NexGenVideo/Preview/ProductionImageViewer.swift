@@ -183,6 +183,7 @@ struct ProductionImageThumbnail: View {
     var enlargeProbe: String? = nil
     var tile: Tile? = nil
     var tabOrder: PictureTabOrder? = nil
+    var loadsInView = false
     @Environment(EditorViewModel.self) private var editor
     @Environment(\.productionImagePresenter) private var present
     @FocusState private var focused: Bool
@@ -194,7 +195,7 @@ struct ProductionImageThumbnail: View {
         Button(action: open) {
             SheetThumbnailView(label: tile?.caption ?? image.title, path: image.path, projectDir: image.home,
                 tileHeight: tileHeight, dataRoot: image.root, expectedSHA256: image.sha256, fitsColumn: fitsColumn, showsLabel: showsLabel,
-                helpText: tile?.help)
+                helpText: tile?.help, loadsInView: loadsInView)
         }
         .buttonStyle(.plain)
         // One Tab stop: with keyboard navigation the button would be a second one.

@@ -99,11 +99,19 @@ struct ProjectReferenceImageView: View {
     var expectedSHA256: String? = nil
     var dataRoot: URL? = nil
     var onImageLoaded: ((CGSize) -> Void)? = nil
+    /// Reads the file once the view is scrolled into view, for grids that build every tile.
+    var loadsInView = false
     @Environment(EditorViewModel.self) private var editor
     @State private var image: CGImage?
     @State private var failed = false
     @State private var retry = 0
     @State private var loadedIdentity: Identity?
+    @State private var wasInView = false
+
+    private struct LoadKey: Equatable {
+        let identity: Identity
+        let isDue: Bool
+    }
 
     private struct Identity: Equatable {
         let home: URL?
@@ -146,7 +154,10 @@ struct ProjectReferenceImageView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(AppTheme.Background.previewCanvasColor)
         .reviewAcceptanceProbe("preview.reference.image", state: loadedIdentity == identity && image != nil, text: path)
-        .task(id: identity) { await load(identity) }
+        .onScrollVisibilityChange(threshold: 0.01) { if $0, loadsInView { wasInView = true } }
+        .task(id: LoadKey(identity: identity, isDue: !loadsInView || wasInView)) {
+            if !loadsInView || wasInView { await load(identity) }
+        }
     }
 
     private func load(_ request: Identity) async {

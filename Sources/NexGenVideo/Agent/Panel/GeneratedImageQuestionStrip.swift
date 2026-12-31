@@ -7,17 +7,13 @@ struct GeneratedImageQuestionStrip: View {
     var accent: Color = AppTheme.Accent.primary
     @Environment(\.interfaceScale) private var scale
 
-    private var columns: [GridItem] {
-        [GridItem(.adaptive(minimum: AppTheme.ComponentSize.reviewThumbnailWidth * scale), spacing: AppTheme.Spacing.md, alignment: .top)]
-    }
-
     var body: some View {
         let ordered = question.reviewOrder
         VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             Text("Open an image to inspect it. Select only the images to regenerate; the others will be kept.")
                 .interfaceFont(size: AppTheme.Typography.ui).foregroundStyle(AppTheme.Text.secondaryColor)
                 .fixedSize(horizontal: false, vertical: true)
-            LazyVGrid(columns: columns, alignment: .leading, spacing: AppTheme.Spacing.md) {
+            PictureGrid(minimum: AppTheme.ComponentSize.reviewThumbnailWidth * scale, spacing: AppTheme.Spacing.md) {
                 ForEach(ordered) { output in
                     tile(output, gallery: ordered.map(\.image))
                 }
@@ -37,7 +33,7 @@ struct GeneratedImageQuestionStrip: View {
         return VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             ProductionImageThumbnail(image: output.image, images: gallery,
                 backLabel: "References", tileHeight: AppTheme.ComponentSize.sheetTileHeight * scale,
-                probe: "agent.dialog.image.\(output.id)")
+                probe: "agent.dialog.image.\(output.id)", loadsInView: true)
                 .accessibilityValue(Text(output.mark ?? ""), isEnabled: output.mark != nil)
             if let mark = output.mark {
                 Label(mark, systemImage: output.isMismatch ? "exclamationmark.triangle" : "arrow.clockwise")

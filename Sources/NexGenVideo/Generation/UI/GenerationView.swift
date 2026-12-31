@@ -607,7 +607,8 @@ struct GenerationView: View {
     }
 
     private var effectiveVideoAspectRatio: String {
-        guard selectedVideoInputPolicy?.sourceOperation == .extendForward,
+        guard let capabilities = selectedVideoCapabilities, capabilities.inputPolicy.requiresSourceVideo,
+              capabilities.inputPolicy.sourceOperation == .extendForward || capabilities.aspectRatios.isEmpty,
               let width = sourceVideo?.sourceWidth, let height = sourceVideo?.sourceHeight,
               width > 0, height > 0 else { return selectedAspectRatio }
         var divisor = width, remainder = height
