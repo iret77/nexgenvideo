@@ -8,6 +8,7 @@ struct EditorWindowContentView: View {
     @Environment(EditorViewModel.self) private var editor
 
     var body: some View {
+        let _ = NativeLayoutTrace.note("body", id: "window")
         @Bindable var editor = editor
         VStack(spacing: AppTheme.Spacing.none) {
             if !editor.theaterActive {

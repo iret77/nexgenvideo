@@ -109,7 +109,7 @@ struct AgentDialogCard: View {
                 if let summary = dialog.generatedImageQuestion?.reviewSummary { imageStatus(summary, probe: "summary") }
             }
             .padding(.horizontal, AppTheme.Spacing.md)
-            ScrollView {
+            SteadyWidthScrollView {
                 decisionBody
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, AppTheme.Spacing.md)

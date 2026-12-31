@@ -67,7 +67,7 @@ struct TakeWorkspaceView: View {
     }
 
     var body: some View {
-        ScrollView {
+        SteadyWidthScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
                 if editor.usesProductionPlanningV2 { ProductionAssemblyView() }
                 if editor.usesProductionPlanningV2 { ProductionPerformanceAlignmentView(canWrite: writesAvailable, maxTileHeight: maxTileHeight) }

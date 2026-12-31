@@ -167,6 +167,7 @@ enum NativeAcceptanceStallGuard {
     }
 
     private static func answer(_ id: UInt64) {
+        NativeLayoutTrace.served()
         state.withLock { $0.probes.acknowledge(id) }
     }
 
@@ -186,7 +187,7 @@ enum NativeAcceptanceStallGuard {
             stacks.append(["file": name, "result": Int(result)])
         }
         let later = NativeLayoutTrace.read()
-        write(["entriesBeforeStacks": traced.total, "entriesAfterStacks": later.total,
+        write(["entriesBeforeStacks": traced.total, "entriesAfterStacks": later.total, "views": later.views,
                "latest": later.entries.map { entry -> [String: Any] in
                    ["uptime": entry.uptime, "kind": entry.kind, "id": entry.id,
                     "size": entry.size.map { [Double($0.width), Double($0.height)] } as Any? ?? NSNull()]

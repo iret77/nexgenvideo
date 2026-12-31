@@ -187,7 +187,7 @@ struct GenerationBatchScrolledList: View {
     var body: some View {
         if GenerationBatchList.hasContent(editor) {
             ScrollViewReader { scroll in
-                ScrollView {
+                SteadyWidthScrollView {
                     GenerationBatchList(editor: editor, state: $state) { scroll.scrollTo($0, anchor: .top) }
                         .padding(.horizontal, AppTheme.Spacing.sm)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
@@ -332,7 +332,7 @@ struct GenerationBatchContent: View {
     private func scrolled<Inner: View>(_ height: Binding<CGFloat?>, @ViewBuilder content: () -> Inner) -> some View {
         if scrolls {
             // The inset keeps a focus ring at the edge visible without moving the tiles off the header's edge.
-            ScrollView {
+            SteadyWidthScrollView {
                 content()
                     .padding(AppTheme.Spacing.xxs)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height.wrappedValue = $0 }

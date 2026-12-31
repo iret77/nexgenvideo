@@ -127,7 +127,7 @@ struct BiblePanelView: View {
             if !pendingOutputs.isEmpty, pendingOutputs(for: section).isEmpty {
                 emptySection
             } else if !pendingOutputs.isEmpty {
-                ScrollView { pendingSheets.padding(AppTheme.Spacing.lg) }
+                SteadyWidthScrollView { pendingSheets.padding(AppTheme.Spacing.lg) }
             } else if let work = editor.phaseWork(for: "bible") {
                 PhaseWorkingView(work: work)
             } else {
@@ -143,7 +143,7 @@ struct BiblePanelView: View {
     }
 
     private func loadedBody(_ bible: BibleData) -> some View {
-        ScrollView {
+        SteadyWidthScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
                 pendingSheets
                 switch section {

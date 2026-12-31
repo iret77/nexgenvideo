@@ -20,7 +20,7 @@ struct ProductionDesignMaterialsView: View {
     }
 
     var body: some View {
-        ScrollView {
+        SteadyWidthScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
                 if loading { ProgressView().controlSize(.small) }
                 if let failure {

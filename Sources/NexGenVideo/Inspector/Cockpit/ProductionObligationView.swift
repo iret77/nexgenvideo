@@ -30,7 +30,7 @@ struct ProductionObligationView: View {
     }
 
     var body: some View {
-        ScrollView {
+        SteadyWidthScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
                 HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
                     Text("Shot references").interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)

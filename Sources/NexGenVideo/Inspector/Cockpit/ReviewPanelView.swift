@@ -34,7 +34,7 @@ struct ReviewPanelView: View {
         } else if editor.workspaceFocus == .production, editor.productionSelectedPhase == "sanity" {
             SanityPanelView()
         } else if editor.workspaceFocus == .production, editor.productionSelectedPhase == "frames" {
-            ScrollView {
+            SteadyWidthScrollView {
                 VStack(spacing: AppTheme.Spacing.none) {
                     if editor.usesProductionPlanningV2 { ProductionFrameCandidatesView() } else { content }
                     FrameFindingsReviewView()
@@ -48,7 +48,7 @@ struct ReviewPanelView: View {
             // Sanity has nothing to gate before a shotlist exists — a doubled, half-clipped message.
             content
         } else {
-            ScrollView {
+            SteadyWidthScrollView {
                 VStack(spacing: AppTheme.Spacing.none) {
                     ProductionStyleReviewView()
                     FrameFindingsReviewView()

@@ -2759,6 +2759,7 @@ enum WorkspaceUIAcceptance {
 
     static func recordEditorSizeProbe(proposal: ProposedViewSize, result: CGSize) {
         NativeLayoutTrace.note("measure", id: "editor", size: result)
+        NativeLayoutTrace.captureRunawayViews()
         guard isRequested, editorSizeProbes.count < 32 else { return }
         editorSizeProbes.append([
             "proposalWidth": String(describing: proposal.width),

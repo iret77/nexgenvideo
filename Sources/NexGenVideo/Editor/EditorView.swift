@@ -25,6 +25,7 @@ struct EditorView: NSViewControllerRepresentable {
     }
 
     func updateNSViewController(_ controller: EditorSplitViewController, context: Context) {
+        NativeLayoutTrace.note("update", id: "editor")
         let layoutPreset = editor.layoutPreset
         let workspaceFocus = editor.workspaceFocus
         let focusedPanel = editor.focusedPanel
