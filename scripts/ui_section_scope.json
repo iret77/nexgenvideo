@@ -1,7 +1,7 @@
 {
   "schema": "nexgenvideo/ui-section-scope/1",
   "from": "869a97b64dd66773f824b0e856922495317134425d2084dee7a6484aa3720a06",
-  "to": "4d98fc1ad5b09adbfba48d46b756633867b48505295f2957493d5cb41f80a44a",
+  "to": "e816b2e0afaf6586ff716ad977879df3eb8844f8f06098edb0531a9ae118a53c",
   "scopes": [
     {
       "paths": [
@@ -20,6 +20,17 @@
         "Sources/NexGenVideo/Agent/Panel/AgentDialogCard.swift"
       ],
       "sections": [
+        "filmreview.cover-100"
+      ]
+    },
+    {
+      "paths": [
+        "Sources/NexGenVideo/Preview/CompositionBuilder.swift"
+      ],
+      "sections": [
+        "*.film-100",
+        "*.prerender-100",
+        "*.alignment-100",
         "filmreview.cover-100"
       ]
     }
