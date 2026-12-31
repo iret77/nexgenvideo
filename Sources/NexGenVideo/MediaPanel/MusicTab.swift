@@ -240,8 +240,8 @@ struct MusicTab: View {
                     } else {
                         ScrubbableNumberField(value: textDuration,
                             range: Double(model?.minSeconds ?? 1)...Double(model?.maxSeconds ?? 600),
-                            format: "%.0f", valueSuffix: " s", onChanged: { textDuration = $0 }) { textDuration = $0 }
-                            .reviewAcceptanceProbe("music.duration", text: String(Int(textDuration)))
+                            format: "%.0f", valueSuffix: " s", accessibilityName: "Duration", acceptanceIdentifier: "music.duration",
+                            onChanged: { textDuration = $0 }) { textDuration = $0 }
                     }
                 }
             } else {

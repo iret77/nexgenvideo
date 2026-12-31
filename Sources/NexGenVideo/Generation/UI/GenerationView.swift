@@ -1929,10 +1929,10 @@ struct GenerationView: View {
                             .foregroundStyle(AppTheme.Text.secondaryColor)
                         ScrubbableNumberField(value: Double(selectedAudioDuration),
                             range: Double(audioModel.minSeconds)...Double(audioModel.maxSeconds), format: "%.0f",
-                            valueSuffix: " s", onChanged: { selectedAudioDuration = Int($0.rounded()) }) {
+                            valueSuffix: " s", accessibilityName: "Duration", acceptanceIdentifier: probeID("duration"),
+                            onChanged: { selectedAudioDuration = Int($0.rounded()) }) {
                                 selectedAudioDuration = Int($0.rounded())
                             }
-                            .reviewAcceptanceProbe(probeID("duration"), text: String(selectedAudioDuration))
                     }
                 }
             }
