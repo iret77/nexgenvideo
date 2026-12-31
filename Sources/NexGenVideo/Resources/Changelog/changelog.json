@@ -35,6 +35,7 @@
             "One unreadable sketch no longer hides the Storyboard Board, a damaged image that may be your own is never replaced by a paid sketch, and sketches reopen when the holder or state of a prop changes.",
             "Music and sound effects can be generated for a range of the timeline again, and are not ordered when the cut changed in the meantime.",
             "The question about the music keeps your answers while the model list updates.",
+            "Checkboxes in questions react to a click anywhere on their label.",
             "A model preferred in one project stays in that project, and the chosen model stays visible while you search the list. You can write a reply while a decision is open.",
             "After going back, documents of later steps stay readable. A blocked step says why, and starting a step says what in it costs money.",
             "The scene preview stays visible while you write a note or decide on an approval, and Stop ends the wait for a Render Review at once.",
