@@ -69,14 +69,42 @@ enum PipelineProductionFrameUpscale {
                 modelID: original.usage.modelID, generationPackageID: original.usage.generationPackageID, plan: original.usage.plan))
     }
 
-    static func requireEvidence(receipt: PipelineProductionFramesWriter.Receipt, source: CanonicalArtifactReferenceV1,
-                                usage: FrameReferenceUsageV1, projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> FrameEntry {
+    /// An upscaled frame can be upscaled again. The generated frame is checked first, then each upscale of it in order.
+    static func requireEvidence(_ frame: Candidate, projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> FrameEntry {
+        let history = try history(of: frame, dataRoot: dataRoot)
+        var entry = try PipelineProductionFramesWriter.requireGeneratedEvidence(receipt: history.generated.receipt,
+            usage: history.generated.usage, projection: projection, dataRoot: dataRoot)
+        for step in history.upscales {
+            entry = try requireUpscale(receipt: step.upscaled.receipt, source: step.source, original: step.original,
+                usage: step.upscaled.usage, projection: projection, dataRoot: dataRoot)
+        }
+        return entry
+    }
+
+    struct Upscale {
+        let upscaled: Candidate
+        let source: CanonicalArtifactReferenceV1
+        let original: Candidate
+    }
+
+    /// The generated frame and its upscales, oldest first.
+    static func history(of frame: Candidate, dataRoot: URL) throws -> (generated: Candidate, upscales: [Upscale]) {
+        var current = frame
+        var upscales: [Upscale] = []
+        while let source = current.receipt.upscaleSource {
+            _ = try PipelineGenerationEvidenceSnapshot.requireExact(source.sha256, path: source.path, root: dataRoot)
+            let original = try PlanningWriterIO.read(Candidate.self, at: source.path, dataRoot: dataRoot)
+            guard try Candidates.reference(original) == source else { throw changed() }
+            upscales.append(.init(upscaled: current, source: source, original: original))
+            current = original
+        }
+        return (current, upscales.reversed())
+    }
+
+    private static func requireUpscale(receipt: PipelineProductionFramesWriter.Receipt, source: CanonicalArtifactReferenceV1,
+                                       original: Candidate, usage: FrameReferenceUsageV1,
+                                       projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> FrameEntry {
         let home = FrameInventory.projectHome(of: dataRoot)
-        _ = try PipelineGenerationEvidenceSnapshot.requireExact(source.sha256, path: source.path, root: dataRoot)
-        let original = try PlanningWriterIO.read(Candidate.self, at: source.path, dataRoot: dataRoot)
-        guard try Candidates.reference(original) == source else { throw changed() }
-        _ = try PipelineProductionFramesWriter.requireEvidence(receipt: original.receipt, usage: original.usage,
-            projection: projection, dataRoot: dataRoot)
         let completed = try GenerationOutputReceipt.load(assetID: receipt.generation.assetID, home: home)
         let payload = try GenerationPackageV1.load(id: completed.package.id, home: home).payload
         let bound = FrameUpscaleSourceV1(candidate: source, shotID: receipt.shotID, role: receipt.role,

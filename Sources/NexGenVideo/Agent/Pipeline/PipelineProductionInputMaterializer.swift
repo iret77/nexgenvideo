@@ -272,10 +272,13 @@ enum PipelineProductionInputMaterializer {
             role: "host.production-input-materialization", dataRoot: dataRoot)
         guard try PlanningWriterIO.read(Receipt.self, at: receiptRef.path, dataRoot: dataRoot) == receipt else { throw changed() }
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
-        let plan = try ProductionPlanReferencesV1.requireCurrent(projection: projection, shotID: shotID,
-            graphReference: receipt.graph, demandReference: receipt.demands, routeReference: receipt.route,
-            referencePlanReference: receipt.referencePlan, materializationReceipt: receiptRef,
-            materializedRequirement: receipt.requirement, dataRoot: dataRoot, evidenceVerifier: verify)
+        let plan = try PipelineContinuationChain.predecessorsFirst(of: shotID, chains: projection.chains, dataRoot: dataRoot,
+            select: { try PipelineProductionRenderWriter.requireSelected(shotID: $0, dataRoot: dataRoot) }) {
+            try ProductionPlanReferencesV1.requireCurrent(projection: projection, shotID: shotID,
+                graphReference: receipt.graph, demandReference: receipt.demands, routeReference: receipt.route,
+                referencePlanReference: receipt.referencePlan, materializationReceipt: receiptRef,
+                materializedRequirement: receipt.requirement, dataRoot: dataRoot, evidenceVerifier: verify)
+        }
         return Bundle(receipt: receipt, reference: receiptRef,
             graph: try PlanningWriterIO.read(AssetGraphV1.self, at: receipt.graph.path, dataRoot: dataRoot),
             demands: try PlanningWriterIO.read(ReferenceDemandSetV1.self, at: receipt.demands.path, dataRoot: dataRoot),

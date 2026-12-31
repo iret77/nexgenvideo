@@ -108,7 +108,7 @@ enum PipelineRenderTakeStore {
             FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent($0).path)
         }
         guard paths.count == 1, let path = paths.first else { throw ToolError("The take is missing or recorded in more than one phase. Restore its original history before continuing.") }
-        let value = try JSONDecoder().decode(PipelineRenderTakeV1.self,
+        let value = try RoomyStack.decode(PipelineRenderTakeV1.self,
             from: Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: dataRoot)))
         guard value.schema == "render-take/v1", value.id == id, phases.contains(value.phase),
               value.id == identity(eventID: value.generationEventID, outputSHA256: value.output.sha256) else {
@@ -116,7 +116,7 @@ enum PipelineRenderTakeStore {
         }
         let proofURL = try ProjectLocalFile.requireHash(value.provenance.sha256, at: value.provenance.path, dataRoot: dataRoot)
         let proof = try JSONDecoder().decode(RenderShotProvenanceProofV1.self, from: Data(contentsOf: proofURL))
-        let routing = try proof.routingProofEntry.map { try JSONDecoder().decode(PipelineRenderRoutingProofEntryV1.self, from: $0) }
+        let routing = try proof.routingProofEntry.map { try RoomyStack.decode(PipelineRenderRoutingProofEntryV1.self, from: $0) }
         guard proof.project == value.project, proof.phase == value.phase, proof.shotID == value.shotID,
               proof.outputs.contains(value.output), proof.renderProofEntry?.providerPrompt == value.generationInput.prompt,
               proof.renderProofEntry?.generationModel == value.generationInput.model,
@@ -268,6 +268,6 @@ enum PipelineRenderTakeStore {
     private static func canonical<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        return try encoder.encode(value)
+        return try RoomyStack.run { try encoder.encode(value) }
     }
 }

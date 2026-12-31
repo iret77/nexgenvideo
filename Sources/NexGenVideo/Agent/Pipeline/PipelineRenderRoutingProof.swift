@@ -52,10 +52,9 @@ enum PipelineRenderRoutingProofStore {
                 phase: phase
             )
         }
-        let manifest = try JSONArtifactStore(dataRoot: dataRoot).load(
-            PipelineRenderRoutingProofManifestV1.self,
-            at: path
-        )
+        let manifest = try RoomyStack.run {
+            try JSONArtifactStore(dataRoot: dataRoot).load(PipelineRenderRoutingProofManifestV1.self, at: path)
+        }
         try validate(manifest, project: project, phase: phase)
         return manifest
     }

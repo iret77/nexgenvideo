@@ -63,7 +63,8 @@
             "The Shot List no longer freezes the app while a shot is open next to its settings.",
             "A shot that continues from the last frame of the shot before it can be rendered.",
             "A shot can be extended from a reviewed range that does not start at the beginning of the video.",
-            "Spatial views, panoramas and blockout clips are accepted as references."
+            "Spatial views, panoramas and blockout clips are accepted as references.",
+            "Long chains of continued shots and long histories of reviews, locations and upscales no longer make the app quit, and chains are checked faster."
           ]
         },
         {
@@ -91,7 +92,11 @@
             "The Generate panel stays inside its column, with Approve and Discard always in view.",
             "XML and Final Cut Pro exports work when the file name contains a dot.",
             "Clips with changed speed save as media at the project's frame rate.",
-            "Right-clicking a keyframe in the Inspector opens its menu exactly at the diamond."
+            "Right-clicking a keyframe in the Inspector opens its menu exactly at the diamond.",
+            "Dragging a keyframe after using its menu moves the keyframe you grabbed.",
+            "Relinking a source that is used in the timeline brings it back online right away.",
+            "Pictures and animations with transparency no longer add bright dots or edges to the film.",
+            "Slow clips saved as media keep their last frame."
           ]
         },
         {

@@ -185,11 +185,14 @@ enum ManualAudioGenerationAcceptance {
             try await driver.wait("actual music video unavailable " + kind) {
                 driver.text("music.source", in: window) == "No video" && driver.state("music.prepare", in: window) == false
             }
-            let menu = try await inspectMusicMenu(driver: driver, window: window)
+            let menu = try await inspectMusicMenu(kind: kind, driver: driver, window: window)
+            let inputMode = driver.text("music.input", in: window)
+            let hasTimelineSpan = MusicSourcePreparation.timelineSpan(editor: editor) != nil
+            let calls = await transport.calls.count
             guard menu["Use Timeline Video"] == false, menu["Mood"] == false,
-                  driver.text("music.input", in: window) == "Video to Music",
-                  MusicSourcePreparation.timelineSpan(editor: editor) == nil, await transport.calls.count == 2 else {
-                throw GateBlocked("An empty or audio-only timeline enabled video scoring or Mood.")
+                  inputMode == "Video to Music", !hasTimelineSpan, calls == 2 else {
+                throw GateBlocked("An empty or audio-only timeline enabled video scoring or Mood: \(kind), menu \(menu), "
+                    + "input \(inputMode ?? "missing"), video span \(hasTimelineSpan), calls \(calls).")
             }
             availability.append(["kind": kind, "trackTypes": editor.timeline.tracks.map { $0.type.rawValue },
                 "inputMode": driver.text("music.input", in: window) ?? "",
@@ -290,31 +293,85 @@ enum ManualAudioGenerationAcceptance {
         try await ManualAudioOptionsAcceptance.run(editor: editor, services: services, driver: driver, window: window, output: output)
     }
 
-    private static func inspectMusicMenu(driver: ProductionVisualSourcesDriver, window: NSWindow) async throws -> [String: Bool] {
-        @MainActor final class Inspection {
-            var menu: NSMenu?
-            var values: [String: Bool] = [:]
-            var closed = false
-        }
-        let inspection = Inspection()
-        let begin = NativeOwnerMenuObserver(name: NSMenu.didBeginTrackingNotification) { menu in
-            guard inspection.menu == nil else { return }
-            inspection.menu = menu
-            menu.update()
-            for item in menu.items where ["Use Timeline Video", "Mood"].contains(item.title) {
-                inspection.values[item.title] = item.isEnabled
+    /// Reads the open menu as the user sees it: SwiftUI may still fill or rebuild its items once it opens.
+    @MainActor
+    private final class MusicMenuInspection {
+        static let titles = ["Use Timeline Video", "Mood"]
+        private(set) var menu: NSMenu?
+        private(set) var atOpen: [String: Bool] = [:]
+        private(set) var values: [String: Bool]?
+        private(set) var rows: [[String: Any]] = []
+        private(set) var closed = false
+        private var last: [String: Bool] = [:]
+        private var steadySince: TimeInterval = 0
+        private var timer: Timer?
+        private let dismiss: @MainActor () -> Void
+
+        init(dismiss: @escaping @MainActor () -> Void) { self.dismiss = dismiss }
+
+        func begin(_ opened: NSMenu) {
+            guard menu == nil else { return }
+            menu = opened
+            atOpen = Self.read(opened)
+            last = atOpen
+            steadySince = ProcessInfo.processInfo.systemUptime
+            let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] timer in
+                guard let self else { timer.invalidate(); return }
+                MainActor.assumeIsolated { self.step() }
             }
-            try? driver.pressKey(53, characters: "\u{1b}", in: window)
+            RunLoop.main.add(timer, forMode: .common)
+            self.timer = timer
+        }
+
+        func end(_ ended: NSMenu) {
+            guard ended === menu else { return }
+            stop()
+            closed = true
+        }
+
+        func stop() { timer?.invalidate(); timer = nil }
+
+        private func step() {
+            guard let menu, values == nil else { return }
+            let now = ProcessInfo.processInfo.systemUptime, current = Self.read(menu)
+            // The click that opened the menu has to end before a key can close it.
+            if current != last || CGEventSource.buttonState(.combinedSessionState, button: .left) {
+                last = current
+                steadySince = now
+                return
+            }
+            guard now - steadySince >= 0.3 else { return }
+            values = current
+            rows = menu.items.filter { !$0.isSeparatorItem }.map {
+                ["title": $0.title, "enabled": $0.isEnabled, "hidden": $0.isHidden, "submenu": $0.hasSubmenu]
+            }
+            stop()
+            dismiss()
             menu.cancelTracking()
         }
-        let end = NativeOwnerMenuObserver(name: NSMenu.didEndTrackingNotification) { menu in
-            if menu === inspection.menu { inspection.closed = true }
+
+        private static func read(_ menu: NSMenu) -> [String: Bool] {
+            menu.items.reduce(into: [:]) { if titles.contains($1.title) { $0[$1.title] = $1.isEnabled } }
         }
-        defer { NotificationCenter.default.removeObserver(begin); NotificationCenter.default.removeObserver(end) }
+    }
+
+    private static func inspectMusicMenu(kind: String, driver: ProductionVisualSourcesDriver, window: NSWindow) async throws -> [String: Bool] {
+        let inspection = MusicMenuInspection { try? driver.pressKey(53, characters: "\u{1b}", in: window) }
+        let begin = NativeOwnerMenuObserver(name: NSMenu.didBeginTrackingNotification) { inspection.begin($0) }
+        let end = NativeOwnerMenuObserver(name: NSMenu.didEndTrackingNotification) { inspection.end($0) }
+        defer {
+            inspection.stop()
+            if !inspection.closed { inspection.menu?.cancelTracking() }
+            NotificationCenter.default.removeObserver(begin); NotificationCenter.default.removeObserver(end)
+        }
         try await driver.click("music.actions", in: window)
         try await driver.wait("actual disabled Music menu inspected") { inspection.closed }
-        guard Set(inspection.values.keys) == ["Use Timeline Video", "Mood"] else { throw GateBlocked("The actual Music menu items were not inspected.") }
-        return inspection.values
+        try driver.observe("Music menu " + kind, fields: ["items": inspection.rows, "atOpen": inspection.atOpen,
+            "autoenablesItems": inspection.menu?.autoenablesItems as Any? ?? NSNull()])
+        guard let values = inspection.values, Set(values.keys) == Set(MusicMenuInspection.titles) else {
+            throw GateBlocked("The actual Music menu items were not inspected.")
+        }
+        return values
     }
 
     private static func prepare(prefix: String, driver: ProductionVisualSourcesDriver, window: NSWindow) async throws -> GenerationPackageV1 {

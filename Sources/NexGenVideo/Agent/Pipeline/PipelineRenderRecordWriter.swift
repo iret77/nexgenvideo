@@ -675,7 +675,7 @@ enum PipelineRenderRecordWriter {
         } else {
             guard let outputProof = proof.renderProofEntry,
                   let routingData = proof.routingProofEntry,
-                  let routingEntry = try? JSONDecoder().decode(
+                  let routingEntry = try? RoomyStack.decode(
                       PipelineRenderRoutingProofEntryV1.self,
                       from: routingData
                   ),
@@ -1427,7 +1427,7 @@ enum PipelineRenderRecordWriter {
             try decoder.decode(RenderProofManifest.self, from: dataByPath[$0.path]!)
         }
         let routingProof = try publication.renderRoutingProof.map {
-            try decoder.decode(
+            try RoomyStack.decode(
                 PipelineRenderRoutingProofManifestV1.self,
                 from: dataByPath[$0.path]!
             )
@@ -1874,7 +1874,7 @@ enum PipelineRenderRecordWriter {
         encoder.outputFormatting = prettyPrinted
             ? [.prettyPrinted, .sortedKeys]
             : [.sortedKeys]
-        return try encoder.encode(value)
+        return try RoomyStack.run { try encoder.encode(value) }
     }
 
     private static func validatePhase(_ phase: String) throws {

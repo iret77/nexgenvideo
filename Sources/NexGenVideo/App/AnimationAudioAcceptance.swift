@@ -118,6 +118,8 @@ enum AnimationAudioAcceptance {
             let nextFrame = editor.activeFrame
             let beforeMove = editor.timeline
             try await driver.drag("editing.keyframe-lane.opacity", from: .init(x: 0.75, y: 0.5), to: .init(x: 0.5, y: 0.5), in: window)
+            try driver.record("opacity keyframes after the drag", fields: ["playhead": editor.activeFrame,
+                "frames": editor.clipFor(id: visual.id)?.keyframeFrames(for: .opacity) ?? []])
             try await driver.wait("native keyframe move") { editor.clipFor(id: visual.id)?.keyframeFrames(for: .opacity) == [30, 60] }
             let movedFrames = editor.clipFor(id: visual.id)?.keyframeFrames(for: .opacity) ?? []
             try await undo(beforeMove, "native keyframe move undo")
@@ -159,6 +161,7 @@ enum AnimationAudioAcceptance {
             let effectNextFrame = editor.activeFrame
             let beforeEffectMove = editor.timeline
             try await driver.drag("editing.keyframe-lane.effect.color.exposure.ev", from: .init(x: 0.75, y: 0.5), to: .init(x: 0.5, y: 0.5), in: window)
+            try driver.record("effect keyframes after the drag", fields: ["playhead": editor.activeFrame, "frames": exposureFrames()])
             try await driver.wait("native effect keyframe move") { exposureFrames() == [30, 60] }
             let effectMovedFrames = exposureFrames()
             try await undo(beforeEffectMove, "native effect move undo")

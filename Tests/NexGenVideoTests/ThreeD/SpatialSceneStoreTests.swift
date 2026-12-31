@@ -1,6 +1,7 @@
 import BpyRuntimeProtocol
 import CoreMedia
 import Foundation
+import NexGenEngine
 import Testing
 @testable import NexGenVideo
 
@@ -93,6 +94,43 @@ struct SpatialSceneStoreTests {
             #expect(restored.revision.manifest.restoredFromRevision == original.revision)
             #expect(try SpatialSceneStore.load(original, in: root).sceneData == first.revision.sceneData)
             #expect(try SpatialSceneStore.load(head, in: root).sceneData == first.revision.sceneData)
+        }
+    }
+
+    /// Undo and redo restore a revision that was itself restored, so every step makes this history longer.
+    @Test func aLongUndoHistoryIsCheckedOneRevisionAfterTheOther() throws {
+        // Evidence is read without following links, and the temporary folder is reached through one.
+        try withDirectory(in: Bundle(for: BuildFolder.self).bundleURL.deletingLastPathComponent()) { root in
+            try YAMLArtifactStore(dataRoot: root).save(ProjectMeta(project: "fixture", mode: .generic), to: PipelineLayout.projectFile)
+            var candidate = try fixture()
+            var source: CanonicalArtifactReferenceV1?
+            var history: [SpatialSceneRevision] = []
+            for _ in 0..<12 {
+                let head = try SpatialSceneStore.publish(candidate, in: root)
+                try PipelineSpatialSceneAuthority.recordAdoption(candidate.revision, restoredFrom: source, dataRoot: root)
+                let stored = try SpatialSceneStore.load(head, in: root)
+                history.insert(stored, at: 0)
+                source = try PlanningWriterIO.reference(
+                    SpatialSceneStore.revisionPath(scene: head.id, revision: head.revision) + "/manifest.v1.json",
+                    id: "restored", role: "core.production-spatial", dataRoot: root)
+                candidate = try SpatialSceneStore.restoration(stored, replacing: head)
+            }
+            let newest = try #require(history.first), oldest = try #require(history.last)
+            var checked: [UUID] = [], depths = Set<Int>()
+            let references = try PipelineSpatialSceneAuthority.verifiedReferences(newest, dataRoot: root) { revision in
+                checked.append(revision)
+                depths.insert(Thread.callStackReturnAddresses.count)
+            }
+            #expect(checked == history.map(\.manifest.revision))
+            #expect(depths.count == 1)
+            #expect(Set(references.map(\.path)).count == 12 * 5)
+
+            // The first revision is still part of the check.
+            let adoption = "\(SpatialSceneStore.basePath)/adoptions/\(oldest.manifest.revision.uuidString).json"
+            try Data("{}".utf8).write(to: root.appendingPathComponent(adoption))
+            #expect(throws: (any Error).self) {
+                _ = try PipelineSpatialSceneAuthority.verifiedReferences(newest, dataRoot: root)
+            }
         }
     }
 
@@ -283,8 +321,10 @@ struct SpatialSceneStoreTests {
                                      sceneData: scene, snapshotData: snapshotData, resources: [resource.id: resourceData]), expectedHead: nil)
     }
 
-    private func withDirectory(_ body: (URL) throws -> Void) throws {
-        let root = URL(fileURLWithPath: try BpyRuntimePath.canonical(FileManager.default.temporaryDirectory)).appendingPathComponent(UUID().uuidString)
+    private final class BuildFolder {}
+
+    private func withDirectory(in parent: URL = FileManager.default.temporaryDirectory, _ body: (URL) throws -> Void) throws {
+        let root = URL(fileURLWithPath: try BpyRuntimePath.canonical(parent)).appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: root) }
         try body(root)

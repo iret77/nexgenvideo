@@ -86,7 +86,7 @@ struct GenerationOutputReceipt: Codable, Sendable, Equatable {
 
     static func load(assetID: String, home: URL) throws -> Self {
         let bytes = try Data(contentsOf: ProjectLocalFile.resolve(path(assetID: assetID), dataRoot: home))
-        let value = try JSONDecoder().decode(Self.self, from: bytes)
+        let value = try RoomyStack.decode(Self.self, from: bytes)
         guard value.schema == "generation-output-receipt/v1", value.assetID == assetID,
               ProjectIdentity.recognizesEvidence(of: value.projectKey, in: home),
               try GenerationPackageV1.canonicalData(value) == bytes,
@@ -111,7 +111,7 @@ struct GenerationOutputReceipt: Codable, Sendable, Equatable {
         guard FileManager.default.fileExists(atPath: folder.path) else { return [:] }
         var images: [String: String] = [:]
         for name in try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() where name.hasSuffix(".v1.json") {
-            let receipt = try JSONDecoder().decode(Self.self, from: Data(contentsOf:
+            let receipt = try RoomyStack.decode(Self.self, from: Data(contentsOf:
                 ProjectLocalFile.resolve("generation-output-receipts/" + name, dataRoot: home)))
             if receipt.modality == "image" { images[receipt.output.sha256] = receipt.assetID }
         }

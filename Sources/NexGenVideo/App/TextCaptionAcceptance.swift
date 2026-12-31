@@ -74,6 +74,7 @@ enum TextCaptionAcceptance {
             let measuredViewport = [window.contentView!.bounds.width, window.contentView!.bounds.height]
             let measuredScale = AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey))
             let baseline = try await PostproductionControlsAcceptance.readablePreview(editor)
+            let baselineFrame = editor.currentFrame
             let title = try await addTitle()
             let added = editor.timeline
             let titleCreated = title.mediaType == .text && added != timeline
@@ -148,11 +149,28 @@ enum TextCaptionAcceptance {
             }
             try await driver.wait("native title style") { styled() }
             let titleStyled = styled()
-            let styledPreview = try await PostproductionControlsAcceptance.changedPreview(editor, from: baseline)
-            let titlePixelDifference = PostproductionControlsAcceptance.difference(styledPreview, baseline)
-            guard titlePixelDifference.isFinite else {
-                throw GateBlocked("The styled title and baseline previews have different pixel buffers (\(styledPreview.count) and \(baseline.count) bytes).")
-            }
+            // A title covers a small part of the canvas, so it is measured where it stands and everything else must stay as it was.
+            var titleRendered = false
+            var titlePixelDifference = 0.0
+            var titleEvidence: [String: Any] = [:]
+            let renderDeadline = ProcessInfo.processInfo.systemUptime + 10 * NativeAcceptancePatience.factor
+            repeat {
+                guard let clip = editor.clipFor(id: title.id) else { throw GateBlocked("The styled title disappeared.") }
+                let origin = clip.topLeftAt(frame: editor.currentFrame)
+                let region = CGRect(x: origin.x, y: origin.y, width: clip.transform.width, height: clip.transform.height)
+                let pixels = try await PostproductionControlsAcceptance.readablePreview(editor)
+                guard let measured = PostproductionControlsAcceptance.difference(pixels, baseline, region: region,
+                    aspect: Double(editor.timeline.width) / Double(editor.timeline.height)) else {
+                    throw GateBlocked("The styled title and baseline previews have different pixel buffers (\(pixels.count) and \(baseline.count) bytes).")
+                }
+                titlePixelDifference = measured.inside
+                titleRendered = measured.inside > 10 && measured.outside < 0.5
+                titleEvidence = ["inside": measured.inside, "outside": measured.outside, "frame": editor.currentFrame, "baselineFrame": baselineFrame,
+                    "region": [region.minX, region.minY, region.width, region.height]]
+                if !titleRendered { try await Task.sleep(for: .milliseconds(100)) }
+            } while !titleRendered && ProcessInfo.processInfo.systemUptime < renderDeadline
+            try driver.record("styled title in the player composition", fields: titleEvidence)
+            guard titleRendered else { throw GateBlocked("The player composition did not render only the styled title: \(titleEvidence)") }
             try driver.capture("styled-title", target: window)
             let second = try await addTitle()
             try await driver.wait("second title inspector") { editor.selectedClipIds == [second.id] && driver.text("text.content", in: window) == "Text" }
@@ -233,7 +251,7 @@ enum TextCaptionAcceptance {
             guard reopenedExact else { throw GateBlocked("Title or caption edits were lost on reopen.") }
             let claims: [String: Bool] = ["nativeTitleCreationUndoRedo": titleCreated && titleUndone && titleRedone,
                 "nativeTextUndo": typedText == "Release titleX" && undoneText == "Release title", "nativeTitleStyle": titleStyled,
-                "playerItemCompositionTitle": titlePixelDifference > 2, "independentTextLayers": independentLayers,
+                "playerItemCompositionTitle": titleRendered, "independentTextLayers": independentLayers,
                 "nativeCaptionOptions": captionOptions, "nativeCaptionCancel": captionCancelled,
                 "nativeCaptionStaleRefusal": staleCaptionsRefused && staleTitleUndone, "nativeCaptionPlacement": captionPlaced,
                 "nativeFillerUndoRedo": fillerReviewed && fillerRemoved && fillerUndone && fillerRedone, "nativeSaveAndReopen": reopenedExact]

@@ -18,7 +18,7 @@ struct MediaManifest: Codable, Sendable, Equatable {
         version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
         // Saving would drop what a newer app wrote.
         guard version <= Self.currentVersion else { throw ProjectWorkingCopy.PersistError.newerProject }
-        entries = try c.decodeIfPresent([MediaManifestEntry].self, forKey: .entries) ?? []
+        entries = try RoomyStack.run { try c.decodeIfPresent([MediaManifestEntry].self, forKey: .entries) ?? [] }
         folders = try c.decodeIfPresent([MediaFolder].self, forKey: .folders) ?? []
         songAnchorAssetId = try c.decodeIfPresent(String.self, forKey: .songAnchorAssetId)
         songAnchorOwnsAsset = try c.decodeIfPresent(
@@ -40,7 +40,7 @@ struct MediaManifest: Codable, Sendable, Equatable {
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(max(version, Self.currentVersion), forKey: .version)
-        try c.encode(entries, forKey: .entries)
+        try RoomyStack.run { try c.encode(entries, forKey: .entries) }
         try c.encode(folders, forKey: .folders)
         try c.encodeIfPresent(songAnchorAssetId, forKey: .songAnchorAssetId)
         try c.encode(songAnchorOwnsAsset, forKey: .songAnchorOwnsAsset)

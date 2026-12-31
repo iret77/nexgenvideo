@@ -84,6 +84,20 @@ struct GenerationPackageV1: Codable, Sendable, Equatable {
     private enum CodingKeys: String, CodingKey { case schema, id, renderID, payload }
 
     init(from decoder: Decoder) throws {
+        self = try RoomyStack.run { try Self(verifying: decoder) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try RoomyStack.run {
+            var values = encoder.container(keyedBy: CodingKeys.self)
+            try values.encode(schema, forKey: .schema)
+            try values.encode(id, forKey: .id)
+            try values.encode(renderID, forKey: .renderID)
+            try values.encode(payload, forKey: .payload)
+        }
+    }
+
+    private init(verifying decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let schema = try values.decode(String.self, forKey: .schema)
         let id = try values.decode(String.self, forKey: .id)
@@ -195,7 +209,7 @@ struct GenerationPackageV1: Codable, Sendable, Equatable {
     static func canonicalData<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(value)
+        return try RoomyStack.run { try encoder.encode(value) }
     }
 
     static func requestJSON(parameters: PreparedProviderParameters, references: [GenerationReferenceReceipt]) throws -> String {

@@ -262,6 +262,27 @@ enum PostproductionControlsAcceptance {
             + (lastDifference.map { String($0) } ?? "unread") + "). " + (lastError?.localizedDescription ?? ""))
     }
 
+    /// Mean difference inside and outside `region`, given in canvas fractions from the top left.
+    static func difference(_ after: [UInt8], _ before: [UInt8], region: CGRect, aspect: Double) -> (inside: Double, outside: Double)? {
+        let count = after.count / 4
+        let width = Int((Double(count) * aspect).squareRoot().rounded())
+        guard after.count == before.count, width > 0, count % width == 0 else { return nil }
+        let height = count / width
+        let columns = Int((region.minX * Double(width)).rounded(.down))..<Int((region.maxX * Double(width)).rounded(.up))
+        let rows = Int((region.minY * Double(height)).rounded(.down))..<Int((region.maxY * Double(height)).rounded(.up))
+        var inside = (sum: 0, pixels: 0), outside = (sum: 0, pixels: 0)
+        for row in 0..<height {
+            for column in 0..<width {
+                let start = (row * width + column) * 4
+                let change = (start..<start + 4).reduce(0) { $0 + abs(Int(after[$1]) - Int(before[$1])) }
+                if rows.contains(row), columns.contains(column) { inside.sum += change; inside.pixels += 1 }
+                else { outside.sum += change; outside.pixels += 1 }
+            }
+        }
+        guard inside.pixels > 0, outside.pixels > 0 else { return nil }
+        return (Double(inside.sum) / Double(inside.pixels * 4), Double(outside.sum) / Double(outside.pixels * 4))
+    }
+
     // Share of pixels whose RGB sum rose by at least `levels`; a look or reduced opacity can damp the mean below any fixed threshold.
     static func brightenedShare(_ after: [UInt8], from before: [UInt8], levels: Int = 3) -> Double {
         guard after.count == before.count, after.count >= 4 else { return 0 }

@@ -11,7 +11,7 @@ enum ProductionSourceVideoOwnerAcceptance {
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         let runtime = ProductionV2RecordingRuntime()
         let original = try await ProductionPlanningAcceptanceFixture.makeScript(agentService: runtime.service(),
-            finalResolution: .res720p)
+            directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle, finalResolution: .res720p)
         let editor = original.editor
         defer { editor.agentService.cancel(); original.document.close() }
         NSDocumentController.shared.addDocument(original.document)

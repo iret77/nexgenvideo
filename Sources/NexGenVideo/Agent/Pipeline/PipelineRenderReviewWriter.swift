@@ -495,7 +495,21 @@ enum PipelineRenderReviewWriter {
         try verifyEvidence(review, root)
     }
 
-    nonisolated static func verifyEvidence(_ review: RenderReviewV1, _ root: URL) throws {
+    /// Checks the review and every earlier review of unchanged inputs it carries findings from, one after the other:
+    /// their number grows with every review, so they must not add up on the stack.
+    nonisolated static func verifyEvidence(_ review: RenderReviewV1, _ root: URL,
+                                           onReview: (RenderReviewV1) -> Void = { _ in }) throws {
+        var next: RenderReviewV1? = review
+        while let current = next {
+            next = try autoreleasepool { try verifyOwnEvidence(current, root, onReview: onReview) }
+        }
+    }
+
+    /// Returns the earlier review this one continues; its own evidence is still to be checked.
+    nonisolated private static func verifyOwnEvidence(_ review: RenderReviewV1, _ root: URL,
+                                                      onReview: (RenderReviewV1) -> Void) throws -> RenderReviewV1? {
+        onReview(review)
+        var continued: RenderReviewV1?
         let receipt = try PlanningWriterIO.read(Receipt.self, at: review.reviewEvidence.path, dataRoot: root)
         _ = try ProjectLocalFile.requireHash(review.reviewEvidence.sha256, at: review.reviewEvidence.path, dataRoot: root)
         let version = receipt.aggregate == nil ? "v1" : "v2"
@@ -534,7 +548,7 @@ enum PipelineRenderReviewWriter {
                   }) else { throw GateBlocked("The review discarded findings on unchanged captured inputs.") }
             let priorReceipt = try PlanningWriterIO.read(Receipt.self, at: prior.reviewEvidence.path, dataRoot: root)
             guard priorReceipt.snapshot.fingerprint == receipt.snapshot.fingerprint else { throw GateBlocked("Carried findings belong to different inputs.") }
-            try verifyEvidence(prior, root)
+            continued = prior
         }
         guard receipt.findings.map(unaccepted) == review.findings.map(unaccepted) else {
             throw GateBlocked("The recorded review findings were replaced without a new review.")
@@ -559,6 +573,7 @@ enum PipelineRenderReviewWriter {
             }
         }
         for ref in review.references { _ = try ProjectLocalFile.requireHash(ref.sha256, at: ref.path, dataRoot: root) }
+        return continued
     }
 
     nonisolated private static func publishValue(snapshot: Snapshot, findings: [RenderReviewV1.Finding], reviewer: SequenceReviewerProvenanceV1,

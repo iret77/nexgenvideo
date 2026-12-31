@@ -145,6 +145,8 @@ enum MediaBrowserOwnerAcceptance {
             guard editor.timeline == initial else { throw GateBlocked("Library organization changed the timeline.") }
             let searchCaches = try await prepareSearch(a: a, b: b, image: d, audio: c, spec: spec, output: directory)
             try await workspace(.edit)
+            // The Edit layout replaces the media panel after the workspace changes, and a query typed before that is lost.
+            try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
             try await driver.fill("media.search", value: "harbor", in: window)
             try await driver.wait("real disk search result") {
                 driver.text("media.search.results", in: window) == "settled"

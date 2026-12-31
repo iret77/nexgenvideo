@@ -15,7 +15,7 @@ enum ProductionAnimatedStillOwnerAcceptance {
         defer { generation.close() }
         let runtime = ProductionV2RecordingRuntime()
         let original = try await ProductionPlanningAcceptanceFixture.makeScript(agentService: runtime.service(),
-            finalResolution: .res720p)
+            directorStyle: ProductionPlanningAcceptanceFixture.ownerDirectorStyle, finalResolution: .res720p)
         let editor = original.editor
         generation.configure(editor: editor)
         let context = ProductionPlanningAcceptanceFixture.Context(document: original.document, packageURL: original.packageURL,

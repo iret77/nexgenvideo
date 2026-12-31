@@ -30,7 +30,7 @@ struct GenerationBatchOutput: Codable, Sendable, Equatable {
         guard FileManager.default.fileExists(atPath: candidate.path) ||
                 (try? FileManager.default.destinationOfSymbolicLink(atPath: candidate.path)) != nil else { return nil }
         let bytes = try Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: home))
-        let receipt = try JSONDecoder().decode(Self.self, from: bytes)
+        let receipt = try RoomyStack.decode(Self.self, from: bytes)
         let snapshot = try snapshot ?? GenerationBatchStore.load(id: authorization.batchID, home: home)
         try validate(receipt, snapshot: snapshot, home: home)
         guard try GenerationPackageV1.canonicalData(receipt) == bytes else {

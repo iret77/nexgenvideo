@@ -475,7 +475,7 @@ enum GenerationBatchStore {
         let manifestBytes = try Data(contentsOf: ProjectLocalFile.resolve(path + "/manifest.json", dataRoot: home))
         let journalBytes = try Data(contentsOf: ProjectLocalFile.resolve(path + "/journal.json", dataRoot: home))
         let batch = try JSONDecoder().decode(GenerationBatch.self, from: manifestBytes)
-        let journal = try JSONDecoder().decode(GenerationBatchJournal.self, from: journalBytes)
+        let journal = try RoomyStack.decode(GenerationBatchJournal.self, from: journalBytes)
         let snapshot = Snapshot(batch: batch, journal: journal)
         try snapshot.validate()
         guard batch.id == id, try GenerationPackageV1.canonicalData(batch) == manifestBytes,

@@ -44,6 +44,29 @@ struct ProductionFrameSpendTests {
             "items": [["tool": "generate_image", "title": purpose, "purpose": purpose, "request": request]]])
     }
 
+    /// An upscale of an upscale of an upscale …: the generated frame comes first, then every step in order.
+    private func expectUpscaleHistory(original: PipelineProductionFrameCandidates.Candidate) throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("upscales-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        var frames = [original]
+        for _ in 0..<40 {
+            let previous = frames[frames.count - 1], reference = try PipelineProductionFrameCandidates.reference(previous)
+            let url = root.appendingPathComponent(reference.path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try PlanningWriterIO.json(previous).write(to: url)
+            var receipt = previous.receipt
+            receipt.upscaleSource = reference
+            frames.append(.init(receipt: receipt, usage: previous.usage))
+        }
+        let history = try PipelineProductionFrameUpscale.history(of: frames[40], dataRoot: root)
+        #expect(history.generated == original)
+        #expect(history.upscales.map(\.original) == Array(frames.dropLast()))
+        #expect(history.upscales.map(\.upscaled) == Array(frames.dropFirst()))
+        let oldest = try #require(history.upscales.first).source
+        try Data("{}".utf8).write(to: root.appendingPathComponent(oldest.path))
+        #expect(throws: (any Error).self) { try PipelineProductionFrameUpscale.history(of: frames[40], dataRoot: root) }
+    }
+
     private var submissions: Int {
         MusicvideoGenerationHTTP.requests.filter { $0.method == "POST" && $0.url.hasPrefix("https://queue.fal.run/") }.count
     }
@@ -185,6 +208,7 @@ struct ProductionFrameSpendTests {
         #expect(upscaled.receipt.upscaleSource == source.candidate)
         #expect(upscaled.usage.plan == original.usage.plan)
         #expect(upscaled.usage.outputSHA256 == FileDigest.sha256(of: upscaledBytes))
+        try expectUpscaleHistory(original: original)
 
         // An image nobody looked at steers no order in Frames either; a frame gets its look by its audit, any other image by a verdict.
         for id in [frameID, upscaledID] {
