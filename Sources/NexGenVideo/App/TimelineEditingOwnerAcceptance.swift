@@ -47,7 +47,9 @@ enum TimelineEditingOwnerAcceptance {
             let bounds = window.contentView!.bounds
             let effectiveScale = AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey))
             guard effectiveScale == scale, editor.timeline == initial else { throw GateBlocked("The native timeline fixture or interface scale changed before input.") }
-            let view = try timelineView(window)
+            // The first layout applies the fit-all zoom after the timeline appears.
+            let view = try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
+            try await driver.wait("initial timeline zoom applied") { editor.timelineVisibleWidth > 0 }
             try await fitVisibleFrames(380...650, view: view, window: window, editor: editor, driver: driver)
             try snapshot("initial", editor: editor, directory: directory)
             let pairIDs: Set<String> = ["a", "b", "a-audio", "b-audio"]
@@ -172,11 +174,6 @@ enum TimelineEditingOwnerAcceptance {
 
     private static func snapshot(_ name: String, editor: EditorViewModel, directory: URL) throws {
         try JSONEncoder().encode(editor.timeline).write(to: directory.appendingPathComponent(name + ".json"), options: .atomic)
-    }
-
-    private static func timelineView(_ window: NSWindow) throws -> TimelineView {
-        guard let root = window.contentView, let view = AppNativeMenuAcceptance.views(root).compactMap({ $0 as? TimelineView }).first(where: { !$0.isHiddenOrHasHiddenAncestor }) else { throw GateBlocked("The actual timeline is unavailable.") }
-        return view
     }
 
     private static func point(frame: Int, row: Int, view: TimelineView) -> NSPoint {

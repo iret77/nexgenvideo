@@ -23,7 +23,6 @@ final class ProductionVisualSourcesDriver {
         didSet { NativeAcceptanceStallGuard.enter(stage: stage) }
     }
     private var latestField: [String: Any] = [:]
-    private var accessibilityFailure: String?
     var settleLimit = NativeInputSettling.limitSeconds
     // Bounds all re-approaches of one click together, including the settles and waits between them.
     var reapproachLimit = NativeAcceptancePointer.reapproachLimitSeconds
@@ -1968,14 +1967,18 @@ final class ProductionVisualSourcesDriver {
     }
 
     private func observeTestPanel(_ panel: NSSavePanel, selection: URL?, parent: NSWindow,
-                                     returnsToParent: Bool) async throws -> Bool {
+                                     returnsToParent: Bool) async throws {
         let environment = ProcessInfo.processInfo.environment
-        guard let directory = environment["NGV_FILE_DIALOG_EVIDENCE"] else { return false }
+        // The panel's content belongs to another process, so only the XCTest can type into it.
+        guard let directory = environment["NGV_FILE_DIALOG_EVIDENCE"] else {
+            throw GateBlocked("The native file panel needs the supervised file dialog test.")
+        }
         let scenario = environment["NGV_FILE_DIALOG_TEST_CASE"]
-        // The owner films run as sections, each with its own scenario "<case>.<section>".
-        let section = ["corefilmreview.", "filmreview.", "performance."].contains { scenario?.hasPrefix($0) == true }
+        // Owner films run as sections and export recovery as stages, each with its own scenario "<case>.<part>".
+        let part = ["corefilmreview.", "filmreview.", "performance.", "exportrecovery."].contains { scenario?.hasPrefix($0) == true }
         guard ["musicvideo-intake", "private-audio", "bpy", "bpy-storage-isolation", "aienhanced", "analysis", "animatedstill", "appnle",
-               "framecontinuation", "frames", "genericnle", "hoststates", "medialibrary", "nativeextension", "performanceroles", "settings"].contains(scenario ?? "") || section else {
+               "captionrevision", "exportformats", "framecontinuation", "frames", "genericnle", "hoststates", "layeredtimeline",
+               "mediabrowser", "medialibrary", "nativeextension", "performanceroles", "settings", "smartsearch"].contains(scenario ?? "") || part else {
             throw GateBlocked("Unknown native dialog test case.")
         }
         let root = URL(fileURLWithPath: directory, isDirectory: true)
@@ -2044,7 +2047,6 @@ final class ProductionVisualSourcesDriver {
         } else { interaction["kind"] = "file-panel-cancel" }
         interactions.append(interaction)
         try persist()
-        return true
     }
 
     func chooseFile(_ url: URL?, in sheet: NSWindow, trigger: String? = "storyboard.native-sketch.choose", returnsToParent: Bool = true) async throws {
@@ -2053,65 +2055,13 @@ final class ProductionVisualSourcesDriver {
         guard let panel = NSApp.windows.compactMap({ $0 as? NSOpenPanel }).first(where: \.isVisible) else {
             throw GateBlocked("No actual NSOpenPanel appeared.")
         }
-        let number = panel.windowNumber
         try capture("file-panel", target: panel)
-        if try await observeTestPanel(panel, selection: url, parent: sheet, returnsToParent: returnsToParent) { return }
-        guard let url else {
-            try await wait("file panel keyboard focus") { panel.isKeyWindow }
-            try cancelWithSystemEscape(panel)
-            try await waitForPanelDismissal(panel, number: number, parent: sheet, returnsToParent: true)
-            return
-        }
-        try key(5, "G", modifiers: [.command, .shift], in: panel)
-        let app = AXUIElementCreateApplication(getpid())
-        AXUIElementSetMessagingTimeout(app, 1)
-        var focused: AXUIElement?
-        var localEditor: NSTextView?
-        func recordPath(_ stage: String) {
-            latestField = ["id": "native-open-panel.path", "stage": stage, "expected": url.path,
-                "actual": localEditor?.string ?? focused.flatMap { self.axValue($0, kAXValueAttribute) as? String } ?? "<missing>",
-                "selectedURL": panel.url?.path ?? "<none>", "panel": panel.windowNumber,
-                "firstResponder": String(describing: NSApp.keyWindow?.firstResponder)]
-        }
-        try await wait("Go to Folder text editor") {
-            recordPath("focus")
-            if let current = NSApp.keyWindow, current === panel || current.sheetParent === panel,
-               let editor = current.firstResponder as? NSTextView, editor.isEditable {
-                localEditor = editor; return true
-            }
-            guard let element = self.axElement(app, kAXFocusedUIElementAttribute),
-                  let role = self.axValue(element, kAXRoleAttribute) as? String,
-                  [kAXTextFieldRole, kAXComboBoxRole].contains(role) else { return false }
-            focused = element; return true
-        }
-        let inputWindow = NSApp.keyWindow ?? panel
-        try key(0, "a", modifiers: .command, in: inputWindow)
-        for character in url.path { try key(0, String(character), in: inputWindow) }
-        try await wait("file path typed in native editor") {
-            recordPath("typed")
-            if let localEditor { return inputWindow.firstResponder === localEditor && localEditor.string == url.path }
-            guard let focused else { return false }
-            return self.axValue(focused, kAXValueAttribute) as? String == url.path
-        }
-        let typedPath = localEditor?.string ?? focused.flatMap { self.axValue($0, kAXValueAttribute) as? String }
-        try key(36, "\r", in: inputWindow)
-        try await wait("native file selected") { recordPath("selected"); return panel.url?.standardizedFileURL.resolvingSymlinksInPath() == url.standardizedFileURL.resolvingSymlinksInPath() }
-        let selectedURL = panel.url?.standardizedFileURL.resolvingSymlinksInPath()
-        try capture("file-selected", target: panel)
-        try key(36, "\r", in: panel)
-        try await waitForPanelDismissal(panel, number: number, parent: sheet, returnsToParent: returnsToParent)
-        interactions.append(["kind": "file-panel", "path": url.lastPathComponent,
-            "selectedURLVerified": selectedURL == url.standardizedFileURL.resolvingSymlinksInPath(),
-            "nativePathEditorVerified": typedPath == url.path])
-        try persist()
+        try await observeTestPanel(panel, selection: url, parent: sheet, returnsToParent: returnsToParent)
     }
 
     func cancelFilePanel(_ panel: NSSavePanel, parent: NSWindow, returnsToParent: Bool = true) async throws {
-        let number = panel.windowNumber
         try await wait("file panel keyboard focus") { panel.isVisible && panel.isKeyWindow }
-        if try await observeTestPanel(panel, selection: nil, parent: parent, returnsToParent: returnsToParent) { return }
-        try cancelWithSystemEscape(panel)
-        try await waitForPanelDismissal(panel, number: number, parent: parent, returnsToParent: returnsToParent)
+        try await observeTestPanel(panel, selection: nil, parent: parent, returnsToParent: returnsToParent)
     }
 
     // File panel content runs in openAndSavePanelService, which ignores events posted inside this process.
@@ -2179,121 +2129,9 @@ final class ProductionVisualSourcesDriver {
               !FileManager.default.fileExists(atPath: destination.path) else {
             throw GateBlocked("The native save panel or its unused output destination is unavailable.")
         }
-        let number = panel.windowNumber
         try await wait("save panel keyboard focus") { panel.isKeyWindow }
         try capture("save-panel", target: panel)
-        if try await observeTestPanel(panel, selection: destination, parent: parent, returnsToParent: returnsToParent) { return }
-        let app = AXUIElementCreateApplication(getpid())
-        AXUIElementSetMessagingTimeout(app, 1)
-        let previousEditor = panel.firstResponder as? NSTextView
-        let previousDelegate = previousEditor?.delegate as AnyObject?
-        let previousFocus = axElement(app, kAXFocusedUIElementAttribute)
-        try key(5, "G", modifiers: [.command, .shift], in: panel)
-        var folderEditor: NSTextView?
-        var focused: AXUIElement?
-        try await wait("save panel folder editor") {
-            if let current = NSApp.keyWindow, current === panel || current.sheetParent === panel,
-               let editor = current.firstResponder as? NSTextView, editor.isEditable,
-               editor !== previousEditor || (editor.delegate as AnyObject?) !== previousDelegate {
-                folderEditor = editor; return true
-            }
-            guard let element = self.axElement(app, kAXFocusedUIElementAttribute),
-                  previousFocus.map({ !CFEqual($0, element) }) ?? true,
-                  let role = self.axValue(element, kAXRoleAttribute) as? String,
-                  [kAXTextFieldRole, kAXComboBoxRole].contains(role) else { return false }
-            focused = element; return true
-        }
-        let input = NSApp.keyWindow ?? panel, directory = destination.deletingLastPathComponent()
-        try key(0, "a", modifiers: .command, in: input)
-        try key(51, "\u{7f}", in: input)
-        for character in directory.path { try key(0, String(character), in: input) }
-        try await wait("save directory typed") {
-            let actual = folderEditor?.string ?? focused.flatMap { self.axValue($0, kAXValueAttribute) as? String }
-            self.latestField = ["id": "native-save-panel.directory", "expected": directory.path, "actual": actual ?? "<missing>"]
-            return actual == directory.path
-        }
-        try key(36, "\r", in: input)
-        try await wait("save directory selected") { panel.isKeyWindow && panel.directoryURL?.standardizedFileURL.resolvingSymlinksInPath() == directory.standardizedFileURL.resolvingSymlinksInPath() }
-        let oldName = panel.nameFieldStringValue
-        guard !oldName.isEmpty else { throw GateBlocked("The save panel has no identifiable output name field.") }
-        let candidates = panel.contentView.map(views)?.compactMap { $0 as? NSTextField }.filter {
-            $0.isEditable && $0.isEnabled && !$0.isHiddenOrHasHiddenAncestor && $0.stringValue == oldName
-        } ?? []
-        if candidates.count == 1, let field = candidates.first, let root = panel.contentView {
-            guard fullyVisible(field, root: root) else { throw GateBlocked("The output filename field is clipped.") }
-            try await nativePointer(field.convert(NSPoint(x: field.bounds.midX, y: field.bounds.midY), to: nil), in: panel)
-            try await wait("output filename field owns keyboard") {
-                guard let editor = panel.firstResponder as? NSTextView else { return false }
-                return field.currentEditor() === editor && editor.isEditable
-            }
-        } else {
-            var pending = [app], visited: [AXUIElement] = [], matches: [NSRect] = []
-            while let element = pending.popLast(), visited.count < 512 {
-                guard !visited.contains(where: { CFEqual($0, element) }) else { continue }
-                visited.append(element)
-                if axValue(element, kAXRoleAttribute) as? String == kAXTextFieldRole,
-                   axValue(element, kAXValueAttribute) as? String == oldName,
-                   axValue(element, kAXEnabledAttribute) as? Bool == true,
-                   let position = axValue(element, kAXPositionAttribute), let size = axValue(element, kAXSizeAttribute),
-                   CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() {
-                    var point = CGPoint.zero, dimensions = CGSize.zero
-                    if AXValueGetValue(position as! AXValue, .cgPoint, &point), AXValueGetValue(size as! AXValue, .cgSize, &dimensions),
-                       let screen = NSScreen.screens.first {
-                        let screenFrame = NSRect(x: point.x, y: screen.frame.height - point.y - dimensions.height,
-                                                 width: dimensions.width, height: dimensions.height)
-                        if panel.frame.contains(screenFrame), dimensions.width > 0, dimensions.height > 0 { matches.append(screenFrame) }
-                    }
-                }
-                pending += axValue(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
-            }
-            guard matches.count == 1, let frame = matches.first else {
-                throw GateBlocked("The native output name has no unique visible text field.")
-            }
-            try await nativePointer(panel.convertPoint(fromScreen: NSPoint(x: frame.midX, y: frame.midY)), in: panel)
-            try await wait("accessible output filename owns keyboard") {
-                guard let field = self.axElement(app, kAXFocusedUIElementAttribute) else { return false }
-                return self.axValue(field, kAXRoleAttribute) as? String == kAXTextFieldRole
-                    && self.axValue(field, kAXValueAttribute) as? String == oldName
-            }
-        }
-        try key(0, "a", modifiers: .command, in: panel)
-        try key(51, "\u{7f}", in: panel)
-        for character in destination.lastPathComponent { try key(0, String(character), in: panel) }
-        try key(48, "\t", in: panel)
-        try await wait("exact output filename committed") {
-            self.latestField = ["id": "native-save-panel.filename", "expected": destination.lastPathComponent,
-                "actual": panel.nameFieldStringValue, "url": panel.url?.path ?? "<missing>"]
-            return panel.nameFieldStringValue == destination.lastPathComponent
-                && panel.url?.standardizedFileURL.resolvingSymlinksInPath() == destination.standardizedFileURL.resolvingSymlinksInPath()
-        }
-        let typedFilename = panel.nameFieldStringValue
-        let selectedURL = panel.url?.standardizedFileURL.resolvingSymlinksInPath()
-        try capture("save-selected", target: panel)
-        try key(36, "\r", in: panel)
-        try await waitForPanelDismissal(panel, number: number, parent: parent, returnsToParent: returnsToParent)
-        interactions.append(["kind": "save-panel", "filename": destination.lastPathComponent,
-            "nativeDirectoryAndFilenameTyped": typedFilename == destination.lastPathComponent
-                && selectedURL?.deletingLastPathComponent() == destination.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent(),
-            "exactURLVerified": selectedURL == destination.standardizedFileURL.resolvingSymlinksInPath()])
-        try persist()
-    }
-
-    private func nativePointer(_ point: NSPoint, in window: NSWindow) async throws {
-        let settled = try await settle(nil, in: window, at: window.convertPoint(toScreen: point))
-        guard window.isVisible, window.isKeyWindow, let root = window.contentView,
-              root.bounds.contains(root.convert(point, from: nil)), root.hitTest(root.convert(root.convert(point, from: nil), to: root.superview)) != nil else {
-            throw GateBlocked("The native pointer location has no visible hit target.")
-        }
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            guard let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else {
-                throw GateBlocked("The native pointer event could not be created.")
-            }
-            NSApp.postEvent(event, atStart: false)
-        }
-        interactions.append(["kind": "native-pointer", "window": window.windowNumber, "point": [point.x, point.y], "settle": settled])
-        try persist()
+        try await observeTestPanel(panel, selection: destination, parent: parent, returnsToParent: returnsToParent)
     }
 
     func capture(_ label: String, target: NSWindow) throws {
@@ -2377,7 +2215,7 @@ final class ProductionVisualSourcesDriver {
     }
 
     private func diagnostic() -> String {
-        "key=\(NSApp.keyWindow?.windowNumber ?? -1), responder=\(String(describing: NSApp.keyWindow?.firstResponder)), field=\(latestField), accessibility=\(accessibilityFailure ?? "available")"
+        "key=\(NSApp.keyWindow?.windowNumber ?? -1), responder=\(String(describing: NSApp.keyWindow?.firstResponder)), field=\(latestField)"
     }
 
     private func probe(_ id: String, in target: NSWindow) -> NSView? {
@@ -2449,17 +2287,6 @@ final class ProductionVisualSourcesDriver {
             ancestor = parent.superview
         }
         return root.hitTest(root.convert(NSPoint(x: frame.midX, y: frame.midY), to: root.superview)) != nil
-    }
-    private func axValue(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
-        var value: CFTypeRef?
-        let result = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
-        guard result == .success else { accessibilityFailure = "\(attribute): \(result.rawValue)"; return nil }
-        accessibilityFailure = nil
-        return value
-    }
-    private func axElement(_ element: AXUIElement, _ attribute: String) -> AXUIElement? {
-        guard let value = axValue(element, attribute), CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
-        return (value as! AXUIElement)
     }
     @discardableResult
     private func key(_ code: UInt16, _ characters: String, modifiers: NSEvent.ModifierFlags = [], in target: NSWindow) throws -> [NSEvent] {
@@ -2826,7 +2653,8 @@ enum NativeAcceptancePointer {
             if windowChecks.values.allSatisfy({ $0 }) { return nil }
             if afterHover && windowChecks.filter({ !$0.value }) == ["frontmostAtPoint": false] { return windowAtPoint }
             if windowAtPoint != number { observeCover(windowAtPoint) }
-            throw GateBlocked("The owned native pointer window changed before movement.")
+            throw GateBlocked("The owned native pointer window changed before movement."
+                + (windowAtPoint == number ? "" : Self.foreignCover(covers.last ?? [:])))
         }
         do {
             try Task.checkCancellation()
@@ -3128,6 +2956,13 @@ enum NativeAcceptancePointer {
                 "uptime": ProcessInfo.processInfo.systemUptime]
     }
 
+    /// Names another app's window from its observation; empty for this app's own windows.
+    static func foreignCover(_ observation: [String: Any]) -> String {
+        guard let owner = observation["ownerPID"] as? Int32, owner > 0, owner != getpid() else { return "" }
+        let bundle = observation["bundleID"] as? String ?? ""
+        return " Covered by " + (bundle.isEmpty ? "process \(owner)" : bundle) + "."
+    }
+
     private static func target(_ probe: NSView, window: NSWindow, fraction: NSPoint,
                                editing: FieldTarget = .ordinary, requireButton: Bool = false,
                                windowFailure: ([String: Any]) -> Void,
@@ -3252,7 +3087,7 @@ enum NativeAcceptancePointer {
                 "ownerPID": getpid(), "screenPoint": [appKitPoint.x, appKitPoint.y],
                 "quartzPoint": [quartzPoint.x, quartzPoint.y], "originalWindowMatchCount": matches.count,
                 "originalBoundsOperand": originalBoundsOperand, "decodedBoundsOperand": decodedBoundsOperand])
-            throw GateBlocked("The original native window is covered at the pointer target.")
+            throw GateBlocked("The original native window is covered at the pointer target." + Self.foreignCover(coveringWindow))
         }
         let accessible: AnyObject
         let role: NSAccessibility.Role

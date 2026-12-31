@@ -148,8 +148,11 @@ enum CaptionRevisionAcceptance {
             let captionUndone = try await documentUndo(baseline); try save("caption-undo", editor.timeline)
             let captionRedone = try await documentUndo(applied, redo: true); try save("caption-redo", editor.timeline)
             _ = try await propose(.captions, suffix: "!")
+            // The proposal opens in Production; the timeline toolbar belongs to Edit.
+            try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
             try await driver.click("editing.add-text", in: window)
             try await driver.wait("actual independent Add Text") { editor.timeline != applied }
+            try await GenericNLEAcceptance.workspace(.production, editor: editor, window: window, driver: driver)
             let changed = editor.timeline
             try save("stale-timeline-before-apply", changed)
             try await choose(first.id); try await driver.click("agent.dialog.confirm", in: window)

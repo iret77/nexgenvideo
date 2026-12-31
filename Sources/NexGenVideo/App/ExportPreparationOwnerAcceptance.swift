@@ -72,7 +72,7 @@ enum ExportPreparationOwnerAcceptance {
             "afterSecondExportPanel": open[0].windowNumber, "count": open.count, "startEnabled": actualStartEnabled as Any? ?? NSNull(),
             "savePanelIDs": open.map(\.windowNumber), "showExportDialog": exportSheetPresented,
             "ownerHasAttachedSheet": ownerHasSheet, "runLoopCheckpoint": runLoopCheckpoint])
-        try await key(53, "\u{1b}", window: panel, driver: driver)
+        try await driver.cancelFilePanel(panel, parent: window)
         try await driver.wait("destination Cancel returns to Export") { !panel.isVisible && window.isKeyWindow && driver.state("export.start", in: window) == true }
         var observations: [[String: Any]] = []
         for variant in ["cancel", "timeline", "manifest", "metadata"] {

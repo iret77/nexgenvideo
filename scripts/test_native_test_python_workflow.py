@@ -68,6 +68,7 @@ class NativeTestPythonWorkflowTests(unittest.TestCase):
             "diagnostic-acceptance.yml": {"acceptance", "transport-fixture"},
             "workspace-ui-acceptance.yml": {"acceptance"},
             "settings-owner-acceptance.yml": {"acceptance"},
+            "smart-search-owner-acceptance.yml": {"cold", "layout"},
         }
         for name, jobs in distribution_callers.items():
             workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())

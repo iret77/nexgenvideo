@@ -282,7 +282,8 @@ enum ProductionChronologyOwnerAcceptance {
                 "downstreamConsequence": "Script and all later approvals must remain pending until the state sequence is confirmed.",
                 "affectedBeatIDs": ["beat-red", "beat-blue"], "checks": StoryCausalityDraftV1.ReviewQuestion.allCases.map {
                     ["question": $0.rawValue, "verdict": "satisfied", "explanation": "Both explicit wall changes and their stable identities remain in the draft."] }]]
-        let args: [String: Any] = ["origin": "agent_revision", "summary_oneline": "The wall changes from dark through red to blue.",
+        // The change lint refuses the agent's own unordered reuse of the wall, so that draft is the director's revision.
+        let args: [String: Any] = ["origin": defect == .unknownOrder ? "user_revision" : "agent_revision", "summary_oneline": "The wall changes from dark through red to blue.",
             "body_markdown": body.joined(separator: "\n\n"), "causality_plan": proposal]
         return String(decoding: try JSONSerialization.data(withJSONObject: args, options: [.sortedKeys]), as: UTF8.self)
     }

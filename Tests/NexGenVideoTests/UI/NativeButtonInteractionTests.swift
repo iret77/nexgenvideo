@@ -1144,6 +1144,14 @@ struct NativePointerInteractionTests {
         try fixture.record("callbacks", ["callbacks": fixture.capture.callbacks])
     }
 
+    @Test func aRefusalNamesOnlyTheCoveringForeignApp() {
+        let foreign = getpid() + 1
+        #expect(NativeAcceptancePointer.foreignCover(["ownerPID": foreign, "bundleID": "com.example.cover"]) == " Covered by com.example.cover.")
+        #expect(NativeAcceptancePointer.foreignCover(["ownerPID": foreign, "bundleID": ""]) == " Covered by process \(foreign).")
+        #expect(NativeAcceptancePointer.foreignCover(["ownerPID": getpid(), "bundleID": "com.example.cover"]).isEmpty)
+        #expect(NativeAcceptancePointer.foreignCover(NativeAcceptancePointer.windowObservation(-1, windows: [])).isEmpty)
+    }
+
     @Test func unselectedAndDisabledTargetsKeepDifferentMeaning() async throws {
         let fixture = try await Fixture("selection-disabled")
         defer { fixture.close() }

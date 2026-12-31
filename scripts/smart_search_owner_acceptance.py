@@ -12,6 +12,8 @@ import subprocess
 import threading
 import time
 
+from file_dialog_ui import session, wait_for_native
+
 
 PINNED = {
     "ImageEncoder.mlpackage.zip": (91700398, "426115f240ead5faf69b073e08dd1b959d850ca5c592537cd81886992283b2fb"),
@@ -213,11 +215,13 @@ def main():
                         "NGV_SMART_SEARCH_SCALE": str(scale), "NGV_SMART_SEARCH_MODE": "cold" if cold else "warm",
                         "NGV_SMART_SEARCH_FAILURE_URL": "http://localhost:" + str(server.server_address[1])})
             started = time.monotonic()
-            with (case / "native.log").open("w") as log:
-                process = subprocess.Popen([str(args.executable.resolve(strict=True)), "-ApplePersistenceIgnoreState", "YES"],
+            executable = args.executable.resolve(strict=True)
+            with session(executable.parents[2], env, case, "smartsearch", scale=round(scale * 100)) as client, \
+                    (case / "native.log").open("w") as log:
+                process = subprocess.Popen([str(executable), "-ApplePersistenceIgnoreState", "YES"],
                     stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=env)
                 try:
-                    code = process.wait(timeout=720 if cold else 240)
+                    code = wait_for_native(process, client, 720 if cold else 240)
                     if code:
                         failure = case / "smart-search-failure.txt"
                         raise RuntimeError(failure.read_text() if failure.exists() else "Native search process failed without a result")
