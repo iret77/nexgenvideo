@@ -373,12 +373,17 @@ struct MusicTab: View {
                 mode = .videoToMusic
             } label: { Label("Use Timeline Video", systemImage: effectiveMode == .videoToMusic ? "checkmark" : "film") }
             .disabled(isGenerating || genDialog != nil || source == nil || (model.map { !supportsVideoMode($0) } ?? true))
-            Menu {
-                ForEach(Self.moodMenuOptions, id: \.id) { option in
-                    Button(option.label) { openMoodDialog(preselecting: option.id) }
-                }
-            } label: { Label("Mood", systemImage: "slider.horizontal.3") }
-            .disabled(!canGenerate)
+            // A plain item dims reliably; a submenu's own row does not have to follow `disabled`.
+            if canGenerate {
+                Menu {
+                    ForEach(Self.moodMenuOptions, id: \.id) { option in
+                        Button(option.label) { openMoodDialog(preselecting: option.id) }
+                    }
+                } label: { Label("Mood", systemImage: "slider.horizontal.3") }
+            } else {
+                Button {} label: { Label("Mood", systemImage: "slider.horizontal.3") }
+                    .disabled(true)
+            }
             Divider() // app-theme: native-menu-divider
             Button {
                 editor.agentService.stageTask(.init(title: "Revise Timeline Music", systemImage: "music.note",

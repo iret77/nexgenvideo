@@ -72,6 +72,64 @@ struct ClipBlendPipelineTests {
         #expect(frame.bl.b > 220 && frame.bl.r < 30 && frame.bl.g < 30)
     }
 
+    /// Green at half alpha top left, clear everywhere else.
+    private func halfGreenPNG() throws -> URL {
+        let png = FileManager.default.temporaryDirectory.appendingPathComponent("normal-alpha-\(UUID().uuidString).png")
+        let context = try #require(CGContext(data: nil, width: 320, height: 180, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(srgbRed: 0, green: 1, blue: 0, alpha: 0.5))
+        context.fill(CGRect(x: 0, y: 90, width: 160, height: 90))
+        let destination = try #require(CGImageDestinationCreateWithURL(png as CFURL, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try #require(context.makeImage()), nil)
+        try #require(CGImageDestinationFinalize(destination))
+        return png
+    }
+
+    @Test(arguments: [ClipType.image, .video])
+    func normalLayerMixesHalfAlphaAndLeavesClearAreasUntouched(type: ClipType) async throws {
+        let png = try halfGreenPNG()
+        defer { try? FileManager.default.removeItem(at: png) }
+        let reference = png.lastPathComponent
+        let url: URL
+        if type == .image { url = png }
+        else { url = try await ImageVideoGenerator.stillVideo(for: png, mediaRef: "\(reference)-video", size: size) }
+        let upper = Fixtures.clip(id: "alpha", mediaRef: reference, mediaType: type, start: 0, duration: 30)
+        let lower = CompositorFixtures.midtoneClip(id: "lower", duration: 30)
+        let urls = [reference: url, "midtone": try await CompositorFixtures.midtoneVideoURL()]
+        let plain = try await CompositorRenderTests.render(
+            CompositorFixtures.timeline([Fixtures.videoTrack(clips: [lower])]), frame: 10, imageURLs: urls)
+        let layered = try await CompositorRenderTests.render(
+            CompositorFixtures.timeline([Fixtures.videoTrack(clips: [upper]), Fixtures.videoTrack(clips: [lower])]),
+            frame: 10, imageURLs: urls)
+        // Half green over (178, 110, 89): adding green at full strength would saturate the channel.
+        #expect((165...205).contains(layered.tl.g) && layered.tl.r < 115 && layered.tl.b < 75, "mixed \(layered.tl)")
+        // Every pixel counts: decoder rounding shows up as a sparse grid, not as an area.
+        var worst = 0
+        for y in 100..<180 {
+            for x in 0..<320 {
+                let before = plain.at(x, y), after = layered.at(x, y)
+                worst = max(worst, abs(before.r - after.r), abs(before.g - after.g), abs(before.b - after.b))
+            }
+        }
+        #expect(worst <= 6, "clear area changed by \(worst)")
+    }
+
+    @Test func halfOpaqueAnimationMultipliesItsAlphaOnce() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("lottie-half-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try LottieVideoGeneratorTests.redCornerLottie
+            .replacingOccurrences(of: "\"o\":{\"a\":0,\"k\":100}", with: "\"o\":{\"a\":0,\"k\":50}")
+            .write(to: url, atomically: true, encoding: .utf8)
+        let reference = url.lastPathComponent
+        let upper = Fixtures.clip(id: "animation", mediaRef: reference, mediaType: .lottie, start: 0, duration: 30)
+        let frame = try await CompositorRenderTests.render(CompositorFixtures.timeline([
+            Fixtures.videoTrack(clips: [upper]),
+            Fixtures.videoTrack(clips: [CompositorFixtures.midtoneClip(id: "lower", duration: 30)]),
+        ]), frame: 10, imageURLs: [reference: url, "midtone": try await CompositorFixtures.midtoneVideoURL()])
+        // Half red over (178, 110, 89) is 217; a second multiplication leaves 153.
+        #expect((195...240).contains(frame.tl.r) && frame.tl.g < 90 && frame.tl.b < 80, "mixed \(frame.tl)")
+    }
+
     @Test func semitransparentTextFillUsesSourceAlpha() async throws {
         var text = textClip()
         text.textStyle?.background.color.a = 0.5

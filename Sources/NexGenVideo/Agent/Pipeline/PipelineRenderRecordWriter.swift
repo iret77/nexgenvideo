@@ -124,9 +124,10 @@ enum PipelineRenderRecordWriter {
 
     /// One read of the recorded renders: every file is hashed once and every publication verified once,
     /// however many shots and predecessors ask for it. Never wrap a write.
-    static func reading<T>(_ body: () throws -> T) throws -> T {
+    static func reading<T>(digests: FileDigestReadinessCache = FileDigestReadinessCache(capacity: 16_384),
+                           _ body: () throws -> T) throws -> T {
         try $verifiedPublications.withValue(VerifiedPublications()) {
-            try FileDigest.$readinessCache.withValue(FileDigestReadinessCache(capacity: 16_384), operation: body)
+            try FileDigest.$readinessCache.withValue(digests, operation: body)
         }
     }
 
@@ -674,7 +675,7 @@ enum PipelineRenderRecordWriter {
         } else {
             guard let outputProof = proof.renderProofEntry,
                   let routingData = proof.routingProofEntry,
-                  let routingEntry = try? JSONDecoder().decode(
+                  let routingEntry = try? RoomyStack.decode(
                       PipelineRenderRoutingProofEntryV1.self,
                       from: routingData
                   ),
@@ -1426,7 +1427,7 @@ enum PipelineRenderRecordWriter {
             try decoder.decode(RenderProofManifest.self, from: dataByPath[$0.path]!)
         }
         let routingProof = try publication.renderRoutingProof.map {
-            try decoder.decode(
+            try RoomyStack.decode(
                 PipelineRenderRoutingProofManifestV1.self,
                 from: dataByPath[$0.path]!
             )
@@ -1873,7 +1874,7 @@ enum PipelineRenderRecordWriter {
         encoder.outputFormatting = prettyPrinted
             ? [.prettyPrinted, .sortedKeys]
             : [.sortedKeys]
-        return try encoder.encode(value)
+        return try RoomyStack.run { try encoder.encode(value) }
     }
 
     private static func validatePhase(_ phase: String) throws {

@@ -26,7 +26,7 @@ class ModelChoiceEvidenceTests(unittest.TestCase):
                                {"type": 2, "tag": 17, "cleanup": False, "postedUptime": 2}],
                     "received": [{"type": 1, "tag": 17, "buttonDown": True, "observedUptime": 1.5}]}}
         self.recorded = {"scale": 1.5, "viewport": {"width": 960, "textScale": 1.5},
-            "shortlistRows": rows[:4], "fullRows": rows, "searchRows": rows[4:], "families": ["Nano Banana", "GPT Image", "Flux"],
+            "shortlistRows": rows[:4], "fullRows": rows, "searchRows": rows[:1] + rows[4:], "families": ["Nano Banana", "GPT Image", "Flux"],
             "selectedFullListID": self.selected, "selectedShortlistID": self.selected, "projectModel": self.selected,
             "currentTitleAfterSelection": titles[1], "oneTimeScope": "selected", "alwaysScope": "selected",
             "oneTimeIDs": [self.selected], "otherShortlistID": "flux", "progress": "driver.json",
@@ -72,6 +72,10 @@ class ModelChoiceEvidenceTests(unittest.TestCase):
         self.assertFalse(self.validate())
         self.write("preferences-once.json", json.loads((self.root / "preferences-before.json").read_text()))
         self.write("model-preferences.json", {"schema": 1, "preferred": {"image_edit": "wrong"}})
+        self.assertFalse(self.validate())
+
+    def test_search_that_hides_the_selected_model_fails(self):
+        self.recorded["searchRows"] = [self.recorded["fullRows"][2]] + self.recorded["searchRows"][1:]
         self.assertFalse(self.validate())
 
     def test_current_marker_cannot_follow_pending_selection(self):

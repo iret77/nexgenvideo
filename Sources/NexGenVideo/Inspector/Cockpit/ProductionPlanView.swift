@@ -100,7 +100,7 @@ struct ProductionPlanView: View {
     private func shots(_ snapshot: ProductionPlanPresentation.Snapshot) -> some View {
         let tiles = ProductionPlanPresentation.tiles(snapshot.projection, board: snapshot.storyboard.timing,
             problems: Set(snapshot.inventory.shots.filter { !$0.problems.isEmpty }.map(\.shotID)), pictures: pictures, source: filter)
-        return ScrollView {
+        return SteadyWidthScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
                 if editor.declaredPluginName == "musicvideo", let home = loadedHome, let root = DataRootResolver.dataRoot(of: home) {
                     MusicvideoProductionReviewView(snapshot: snapshot, pictures: pictures, home: home, dataRoot: root)
@@ -241,7 +241,7 @@ struct ProductionPlanInspector: View {
     private var projection: ProductionPlanProjectionV1 { snapshot.projection }
 
     var body: some View {
-        ScrollView {
+        SteadyWidthScrollView {
             if let shot = selection.shot, let timing = selection.timing {
                 let number = snapshot.number(shot.id) ?? 0
                 let routing = snapshot.inventory.shots.first { $0.shotID == shot.id }

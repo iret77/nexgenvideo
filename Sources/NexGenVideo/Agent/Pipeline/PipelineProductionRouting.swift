@@ -96,9 +96,12 @@ enum PipelineProductionRouting {
     }
 
     nonisolated static func unsupportedRequest(modelID: String, _ noMatch: ProductionRouteNoMatchV1) -> ToolError {
-        unsupportedRequest(modelID: modelID, noMatch.evaluations.flatMap(\.deficits).map {
-            "\($0.code.rawValue.replacingOccurrences(of: "_", with: " ")) (needs \($0.requiredValue), has \($0.availableValue ?? "none stated"))"
-        })
+        unsupportedRequest(modelID: modelID, noMatch.evaluations.flatMap(\.deficits).map(deficitDetail))
+    }
+
+    nonisolated static func deficitDetail(_ deficit: ProductionRouteDeficitV1) -> String {
+        let available = deficit.availableValue.flatMap { $0.isEmpty ? nil : $0 } ?? "none stated"
+        return "\(deficit.code.rawValue.replacingOccurrences(of: "_", with: " ")) (needs \(deficit.requiredValue), has \(available))"
     }
 
     static func validateSubmission(

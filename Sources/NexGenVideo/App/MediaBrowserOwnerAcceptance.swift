@@ -59,10 +59,17 @@ enum MediaBrowserOwnerAcceptance {
                 return value
             }
             let a = try asset("A.mov"), b = try asset("B.mov"), c = try asset("C.wav"), d = try asset("D.png")
+            // The files are listed before their real length, size and picture have been read.
+            try await driver.wait("imported media properties are read", seconds: 45) {
+                [a, b, c, d].allSatisfy { $0.duration > 0 } && [a, b, d].allSatisfy { $0.sourceWidth != nil && $0.thumbnail != nil }
+            }
             guard abs(a.duration - 4) < 1 / 30.0, abs(b.duration - 3) < 1 / 30.0,
                   abs(c.duration - 2) < 1 / 48_000.0, d.duration == 5,
                   a.type == .video, b.type == .video, c.type == .audio, d.type == .image,
-                  !a.hasAudio, !b.hasAudio else { throw GateBlocked("The imported browser fixtures have unexpected real media properties.") }
+                  !a.hasAudio, !b.hasAudio else {
+                throw GateBlocked("The imported browser fixtures have unexpected real media properties: "
+                    + [a, b, c, d].map { "\($0.userFacingFilename) \($0.type.rawValue) \($0.duration) s, sound \($0.hasAudio)" }.joined(separator: "; "))
+            }
             try driver.visible(["media.menu.View", "media.menu.Sort", "media.menu.Filter"], in: window)
             try await view(.list)
             try await driver.menu("media.menu.Sort", title: "Name", in: window)
@@ -138,6 +145,8 @@ enum MediaBrowserOwnerAcceptance {
             guard editor.timeline == initial else { throw GateBlocked("Library organization changed the timeline.") }
             let searchCaches = try await prepareSearch(a: a, b: b, image: d, audio: c, spec: spec, output: directory)
             try await workspace(.edit)
+            // The Edit layout replaces the media panel after the workspace changes, and a query typed before that is lost.
+            try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
             try await driver.fill("media.search", value: "harbor", in: window)
             try await driver.wait("real disk search result") {
                 driver.text("media.search.results", in: window) == "settled"
@@ -276,7 +285,8 @@ enum MediaBrowserOwnerAcceptance {
             point: .init(x: destination.bounds.midX, y: destination.bounds.midY), label: "Selected folder", in: window)
         try await driver.wait("native group folder drop") { a.folderId == folder.id && b.folderId == folder.id }
         let moved = a.folderId == folder.id && b.folderId == folder.id
-        try driver.record("group folder drop", fields: ["ids": [a.id, b.id].sorted(), "from": incoming.id, "to": folder.id, "folder": folder.name])
+        guard let renamed = editor.folders.first(where: { $0.id == folder.id }), renamed.name == "Selected" else { throw GateBlocked("The drop folder lost its new name.") }
+        try driver.record("group folder drop", fields: ["ids": [a.id, b.id].sorted(), "from": incoming.id, "to": folder.id, "folder": renamed.name])
         try driver.capture("group-folder-drop", target: window)
         try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
         try await driver.wait("one undo restores group folder drop") { a.folderId == incoming.id && b.folderId == incoming.id }
@@ -339,6 +349,10 @@ enum MediaBrowserOwnerAcceptance {
         guard geometry.frameAt(x: point.x) == frame, geometry.dropTargetAt(y: point.y) == .newTrackAt(editor.timeline.tracks.count) else {
             throw GateBlocked("The actual native drop geometry does not address the requested frame and new track.")
         }
+        for _ in 0..<6 where point.y > timeline.visibleRect.maxY - 4 {
+            try await GenericNLEAcceptance.timelineWheel(-60, .vertical, view: timeline, window: window, driver: driver)
+        }
+        try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
         try driver.record("segment drop geometry", fields: ["id": source, "frame": frame, "pixelsPerFrame": geometry.pixelsPerFrame,
             "point": [point.x, point.y], "viewport": rect(timeline.visibleRect), "newTrackIndex": editor.timeline.tracks.count])
         try await driver.dragBetween(source, destination: timeline, point: point, label: "timeline frame \(frame)", in: window)

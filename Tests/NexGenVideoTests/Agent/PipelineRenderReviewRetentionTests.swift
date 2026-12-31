@@ -31,6 +31,27 @@ struct PipelineRenderReviewRetentionTests {
             #expect(rereview.header.revision > accepted.header.revision)
             #expect(try Data(contentsOf: ProjectLocalFile.resolve(receipt.path, dataRoot: context.dataRoot)) == bytes)
             try PipelineRenderReviewWriter.requireCurrent(rereview, context.dataRoot)
+
+            // Reviewing unchanged inputs again and again makes the history longer, not the check deeper.
+            var newest = rereview
+            for _ in 0..<8 {
+                newest = try await PipelineRenderReviewWriter.recordNativeReview(snapshot: repeated, findings: [], editor: context.editor)
+            }
+            var checked: [Int] = [], depths = Set<Int>()
+            try PipelineRenderReviewWriter.verifyEvidence(newest, context.dataRoot) { review in
+                checked.append(review.header.revision)
+                depths.insert(Thread.callStackReturnAddresses.count)
+            }
+            #expect(checked == Array((accepted.header.revision...newest.header.revision).reversed()))
+            #expect(checked.count == 10)
+            #expect(depths.count == 1)
+            // The oldest review of these inputs is still part of the check.
+            let evidence = try ProjectLocalFile.resolve(accepted.reviewEvidence.path, dataRoot: context.dataRoot)
+            let recorded = try Data(contentsOf: evidence)
+            try (recorded + Data("\n".utf8)).write(to: evidence)
+            #expect(throws: (any Error).self) { try PipelineRenderReviewWriter.verifyEvidence(newest, context.dataRoot) }
+            try recorded.write(to: evidence)
+            try PipelineRenderReviewWriter.requireCurrent(newest, context.dataRoot)
         }
         defer { context.document.close() }
         let final = try #require(try PipelineRenderReviewWriter.loadIfPresent(dataRoot: context.dataRoot))

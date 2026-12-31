@@ -124,7 +124,7 @@ def validate(directory, kind):
                 "Actual conditioning export does not prove the exact original interval")
         require(ref_bytes(native["source"]) and request["modelID"] == "runway/aleph2"
                 and body["model"] == "aleph2" and body["videoUri"].startswith("runway://")
-                and set(body) == {"model", "videoUri", "promptText", "ratio"}, "AI enhancement did not use the actual transform endpoint")
+                and set(body) == {"model", "videoUri", "promptText"}, "AI enhancement did not use the actual transform endpoint")
     else:
         require(all(row["source_mode"] == "generated" for row in shots) and len(projection["chains"]) == 1,
                 "The actual Chain was replaced by imported output")

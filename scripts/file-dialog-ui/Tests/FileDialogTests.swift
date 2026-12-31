@@ -34,13 +34,13 @@ final class FileDialogTests: XCTestCase {
     }
 
     // Accessibility queries keep the 0.1 s pause; file handoffs from the app are cheap to poll.
-    private func wait(_ reason: String, seconds: Double = 20, poll: TimeInterval = 0.1, _ ready: () throws -> Bool) throws {
+    private func wait(_ reason: @autoclosure () -> String, seconds: Double = 20, poll: TimeInterval = 0.1, _ ready: () throws -> Bool) throws {
         let end = ProcessInfo.processInfo.systemUptime + seconds
         repeat {
             if try ready() { return }
             RunLoop.current.run(until: Date(timeIntervalSinceNow: poll))
         } while ProcessInfo.processInfo.systemUptime < end
-        throw Failure(reason)
+        throw Failure(reason())
     }
 
     private func canonical(_ url: URL) -> URL { url.standardizedFileURL.resolvingSymlinksInPath() }
@@ -118,6 +118,32 @@ final class FileDialogTests: XCTestCase {
             let directory = base.appendingPathComponent("scale-\(scale)-source-aienhanced")
             let movie = Step.open(directory.appendingPathComponent("Source modes moving video.mov"))
             return [movie, .cancel, movie, .cancel, movie, .cancel, movie, .save(directory.appendingPathComponent("owner-v2-film.mp4"))]
+        case "captionrevision":
+            return [.save(base.appendingPathComponent("scale-\(scale)-caption-revision/Speech cut.mp4"))]
+        case "exportformats":
+            let directory = base.appendingPathComponent("export-formats-\(scale)")
+            func save(_ name: String) -> Step { .save(directory.appendingPathComponent(name)) }
+            var steps = ["h264-720.mp4", "hevc-1080.mp4", "prores-original.mov", "h264-2k.mp4", "hevc-4k.mp4"].map(save) + [.cancel]
+            for variant in ["cancel", "timeline", "manifest", "metadata"] {
+                steps.append(save("preparation-\(variant).mp4"))
+                if variant == "manifest" { steps.append(.open(directory.appendingPathComponent("Extra preparation sound.wav"))) }
+                steps.append(save("preparation-\(variant)-retry.mp4"))
+            }
+            return steps + ["handoff.xml", "handoff-1.10.fcpxml", "handoff-1.14.fcpxml", "Portable copy.ngv",
+                            "Copy with missing media.ngv"].map(save)
+        case "exportrecovery.prepare", "exportrecovery.resume":
+            let directory = base.appendingPathComponent("export-recovery-\(scale)")
+            let interrupted = Step.save(directory.appendingPathComponent("Interrupted film.mp4"))
+            return fixture.scenario == "exportrecovery.resume" ? [interrupted]
+                : [.save(directory.appendingPathComponent("Completed before restart.mp4")), interrupted]
+        case "layeredtimeline":
+            let directory = base.appendingPathComponent("layered-timeline-\(scale)")
+            return ["Bouncing dot.lottie", "Green corner.png", "Yellow corner.png", "Moving background.mov", "Original sound.wav"]
+                .map { .open(directory.appendingPathComponent($0)) } + [.save(directory.appendingPathComponent("Layered film.mp4"))]
+        case "mediabrowser":
+            let directory = base.appendingPathComponent("media-browser-\(scale)")
+            let copy = directory.appendingPathComponent("Search copy.ngv")
+            return [.directory(directory.appendingPathComponent("Incoming")), .save(copy), .directory(copy)]
         case "medialibrary":
             let incoming = base.appendingPathComponent("media-library-\(scale)/Incoming")
             return [.cancel, .directory(incoming), .cancel, .open(incoming.appendingPathComponent("Brief.txt")),
@@ -173,6 +199,8 @@ final class FileDialogTests: XCTestCase {
                     .open(render.appendingPathComponent("Foreground.png")), .open(render.appendingPathComponent("Background.png"))]
         case "settings":
             return [.cancel, .directory(base.appendingPathComponent("settings-owner-\(scale)"))]
+        case "smartsearch":
+            return [.directory(base.appendingPathComponent("Incoming"))]
         case "bpy", "bpy-storage-isolation":
             var steps: [Step] = []
             let movie = Step.open(base.appendingPathComponent("complete-shot/clay.mov"))
@@ -235,13 +263,17 @@ final class FileDialogTests: XCTestCase {
             return true
         }
         let target = try XCTUnwrap(registered)
-        if !target.isActive {
-            NSApplication.shared.yieldActivation(to: target)
-            _ = target.activate(options: [])
-        }
-        try wait("The supervised app did not reach the foreground") {
+        // macOS may drop a request made while the app is still launching, so it is repeated until the app is in front.
+        var nextRequest = 0.0
+        try wait("The supervised app did not reach the foreground; in front: \(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none")", seconds: 60) {
             try require(isTarget(), "The supervised app exited during activation")
-            return target.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+            if target.isActive && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return true }
+            if ProcessInfo.processInfo.systemUptime >= nextRequest {
+                NSApplication.shared.yieldActivation(to: target)
+                _ = target.activate(options: [])
+                nextRequest = ProcessInfo.processInfo.systemUptime + 2
+            }
+            return false
         }
         let foreground = try XCTUnwrap(NSWorkspace.shared.frontmostApplication)
         try require(foreground.processIdentifier == pid && isTarget(), "The foreground app changed")
@@ -264,6 +296,20 @@ final class FileDialogTests: XCTestCase {
                 try activeTarget()
                 throw Failure(reason)
             }
+        }
+        // Another app's window above the panel takes its input; the failure names it.
+        func covering(_ panel: Int) -> String {
+            let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+            func frame(_ row: [String: Any]) -> CGRect? {
+                (row[kCGWindowBounds as String] as? NSDictionary).flatMap { CGRect(dictionaryRepresentation: $0) }
+            }
+            guard let index = rows.firstIndex(where: { $0[kCGWindowNumber as String] as? Int == panel }),
+                  let target = frame(rows[index]) else { return "" }
+            let names = rows[..<index].filter {
+                $0[kCGWindowOwnerPID as String] as? Int != Int(pid) && ($0[kCGWindowAlpha as String] as? Double ?? 0) > 0
+                    && frame($0)?.intersects(target) == true
+            }.compactMap { $0[kCGWindowOwnerName as String] as? String }.filter { $0 != "Window Server" }
+            return names.isEmpty ? "" : ". Covered by " + names.joined(separator: ", ")
         }
         for (offset, step) in steps.enumerated() {
             let index = offset + 1
@@ -318,7 +364,11 @@ final class FileDialogTests: XCTestCase {
                 }
                 app.typeKey("g", modifierFlags: [.command, .shift])
                 let fields = sheets.descendants(matching: .textField).matching(identifier: "PathTextField")
-                try wait("Missing unique native Go to Folder editor") { sheets.count == 1 && fields.count == 1 && fields.element.isHittable }
+                do {
+                    try wait("Missing unique native Go to Folder editor") { sheets.count == 1 && fields.count == 1 && fields.element.isHittable }
+                } catch let failure as Failure {
+                    throw Failure((failure.errorDescription ?? "") + covering(receipt["window"] as? Int ?? 0))
+                }
                 let field = fields.element
                 let path = (isSave ? url.deletingLastPathComponent() : url).path
                 try activeTarget()
@@ -379,15 +429,33 @@ final class FileDialogTests: XCTestCase {
                     try require(observed["selected"] == nil && receipt["typed"] == nil, "Unexpected input for Cancel")
                 }
                 try activeTargetWithoutPathEditor("A path editor is open before the file panel action")
-                let windows = try XCTUnwrap(CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                                       kCGNullWindowID) as? [[String: Any]])
-                let targetWindows = windows.filter {
-                    ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid)
-                        && ($0[kCGWindowAlpha as String] as? Double ?? 0) > 0
-                }.compactMap { $0[kCGWindowNumber as String] as? Int }
-                let current = targetWindows.first == panelNumber && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+                func visibleTargets() throws -> [Int] {
+                    try XCTUnwrap(CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                             kCGNullWindowID) as? [[String: Any]]).filter {
+                        ($0[kCGWindowOwnerPID as String] as? Int) == Int(pid)
+                            && ($0[kCGWindowAlpha as String] as? Double ?? 0) > 0
+                    }.compactMap { $0[kCGWindowNumber as String] as? Int }
+                }
+                func inFront(_ windows: [Int]) -> Bool {
+                    windows.first == panelNumber && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+                }
+                let targetWindows = try visibleTargets()
+                let current = inFront(targetWindows)
                 let cancel = url == nil
-                if current { app.typeKey(cancel ? XCUIKeyboardKey.escape.rawValue : XCUIKeyboardKey.return.rawValue, modifierFlags: []) }
+                if current, cancel {
+                    // A panel that has only just opened can ignore Escape; a repeat must never reach the window behind it.
+                    var presses = 0
+                    var nextPress = 0.0
+                    try wait("The file panel did not close on Escape") {
+                        let windows = try visibleTargets()
+                        if !windows.contains(panelNumber) { return true }
+                        guard presses < 4, ProcessInfo.processInfo.systemUptime >= nextPress, inFront(windows) else { return false }
+                        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+                        presses += 1
+                        nextPress = ProcessInfo.processInfo.systemUptime + 4
+                        return false
+                    }
+                } else if current { app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: []) }
                 let key = cancel ? "sentEscape" : "sentReturn"
                 let proof: [String: Any] = ["window": panelNumber, "visibleTargetWindows": targetWindows, key: current]
                 try JSONSerialization.data(withJSONObject: proof)

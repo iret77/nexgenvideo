@@ -169,7 +169,7 @@ struct InspectorView: View {
                 .reviewAcceptanceProbe("asset.\(id).identity", text: image.name)
                 .padding(.horizontal, AppTheme.Spacing.lg)
                 .padding(.vertical, AppTheme.Spacing.md)
-            ScrollView {
+            SteadyWidthScrollView {
                 ProjectReferenceInspectorContent(image: image, id: id)
                     .padding(.horizontal, AppTheme.Spacing.lg)
                     .padding(.bottom, AppTheme.Spacing.md)
@@ -182,7 +182,7 @@ struct InspectorView: View {
 
     private func entityInspectorContent(_ entity: any BiblePanelEntity) -> some View {
         ScrollViewReader { scroll in
-        ScrollView {
+        SteadyWidthScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
                 BibleEntityCard(entity: entity, projectDir: editor.workingRoot,
                     reference: BibleEntityRef(kind: entityKind(of: entity), id: entity.id))
@@ -1204,7 +1204,7 @@ struct InspectorView: View {
     }
 
     private func assetDetailsContent(_ asset: MediaAsset) -> some View {
-        ScrollView {
+        SteadyWidthScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
                 if editor.workspaceFocus == .edit, asset.type.isPlaceable {
                     SourceRangeInspector(asset: asset)

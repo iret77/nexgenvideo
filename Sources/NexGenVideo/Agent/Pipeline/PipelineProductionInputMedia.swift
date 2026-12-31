@@ -308,5 +308,24 @@ enum PipelineProductionInputMedia {
         return Double(whole) == rate && soundRates.contains(whole) ? whole : nil
     }
 
+    /// A model that keeps its source's format can only make the film's format from a source that has it.
+    nonisolated static func requireFilmFormat(source url: URL, brief: Brief) async throws {
+        guard let track = try await AVURLAsset(url: url).loadTracks(withMediaType: .video).first else { throw changed() }
+        let size = try await track.load(.naturalSize), transform = try await track.load(.preferredTransform)
+        let shown = CGRect(origin: .zero, size: size).applying(transform)
+        guard shown.width.isFinite, shown.height.isFinite, shown.width >= 1, shown.height >= 1 else { throw changed() }
+        try requireFilmFormat(width: Int(shown.width.rounded()), height: Int(shown.height.rounded()), brief: brief)
+    }
+
+    nonisolated static func requireFilmFormat(width: Int, height: Int, brief: Brief) throws {
+        let format: String
+        do { format = try Aspect.resolveBriefAspect(aspectRatio: brief.aspectRatio.rawValue, aspectRatioOther: brief.aspectRatioOther) }
+        catch let error as Aspect.Unresolvable { throw GateBlocked(error.message) }
+        guard case .refused = Aspect.order("\(width):\(height)", brief: format,
+            typed: brief.aspectRatio == .other ? brief.aspectRatioOther : nil, offered: []) else { return }
+        throw GateBlocked("The source video of this shot is \(width) × \(height), and the film is \(format). "
+            + "The chosen model keeps the source's format. Choose a source video in \(format), or another model.")
+    }
+
     nonisolated private static func changed() -> GateBlocked { GateBlocked("The exact selected source range could not be prepared. Inspect the current source and its actual duration.") }
 }

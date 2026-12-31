@@ -127,7 +127,7 @@ struct BiblePanelView: View {
             if !pendingOutputs.isEmpty, pendingOutputs(for: section).isEmpty {
                 emptySection
             } else if !pendingOutputs.isEmpty {
-                ScrollView { pendingSheets.padding(AppTheme.Spacing.lg) }
+                SteadyWidthScrollView { pendingSheets.padding(AppTheme.Spacing.lg) }
             } else if let work = editor.phaseWork(for: "bible") {
                 PhaseWorkingView(work: work)
             } else {
@@ -143,7 +143,7 @@ struct BiblePanelView: View {
     }
 
     private func loadedBody(_ bible: BibleData) -> some View {
-        ScrollView {
+        SteadyWidthScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
                 pendingSheets
                 switch section {
@@ -482,10 +482,7 @@ struct BibleEntityCard: View {
                 sheetControls(sheets)
             }
         } else {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: AppTheme.ComponentSize.sheetTileMinWidth),
-                spacing: AppTheme.Spacing.sm)], alignment: .leading, spacing: AppTheme.Spacing.sm) {
-                sheetControls(sheets)
-            }
+            PictureGrid { sheetControls(sheets) }
         }
     }
 
@@ -503,10 +500,10 @@ struct BibleEntityCard: View {
                 ProductionImageThumbnail(image: image, images: gallery.contains(where: { $0.id == image.id }) ? gallery : [image],
                     probe: (presentation == .inspector ? "bible.inspector.sheet." : "bible.sheet.")
                         + reference.kind.rawValue + "." + reference.id + "." + sheet.key,
-                    fitsColumn: presentation == .inspector)
+                    fitsColumn: presentation == .inspector, loadsInView: presentation != .inspector)
                     .id(sheet.path)
             } else {
-                SheetThumbnailView(label: sheet.key, path: sheet.path, projectDir: projectDir)
+                SheetThumbnailView(label: sheet.key, path: sheet.path, projectDir: projectDir, loadsInView: presentation != .inspector)
             }
         }
     }
@@ -540,6 +537,7 @@ struct SheetThumbnailView: View {
     var fitsHeight = false
     var imageSizeChanged: ((CGSize) -> Void)? = nil
     var helpText: String? = nil
+    var loadsInView = false
     @State private var columnWidth: CGFloat = AppTheme.ComponentSize.sheetTileMinWidth
     @State private var aspect: CGFloat = 1
 
@@ -549,7 +547,7 @@ struct SheetThumbnailView: View {
                 dataRoot: dataRoot, onImageLoaded: { size in
                     if size.height > 0 { aspect = size.width / size.height }
                     imageSizeChanged?(size)
-                })
+                }, loadsInView: loadsInView)
                 .frame(height: fitsColumn ? min(AppTheme.Layout.inputPreviewMaxHeight, columnWidth / max(aspect, 0.01)) : tileHeight)
                 .frame(maxWidth: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: AppTheme.Radius.sm))

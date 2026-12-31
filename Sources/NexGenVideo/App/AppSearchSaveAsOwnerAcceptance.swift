@@ -58,6 +58,7 @@ enum AppSearchSaveAsOwnerAcceptance {
             else { observation.started[taskID] = (query, root, generation) }
         }
         try await NativeEditingOwnerAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
+        try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
         guard let oldRoot = editor.workingRoot, let oldGeneration = editor.openWorkingCopyGeneration else {
             throw GateBlocked("The external search project has no working-copy identity.")
         }

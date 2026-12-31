@@ -37,11 +37,15 @@ enum CaptionTranslationAcceptance {
                 window.contentView?.bounds.size == AppTheme.Window.projectMin
                     && AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey)) == scale
             }
-            try await driver.click("editor.workspace.edit", in: window, enabled: false)
-            try await driver.click("media.tab.Captions", in: window, enabled: false)
             let before = editor.timeline
             try save("before", before)
             for index in 1...2 {
+                // The proposal opens in Production; the caption tools belong to Edit.
+                try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
+                try await driver.click("media.tab.Captions", in: window, enabled: false)
+                try await driver.wait("caption tools ready for translation") {
+                    editor.mediaPanelTab(for: .edit) == .captions && !service.isStreaming && !service.isComposerBlocked
+                }
                 runtime.armed = true
                 try await driver.menu("captions.actions", path: ["Translate", "German"], in: window)
                 try await driver.wait("actual chosen translation language") {
@@ -99,6 +103,8 @@ enum CaptionTranslationAcceptance {
             var expected = before; expected.tracks[0].clips[0].textContent = "Guten Morgen."
             guard editor.timeline == expected else { throw GateBlocked("Translation changed an unselected caption, its timing or another timeline property.") }
             try save("applied", editor.timeline)
+            try await GenericNLEAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
+            try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
             try await GenericNLEAcceptance.pointerOnClip(first, editor: editor, window: window, driver: driver)
             try driver.pressKey(6, characters: "z", modifiers: .command, in: window)
             try await driver.wait("translation single Undo") { editor.timeline == before }
@@ -116,6 +122,7 @@ enum CaptionTranslationAcceptance {
             try await driver.wait("translation native Save", seconds: 30) { !document.isDocumentEdited }
             document.close(); closed = true
             let reopened = try await VideoProject.load(from: package, agentService: AgentService(refreshBackendStatusOnInit: false))
+            NSDocumentController.shared.addDocument(reopened); reopened.makeWindowControllers()
             defer { reopened.close() }
             guard reopened.editorViewModel.timeline == expected else { throw GateBlocked("Save/reopen lost the accepted translation.") }
             try save("reopened", reopened.editorViewModel.timeline)

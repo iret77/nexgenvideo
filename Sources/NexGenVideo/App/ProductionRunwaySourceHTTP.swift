@@ -80,9 +80,8 @@ final class ProductionRunwaySourceHTTP: URLProtocol, @unchecked Sendable {
                           input["promptVideo"] as? String == Self.sourceURI, let duration = input["duration"] as? Int,
                           (4...30).contains(duration), input["audio"] as? Bool == value.audio else { break }
                 } else {
-                    guard Set(input.keys) == Set(["model", "videoUri", "promptText", "ratio"]),
-                          input["model"] as? String == "aleph2", input["videoUri"] as? String == Self.sourceURI,
-                          input["ratio"] as? String == "1280:720" else { break }
+                    guard Set(input.keys) == Set(["model", "videoUri", "promptText"]),
+                          input["model"] as? String == "aleph2", input["videoUri"] as? String == Self.sourceURI else { break }
                 }
                 value.submitted = true
                 return json(["id": Self.requestID])

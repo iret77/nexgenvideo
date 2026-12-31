@@ -103,8 +103,9 @@ enum ModelChoiceOwnerAcceptance {
             }
             try driver.capture("full-list", target: window)
             try await driver.fill("agent.model.search", value: "Nano Banana Edit", in: window)
+            // The still selected recommendation stays above the matches.
             try await driver.wait("unique searchable family rows") {
-                renderedRows(in: window).count == 2
+                renderedRows(in: window).count == 3
                     && driver.text("agent.model.row." + alternate.id, in: window) != nil
             }
             try await driver.reveal("agent.model.row." + alternate.id, in: window)
@@ -112,8 +113,9 @@ enum ModelChoiceOwnerAcceptance {
                 throw GateBlocked("A runnable model with no price lost its explicit unknown-price label.")
             }
             let searchRows = renderedRows(in: window)
-            guard searchRows.count == 2, searchRows.allSatisfy({ $0["title"]?.hasPrefix("Nano Banana Edit") == true }) else {
-                throw GateBlocked("Searching did not restrict the actual rows to the two distinct Nano Banana variants.")
+            guard searchRows.count == 3, searchRows.first?["id"] == recommended,
+                  searchRows.dropFirst().allSatisfy({ $0["title"]?.hasPrefix("Nano Banana Edit") == true }) else {
+                throw GateBlocked("Searching did not show the selected model and only the two distinct Nano Banana variants.")
             }
             try driver.capture("search", target: window)
             try await driver.click("agent.dialog.choice.model." + alternate.id, in: window, enabled: false)

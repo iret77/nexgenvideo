@@ -8,6 +8,8 @@ enum ManualGenerationAcceptance {
         guard WorkspaceUIAcceptance.isRequested, editor.workingRoot != nil else {
             throw GateBlocked("Manual generation acceptance requires an explicit native acceptance project.")
         }
+        // The acceptance starts before the app loads its own catalog, which the AI Edit actions read.
+        if !ModelCatalog.shared.isLoaded { ModelCatalog.shared.load(entries: ModelCatalog.launchEntries) }
         let catalog = ModelCatalog(); catalog.load(entries: ModelCatalog.launchEntries)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [MusicvideoGenerationHTTP.self]

@@ -530,7 +530,8 @@ class NativeQualificationTests(unittest.TestCase):
         import re
         driver = (ci.ROOT / 'scripts/workspace_native_case.py').read_text()
         scenarios = re.search(r"scenario = case if case in \{([^}]*)\}", driver).group(1)
-        self.assertEqual(set(re.findall(r"'(\w+)'", scenarios)), set(ci.DIALOG_CASES))
+        # Export recovery starts one app and one dialog test per stage in its own module.
+        self.assertEqual(set(re.findall(r"'(\w+)'", scenarios)) | {'exportrecovery'}, set(ci.DIALOG_CASES))
         self.assertEqual(ci.entry_ceiling('performance', 'film'),
                          ci.inner_limit('performance', 'film') + ci.ENTRY_GRACE_SECONDS + ci.ENTRY_OVERHEAD_SECONDS + ci.MODEL_LIMIT_SECONDS)
         self.assertGreaterEqual(ci.entry_ceiling('hoststates'), ci.inner_limit('hoststates') + ci.ENTRY_GRACE_SECONDS
@@ -1407,6 +1408,7 @@ class NativeLaneRunnerTests(unittest.TestCase):
 
         with patch.object(ci.subprocess, 'Popen', Process), patch.object(ci.subprocess, 'run') as run, \
              patch.object(ci, 'stop_leftovers', return_value=[]) as leftovers, \
+             patch.object(ci, 'end_dictation', side_effect=lambda: [900 + len(launched)]), \
              patch.object(ci, 'provide_models') as models, patch.object(ci.os, 'killpg') as killpg:
             code = ci.run_lane(self.plan_file, self.identity_file, sha or ci.sha(self.identity_file), number,
                                listed if listed is not None else ','.join(row['id'] for row in lane['entries']),
@@ -1453,6 +1455,8 @@ class NativeLaneRunnerTests(unittest.TestCase):
         models.assert_called_once()
         self.assertEqual(str(models.call_args.args[1]), homes[0])
         self.assertEqual([call.args[1] for call in leftovers.call_args_list], ['before', 'after'] * 3)
+        # Dictation is ended before each entry starts its app.
+        self.assertEqual([row['endedDictation'] for row in record['entries']], [[900], [901], [902]])
         self.assertTrue(all(str(self.executable.parents[2]) in call.args[0] for call in leftovers.call_args_list))
         summary = self.summary.read_text()
         for row in record['entries']:
@@ -1483,6 +1487,25 @@ class NativeLaneRunnerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'lane plan changed'):
             self.run_lane(1, [], {})
         self.assertFalse((self.runner / 'native-lane').exists())
+
+    def test_dictation_of_an_earlier_entry_ends_and_a_restarted_one_is_left(self):
+        import signal
+        dictation = '/System/Library/Input Methods/DictationIM.app/Contents/MacOS/DictationIM'
+        running = {41: dictation, 42: '/Applications/Other.app/Contents/MacOS/Other'}
+        killed = []
+
+        def listing(*_, **__):
+            return subprocess.CompletedProcess([], 0, ''.join(f'{pid} 1 {command}\n' for pid, command in running.items()), '')
+
+        def kill(pid, sent):
+            killed.append((pid, sent))
+            if sent == signal.SIGKILL:
+                del running[pid]; running[43] = dictation
+        clock = iter(range(1000))
+        with patch.object(ci.subprocess, 'run', side_effect=listing), patch.object(ci.os, 'kill', side_effect=kill), \
+             patch('time.sleep'), patch('time.monotonic', side_effect=lambda: next(clock)):
+            self.assertEqual(ci.end_dictation(), [41])
+        self.assertEqual(killed, [(41, signal.SIGTERM), (41, signal.SIGKILL)])
 
     def test_leftover_detection_spares_the_runner_and_kills_only_lane_processes(self):
         root = str(self.executable.parents[2])

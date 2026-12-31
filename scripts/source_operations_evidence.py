@@ -48,7 +48,7 @@ def source_operations_evidence(rows, output, scale):
             return False, []
         original["mediaRef"] = "replacement"
         expected["tracks"][2]["clips"][0]["startFrame"] = 0
-        if saved != expected or row.get("refusal") != "Audio contains no usable non-silent anchors.":
+        if saved != expected or row.get("refusal") != "Audio contains no usable non-silent anchors. No move was applied.":
             return False, []
         manifest = json.loads(local(package, "media.json").read_text())
         entries = {entry["id"]: entry for entry in manifest["entries"]}

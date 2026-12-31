@@ -77,7 +77,7 @@ struct MediaOriginRecord: Sendable {
         guard let home = identity.home, FileManager.default.fileExists(atPath: identity.url.path) else { return }
         let path = GenerationOutputReceipt.path(assetID: identity.assetID)
         guard FileManager.default.fileExists(atPath: home.appendingPathComponent(path).path) else { return }
-        let receipt = try JSONDecoder().decode(GenerationOutputReceipt.self,
+        let receipt = try RoomyStack.decode(GenerationOutputReceipt.self,
             from: Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: home)))
         let sha256 = try FileDigest.$readinessCache.withValue(digests) { try FileDigest.sha256(of: identity.url) }
         guard sha256 == receipt.output.sha256 else {

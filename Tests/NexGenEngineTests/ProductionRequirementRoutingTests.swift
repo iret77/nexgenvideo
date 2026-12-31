@@ -1174,6 +1174,134 @@ struct ProductionRequirementRoutingTests {
         }
     }
 
+    @Test("A last frame recorded from the project folder is the same file as the pipeline-relative asset")
+    func renderFrameAcceptsProjectRelativeRecord() throws {
+        let fixture = try predecessorFrameFixture()
+        defer { fixture.remove() }
+        let asset = try #require(fixture.graph.assets.first)
+
+        let recorded = try rebound(asset, lastFramePath: "pipeline/" + asset.path, fixture: fixture)
+        try AssetGraphValidatorV1.validateProjectFiles(recorded, dataRoot: fixture.dataRoot)
+
+        let copy = "inputs/copy-of-last-frame.bin"
+        try FileManager.default.copyItem(at: fixture.dataRoot.appendingPathComponent(asset.path),
+                                         to: fixture.dataRoot.appendingPathComponent(copy))
+        let foreign = try rebound(asset, lastFramePath: "pipeline/" + copy, fixture: fixture)
+        let foreignID = try #require(foreign.assets.first).id
+        #expect(throws: AssetGraphValidationError.invalidProvenance(foreignID)) {
+            try AssetGraphValidatorV1.validateProjectFiles(foreign, dataRoot: fixture.dataRoot)
+        }
+    }
+
+    @Test("A cut predecessor range is bound to its receipt and its source video")
+    func predecessorRangeRequiresItsReceipt() throws {
+        let fixture = try makeFixture([])
+        defer { fixture.remove() }
+        func write(_ text: String, to path: String) throws -> CanonicalArtifactReferenceV1 {
+            let data = Data(text.utf8)
+            try data.write(to: fixture.dataRoot.appendingPathComponent(path))
+            return .init(id: path, role: CoreReferenceSemanticJobIDV1.sourceVideo, path: path, sha256: FileDigest.sha256(of: data))
+        }
+        let source = try write("whole-take", to: "inputs/take.mp4")
+        let range = try write("second-half", to: "inputs/range.mov")
+        let other = try write("another-range", to: "inputs/other.mov")
+        func graph(output: CanonicalArtifactReferenceV1, startTicks: Int64 = 120, schema: String = "production-input-media/v1") throws -> AssetGraphV1 {
+            let receipt = try JSONSerialization.data(withJSONObject: ["schema": schema,
+                "selection": ["source": ["id": source.id, "role": source.role, "path": source.path, "sha256": source.sha256],
+                    "startTicks": startTicks, "durationTicks": 120, "modality": "video"] as [String: Any],
+                "output": ["id": output.id, "role": output.role, "path": output.path, "sha256": output.sha256]] as [String: Any],
+                options: [.sortedKeys])
+            let path = "inputs/receipt-\(UUID().uuidString).v1.json"
+            try receipt.write(to: fixture.dataRoot.appendingPathComponent(path))
+            return try self.graph(.init(id: "pending", version: 1, path: range.path, sha256: range.sha256, modality: .video,
+                approval: .approved, provenance: .init(kindID: "core.selected-predecessor-range", sourceShotID: "shot-000",
+                    sourceRoleID: CoreReferenceSemanticJobIDV1.sourceVideo, sourceProofPath: path,
+                    sourceProofSHA256: FileDigest.sha256(of: receipt), recordedAt: "2026-08-31T00:00:00Z"),
+                allowedUseIDs: [CoreReferenceSemanticJobIDV1.sourceVideo], durationSeconds: 4))
+        }
+        func requireRefused(_ graph: AssetGraphV1) throws {
+            let id = try #require(graph.assets.first).id
+            #expect(throws: AssetGraphValidationError.invalidProvenance(id)) {
+                try AssetGraphValidatorV1.validateProjectFiles(graph, dataRoot: fixture.dataRoot)
+            }
+        }
+        let valid = try graph(output: range)
+        try AssetGraphValidatorV1.validateProjectFiles(valid, dataRoot: fixture.dataRoot)
+        try requireRefused(graph(output: other))
+        try requireRefused(graph(output: range, startTicks: 0))
+        try requireRefused(graph(output: range, schema: "another-receipt/v1"))
+
+        try Data("replaced-take".utf8).write(to: fixture.dataRoot.appendingPathComponent(source.path))
+        try requireRefused(valid)
+    }
+
+    @Test("A native spatial view keeps its derivation proof, an unknown kind with a proof is refused")
+    func spatialProofIsAdmittedByItsBytes() throws {
+        let fixture = try makeFixture([Input(id: "clay", modality: .image)])
+        defer { fixture.remove() }
+        let clay = try #require(fixture.graph.assets.first)
+        let proofPath = "inputs/derivation.v1.json"
+        let proof = Data(#"{"schema":"spatial-derivation-proof/v1"}"#.utf8)
+        try proof.write(to: fixture.dataRoot.appendingPathComponent(proofPath))
+        func graph(kind: String, sourceShotID: String?) throws -> AssetGraphV1 {
+            try self.graph(.init(id: "pending", version: 1, path: clay.path, sha256: clay.sha256, modality: .image,
+                entityID: "room", viewID: "wide", approval: .approved,
+                provenance: .init(kindID: kind, sourceShotID: sourceShotID, sourceRoleID: PlanningSpatialAssetV1.sourceRoleID,
+                    sourceProofPath: proofPath, sourceProofSHA256: FileDigest.sha256(of: proof), recordedAt: "2026-08-31T00:00:00Z"),
+                allowedUseIDs: [CoreReferenceSemanticJobIDV1.referenceAnchor]))
+        }
+        let spatial = try graph(kind: PlanningSpatialAssetV1.provenanceKindID, sourceShotID: nil)
+        try AssetGraphValidatorV1.validateProjectFiles(spatial, dataRoot: fixture.dataRoot)
+
+        let unknown = try graph(kind: "fixture.unknown-proof", sourceShotID: "shot-000")
+        let unknownID = try #require(unknown.assets.first).id
+        #expect(throws: AssetGraphValidationError.invalidProvenance(unknownID)) {
+            try AssetGraphValidatorV1.validateProjectFiles(unknown, dataRoot: fixture.dataRoot)
+        }
+
+        try Data("changed".utf8).write(to: fixture.dataRoot.appendingPathComponent(proofPath))
+        #expect(throws: ProjectLocalFileError.self) {
+            try AssetGraphValidatorV1.validateProjectFiles(spatial, dataRoot: fixture.dataRoot)
+        }
+    }
+
+    private func predecessorFrameFixture() throws -> Fixture {
+        try makeFixture([Input(id: "predecessor-last-frame", modality: .image, isRequired: true,
+            semanticJobID: CoreReferenceSemanticJobIDV1.predecessorLastFrame,
+            inputSlotID: CoreReferenceInputSlotIDV1.firstFrame, expectedSourceShotID: "shot-000")])
+    }
+
+    private func graph(_ asset: AssetGraphNodeV1) throws -> AssetGraphV1 {
+        let assets = [try AssetGraphContentAddressV1.reidentified(asset)]
+        return .init(id: try AssetGraphContentAddressV1.graphID(projectID: "project-fixture", assets: assets),
+                     projectID: "project-fixture", assets: assets)
+    }
+
+    /// The asset's graph with a render proof that names the last frame by another path.
+    private func rebound(_ asset: AssetGraphNodeV1, lastFramePath: String, fixture: Fixture) throws -> AssetGraphV1 {
+        let original = try JSONDecoder().decode(RenderShotProvenanceProofV1.self, from: Data(contentsOf:
+            fixture.dataRoot.appendingPathComponent(try #require(asset.provenance.sourceProofPath))))
+        let entry = original.renderEntry, frame = try #require(original.lastFrame)
+        let proof = RenderShotProvenanceProofV1(project: original.project, phase: original.phase, shotID: original.shotID,
+            renderEntry: RenderEntry(shotId: entry.shotId, phase: entry.phase, status: entry.status, output: entry.output,
+                updatedAt: entry.updatedAt, lastFramePath: lastFramePath),
+            renderProofEntry: original.renderProofEntry, routingProofEntry: original.routingProofEntry, frames: nil,
+            lastFrame: RenderLastFrameProofV1(shotID: frame.shotID, phase: frame.phase, path: lastFramePath, sha256: frame.sha256,
+                sourceOutput: frame.sourceOutput, sourceOutputSHA256: frame.sourceOutputSHA256, extractedAt: frame.extractedAt),
+            outputs: original.outputs.map { $0.path == frame.path ? RenderPublishedArtifactV1(path: lastFramePath, sha256: $0.sha256) : $0 }
+                .sorted { $0.path < $1.path },
+            dependencies: original.dependencies)
+        let data = try JSONEncoder().encode(proof), sha256 = FileDigest.sha256(of: data)
+        let path = RenderShotProvenanceProofV1.artifactPath(phase: proof.phase, shotID: proof.shotID, sha256: sha256)
+        let url = fixture.dataRoot.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try data.write(to: url)
+        return try graph(.init(id: "pending", version: asset.version, path: asset.path, sha256: asset.sha256, modality: asset.modality,
+            approval: asset.approval, provenance: .init(kindID: asset.provenance.kindID, sourceShotID: asset.provenance.sourceShotID,
+                sourceRoleID: asset.provenance.sourceRoleID, sourceProofPath: path, sourceProofSHA256: sha256,
+                recordedAt: asset.provenance.recordedAt), allowedUseIDs: asset.allowedUseIDs))
+    }
+
     private func planned(
         id: String,
         fixture: Fixture,

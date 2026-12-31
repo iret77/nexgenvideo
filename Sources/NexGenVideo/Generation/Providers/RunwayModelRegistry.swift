@@ -128,11 +128,13 @@ enum RunwayModelRegistry {
         return caps.requiresSourceVideo
     }
 
-    static func videoRatio(for aspect: String) -> String {
+    /// Nil for a format Runway is not asked for; a missing format is never ordered as landscape.
+    static func videoRatio(for aspect: String) -> String? {
         switch aspect {
+        case "16:9": "1280:720"
         case "9:16": "720:1280"
         case "1:1": "960:960"
-        default: "1280:720"
+        default: nil
         }
     }
 
@@ -228,7 +230,8 @@ enum RunwayModelRegistry {
                 uiCapabilities: .video(VideoCaps(
                     durations: [],
                     resolutions: nil,
-                    aspectRatios: ["16:9", "9:16", "1:1"],
+                    // The output keeps the source video's format.
+                    aspectRatios: [],
                     supportsFirstFrame: false,
                     supportsLastFrame: false,
                     maxReferenceImages: 0,

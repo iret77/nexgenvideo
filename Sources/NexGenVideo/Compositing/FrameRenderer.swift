@@ -26,7 +26,9 @@ enum FrameRenderer {
                 source = image
                 sourceHeight = layer.natSize.height
             } else if let buffer = sourceFrame(layer.trackID) {
-                source = CIImage(cvPixelBuffer: buffer, options: [.colorSpace: NSNull()]).unpremultiplyingAlpha()
+                // Source buffers arrive premultiplied, the form Core Image composites. Dividing by alpha here would
+                // turn the decoder's rounding in clear areas into full-strength color.
+                source = CIImage(cvPixelBuffer: buffer, options: [.colorSpace: NSNull()])
                 sourceHeight = CGFloat(CVPixelBufferGetHeight(buffer))
             } else { continue }
             let image = composedLayer(layer, source: source, sourceHeight: sourceHeight,

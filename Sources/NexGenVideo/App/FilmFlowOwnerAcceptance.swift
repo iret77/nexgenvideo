@@ -141,12 +141,15 @@ enum FilmFlowOwnerAcceptance {
             try await close(identitySheet, parent: window, driver: driver)
             try await undo(window, redo: false, driver: driver)
             try await driver.wait("native identity Undo", seconds: 30) { (try? ConfirmedIdentityAssetStoreV1.load(dataRoot: context.dataRoot)) == identityBefore }
+            try await released(context, driver: driver)
             try copyOptional(PipelineLayout.confirmedIdentityAssetsFile, root: context.dataRoot, label: "identity-undo")
             try await undo(window, redo: true, driver: driver)
             try await driver.wait("native identity Redo", seconds: 30) { (try? ConfirmedIdentityAssetStoreV1.load(dataRoot: context.dataRoot)) == identityAfter }
+            try await released(context, driver: driver)
             try copyCurrent(PipelineLayout.confirmedIdentityAssetsFile, root: context.dataRoot, label: "identity-redo")
             try await undo(window, redo: false, driver: driver)
             try await driver.wait("original Brief identity state restored", seconds: 30) { (try? ConfirmedIdentityAssetStoreV1.load(dataRoot: context.dataRoot)) == identityBefore }
+            try await released(context, driver: driver)
             guard try PipelineStorySourceWriter.selectionState(dataRoot: context.dataRoot) == before,
                   context.editor.projectState?.nextPhaseName == "brief" else { throw failed("Fixture setup was not restored before its normal Brief approval.") }
         }
@@ -172,12 +175,15 @@ enum FilmFlowOwnerAcceptance {
             try await close(sheet, parent: window, driver: driver)
             try await undo(window, redo: false, driver: driver)
             try await driver.wait("native Script Undo") { (try? PlanningWriterIO.script(dataRoot: context.dataRoot).scenes) == original.scenes }
+            try await released(context, driver: driver)
             try copyCurrent(ScriptV1.currentPath, root: context.dataRoot, label: "script-undo")
             try await undo(window, redo: true, driver: driver)
             try await driver.wait("native Script Redo") { (try? PlanningWriterIO.script(dataRoot: context.dataRoot).scenes) == applied.scenes }
+            try await released(context, driver: driver)
             try copyCurrent(ScriptV1.currentPath, root: context.dataRoot, label: "script-redo")
             try await undo(window, redo: false, driver: driver)
             try await driver.wait("fixture Script actions restored") { (try? PlanningWriterIO.script(dataRoot: context.dataRoot).scenes) == original.scenes }
+            try await released(context, driver: driver)
         }
 
         func storyboard(_ context: ProductionPlanningAcceptanceFixture.Context) async throws {
@@ -207,13 +213,21 @@ enum FilmFlowOwnerAcceptance {
             try await close(sheet, parent: window, driver: driver)
             guard context.editor.productionSelectedPhase == "storyboard", context.editor.workspaceFocus == .production,
                   context.editor.focusedPanel == .project else { throw failed("Native FilmFlow adoption did not retain Storyboard Undo focus.") }
+            func sketch() -> (read: Bool, sha256: String?) {
+                guard let board = try? PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false) else { return (false, nil) }
+                return (true, board.timing.shots.first?.moments.first?.asset?.image.sha256)
+            }
             try await undo(window, redo: false, driver: driver)
+            try await driver.wait("native sketch Undo", seconds: 30) { let value = sketch(); return value.read && value.sha256 == nil }
             _ = try await PipelineStoryboardEditor.waitForPendingRestore(editor: context.editor)
+            try await released(context, driver: driver)
             let undone = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false)
             guard undone.timing.shots.first?.moments.first?.asset == nil else { throw failed("Sketch Undo did not remove the selected image.") }
             try copyCurrent(StoryboardTimingV1.currentPath, root: context.dataRoot, label: "timing-undo")
             try await undo(window, redo: true, driver: driver)
+            try await driver.wait("native sketch Redo", seconds: 30) { sketch().sha256 == image.sha256 }
             _ = try await PipelineStoryboardEditor.waitForPendingRestore(editor: context.editor)
+            try await released(context, driver: driver)
             var current = try PlanningWriterIO.storyboard(dataRoot: context.dataRoot, requireVisuals: false)
             guard current.timing.shots.first?.moments.first?.asset?.image.sha256 == image.sha256 else { throw failed("Sketch Redo changed its image.") }
             try copyCurrent(StoryboardTimingV1.currentPath, root: context.dataRoot, label: "timing-redo")
@@ -265,9 +279,11 @@ enum FilmFlowOwnerAcceptance {
             try await close(sheet, parent: window, driver: driver)
             try await undo(window, redo: false, driver: driver)
             try await driver.wait("native camera Undo", seconds: 30) { (try? readPlan(context.dataRoot).shots) == before.shots }
+            try await released(context, driver: driver)
             try copyCurrent(ShotPlanningDraftV1.currentPath, root: context.dataRoot, label: "planning-undo")
             try await undo(window, redo: true, driver: driver)
             try await driver.wait("native camera Redo", seconds: 30) { (try? readPlan(context.dataRoot).shots) == after.shots }
+            try await released(context, driver: driver)
             try copyCurrent(ShotPlanningDraftV1.currentPath, root: context.dataRoot, label: "planning-redo")
         }
 
@@ -292,6 +308,9 @@ enum FilmFlowOwnerAcceptance {
                   let root = DataRootResolver.dataRoot(of: home) else { throw failed("The saved project did not reopen.") }
             reopenedWindow.setContentSize(NSSize(width: 960, height: 640)); reopenedWindow.makeKeyAndOrderFront(nil)
             await document.editorViewModel.refreshEngineState()
+            try await driver.wait("reopened project offers its FilmFlow material", seconds: 30) {
+                reopenedWindow.isKeyWindow && FilmFlowImportPresenter.canPresent(editor: document.editorViewModel)
+            }
             let beforeCalls = FilmFlowAcceptanceHTTP.calls().count
             let sheet = try await open(editor: document.editorViewModel, window: reopenedWindow, driver: driver)
             try await openRetained(sheet, driver: driver)
@@ -326,6 +345,7 @@ enum FilmFlowOwnerAcceptance {
             for (redo, expected, label) in [(false, before, "notes-undo"), (true, applied, "notes-redo"), (false, before, "notes-restored")] {
                 try await undo(driver.window, redo: redo, driver: driver)
                 try await driver.wait(label, seconds: 30) { (try? PipelineStorySourceWriter.selectionState(dataRoot: context.dataRoot)) == expected }
+                try await released(context, driver: driver)
                 try saveSelection(try PipelineStorySourceWriter.selectionState(dataRoot: context.dataRoot), label: label)
             }
         }
@@ -360,6 +380,12 @@ enum FilmFlowOwnerAcceptance {
         }
         private func undo(_ window: NSWindow, redo: Bool, driver: ProductionVisualSourcesDriver) async throws {
             try driver.pressKey(6, characters: redo ? "Z" : "z", modifiers: redo ? [.command, .shift] : .command, in: window)
+        }
+        /// The restored file appears before its action has refreshed the project and released it.
+        private func released(_ context: ProductionPlanningAcceptanceFixture.Context, driver: ProductionVisualSourcesDriver) async throws {
+            try await driver.wait("project released after the restore", seconds: 30) {
+                context.editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: context.dataRoot) == nil
+            }
         }
         private func copyOptional(_ path: String, root: URL, label: String) throws {
             if FileManager.default.fileExists(atPath: root.appendingPathComponent(path).path) { try copyCurrent(path, root: root, label: label) }
@@ -429,7 +455,8 @@ enum FilmFlowOwnerAcceptance {
             return copied
         }
         private func fileInventory(_ root: URL) throws -> [String: String] {
-            guard let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey]) else {
+            guard let entries = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey],
+                                                                 options: .producesRelativePathURLs) else {
                 throw failed("The evidence directory is missing.")
             }
             var files: [String: String] = [:]
@@ -437,7 +464,8 @@ enum FilmFlowOwnerAcceptance {
                 let properties = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
                 guard properties.isSymbolicLink != true else { throw failed("Evidence must not contain symlinks.") }
                 if properties.isRegularFile == true {
-                    files[String(file.path.dropFirst(root.path.count + 1))] = try FileDigest.sha256(of: file)
+                    // Below /var the enumerator answers with /private/var, so the root's own length cannot cut the path.
+                    files[file.relativePath] = try FileDigest.sha256(of: file)
                 }
             }
             return files

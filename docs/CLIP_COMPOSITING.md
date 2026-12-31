@@ -27,6 +27,7 @@ JSON inside the project package and Recovery workflow; no storage-contract devia
 ## Rendering contract
 
 Every visible layer follows source → crop → effects/matte → transform → blend → opacity/fade.
+Layers stay premultiplied from source to output; generated stills and animations declare it.
 Layer order follows timeline tracks, bottom to top. Text on the same track composites after
 that track's media. Core Image works in the existing unmanaged compositor color space.
 The blend result is faded toward the existing backdrop; clip opacity never changes the

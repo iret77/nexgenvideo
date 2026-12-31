@@ -344,7 +344,8 @@ class CIWorkflowTests(unittest.TestCase):
         self.assertGreater(restore * 60, 2 * 873)
         limits = {case: timeout_for(case) + teardown for case in ALL_CASES}
         limits["generationrecovery"] = len(generation.STAGES) * (generation.STAGE_LIMIT_SECONDS + teardown)
-        limits["exportrecovery"] = export.PREPARE_LIMIT_SECONDS + export.STAGE_LIMIT_SECONDS + len(export.STAGES) * teardown
+        limits["exportrecovery"] = export.PREPARE_LIMIT_SECONDS + export.STAGE_LIMIT_SECONDS + len(export.STAGES) * teardown \
+            + (len(export.STAGES) - 1) * native.DIALOG_SESSION_SECONDS
         limits["generationbatch"] = BATCH_LIMIT_SECONDS + teardown
         lanes = job("acceptance", "qualification")
         self.assertIn("      - uses: ./.github/actions/prepare-native-runtime\n        timeout-minutes: %d\n" % restore, lanes)

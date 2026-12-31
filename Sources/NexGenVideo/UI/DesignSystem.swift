@@ -124,6 +124,33 @@ private struct InterfaceControlHeight: ViewModifier {
     }
 }
 
+/// A vertical scroll view whose content keeps its width whether or not the scroll bar takes space. Pictures and grids
+/// get higher with their width; near the visible height the bar would otherwise come and go without end.
+struct SteadyWidthScrollView<Content: View>: View {
+    private let content: Content
+    @State private var width: CGFloat?
+    @State private var barWidth = Self.preferredBarWidth
+
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+    private static var preferredBarWidth: CGFloat {
+        NSScroller.preferredScrollerStyle == .legacy
+            ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : AppTheme.Spacing.none
+    }
+
+    var body: some View {
+        ScrollView {
+            content
+                .frame(width: width.map { max(AppTheme.Spacing.none, $0 - barWidth) }, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onReceive(NotificationCenter.default.publisher(for: NSScroller.preferredScrollerStyleDidChangeNotification)) { _ in
+            barWidth = Self.preferredBarWidth
+        }
+    }
+}
+
 struct ProjectInterface<Content: View>: View {
     @Environment(EditorViewModel.self) private var editor
     let content: Content

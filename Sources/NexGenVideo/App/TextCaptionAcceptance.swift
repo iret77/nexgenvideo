@@ -3,6 +3,16 @@ import NexGenEngine
 
 @MainActor
 enum TextCaptionAcceptance {
+    /// Leaves the title text through the size field; Escape closes that field without an edit of its own.
+    static func fillTitle(_ value: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        func editsNumber() -> Bool { (window.firstResponder as? NSTextView)?.isFieldEditor == true }
+        try await driver.fill("text.content", value: value, in: window, requireFocusExit: true,
+                              commitByClicking: "inspector.value.Text size")
+        try await driver.wait("size field after title text") { editsNumber() }
+        try driver.pressKey(53, characters: "\u{1b}", in: window)
+        try await driver.wait("size field closed unchanged") { !editsNumber() }
+    }
+
     static func run(output: URL, scale: Double) async throws -> [String: Any] {
         let name = "text-captions-\(Int(scale * 100))"
         let package = output.appendingPathComponent(name + ".ngv", isDirectory: true)
@@ -64,13 +74,15 @@ enum TextCaptionAcceptance {
             let measuredViewport = [window.contentView!.bounds.width, window.contentView!.bounds.height]
             let measuredScale = AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey))
             let baseline = try await PostproductionControlsAcceptance.readablePreview(editor)
+            let baselineFrame = editor.currentFrame
             let title = try await addTitle()
             let added = editor.timeline
             let titleCreated = title.mediaType == .text && added != timeline
             let titleUndone = try await undo(timeline); let titleRedone = try await undo(added, redo: true)
             try await GenericNLEAcceptance.pointerOnClip(title, editor: editor, window: window, driver: driver)
-            try await driver.click("inspector.tab.Text", in: window, enabled: false)
-            try await driver.fill("text.content", value: "Release title", in: window, requireFocusExit: true)
+            // A single title has one inspector page, so there is no tab to choose.
+            try await driver.wait("title inspector") { editor.selectedClipIds == [title.id] && driver.text("text.content", in: window) == "Text" }
+            try await fillTitle("Release title", in: window, driver: driver)
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
             try await driver.wait("clean document before pending text edit", seconds: 30) { !document.isDocumentEdited }
             try await driver.click("text.content", in: window)
@@ -129,7 +141,7 @@ enum TextCaptionAcceptance {
                 "restoredExactTimeline": afterSize != beforeSize && sizeUndone && sizeRedone])
             try await driver.fill("inspector.value.Text opacity", value: "60", in: window, requireFocusExit: true)
             for control in ["Background", "Border", "Shadow"] { try await driver.click("text.toggle." + control, in: window) }
-            try await driver.click("text.alignment", in: window, fraction: .init(x: 5.0 / 6.0, y: 0.5))
+            try await driver.segment("text.alignment", title: "right", titles: ["left", "center", "right"], symbols: true, in: window)
             func styled() -> Bool {
                 guard let clip = editor.clipFor(id: title.id), let style = clip.textStyle else { return false }
                 return style.fontSize == Double(requestedTitleSize) && clip.opacity == 0.6 && style.background.enabled && style.border.enabled
@@ -137,15 +149,32 @@ enum TextCaptionAcceptance {
             }
             try await driver.wait("native title style") { styled() }
             let titleStyled = styled()
-            let styledPreview = try await PostproductionControlsAcceptance.changedPreview(editor, from: baseline)
-            let titlePixelDifference = PostproductionControlsAcceptance.difference(styledPreview, baseline)
-            guard titlePixelDifference.isFinite else {
-                throw GateBlocked("The styled title and baseline previews have different pixel buffers (\(styledPreview.count) and \(baseline.count) bytes).")
-            }
+            // A title covers a small part of the canvas, so it is measured where it stands and everything else must stay as it was.
+            var titleRendered = false
+            var titlePixelDifference = 0.0
+            var titleEvidence: [String: Any] = [:]
+            let renderDeadline = ProcessInfo.processInfo.systemUptime + 10 * NativeAcceptancePatience.factor
+            repeat {
+                guard let clip = editor.clipFor(id: title.id) else { throw GateBlocked("The styled title disappeared.") }
+                let origin = clip.topLeftAt(frame: editor.currentFrame)
+                let region = CGRect(x: origin.x, y: origin.y, width: clip.transform.width, height: clip.transform.height)
+                let pixels = try await PostproductionControlsAcceptance.readablePreview(editor)
+                guard let measured = PostproductionControlsAcceptance.difference(pixels, baseline, region: region,
+                    aspect: Double(editor.timeline.width) / Double(editor.timeline.height)) else {
+                    throw GateBlocked("The styled title and baseline previews have different pixel buffers (\(pixels.count) and \(baseline.count) bytes).")
+                }
+                titlePixelDifference = measured.inside
+                titleRendered = measured.inside > 10 && measured.outside < 0.5
+                titleEvidence = ["inside": measured.inside, "outside": measured.outside, "frame": editor.currentFrame, "baselineFrame": baselineFrame,
+                    "region": [region.minX, region.minY, region.width, region.height]]
+                if !titleRendered { try await Task.sleep(for: .milliseconds(100)) }
+            } while !titleRendered && ProcessInfo.processInfo.systemUptime < renderDeadline
+            try driver.record("styled title in the player composition", fields: titleEvidence)
+            guard titleRendered else { throw GateBlocked("The player composition did not render only the styled title: \(titleEvidence)") }
             try driver.capture("styled-title", target: window)
             let second = try await addTitle()
-            try await driver.click("inspector.tab.Text", in: window, enabled: false)
-            try await driver.fill("text.content", value: "Second layer", in: window, requireFocusExit: true)
+            try await driver.wait("second title inspector") { editor.selectedClipIds == [second.id] && driver.text("text.content", in: window) == "Text" }
+            try await fillTitle("Second layer", in: window, driver: driver)
             let independentLayers = second.id != title.id && editor.clipFor(id: title.id)?.textContent == "Release title"
                 && editor.clipFor(id: second.id)?.textContent == "Second layer"
             guard independentLayers else {
@@ -222,7 +251,7 @@ enum TextCaptionAcceptance {
             guard reopenedExact else { throw GateBlocked("Title or caption edits were lost on reopen.") }
             let claims: [String: Bool] = ["nativeTitleCreationUndoRedo": titleCreated && titleUndone && titleRedone,
                 "nativeTextUndo": typedText == "Release titleX" && undoneText == "Release title", "nativeTitleStyle": titleStyled,
-                "playerItemCompositionTitle": titlePixelDifference > 2, "independentTextLayers": independentLayers,
+                "playerItemCompositionTitle": titleRendered, "independentTextLayers": independentLayers,
                 "nativeCaptionOptions": captionOptions, "nativeCaptionCancel": captionCancelled,
                 "nativeCaptionStaleRefusal": staleCaptionsRefused && staleTitleUndone, "nativeCaptionPlacement": captionPlaced,
                 "nativeFillerUndoRedo": fillerReviewed && fillerRemoved && fillerUndone && fillerRedone, "nativeSaveAndReopen": reopenedExact]

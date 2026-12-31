@@ -229,17 +229,18 @@ enum OwnerFlowData {
         try await writeShotPlanning(in: context, lookOnFirstShot: variant.generatesFirstShot, continuity: { continuity($0, variant: variant) })
     }
 
-    /// A generated first shot carries the approved look as its own obligation.
+    /// A generated first shot carries the approved look and the optional places; an imported one can carry the places alone.
     @discardableResult
-    static func writeShotPlanning(in context: Context, lookOnFirstShot: Bool,
+    static func writeShotPlanning(in context: Context, lookOnFirstShot: Bool, placesOnFirstShot: Bool = false,
                                   continuity: ([ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1]) async throws -> ShotPlanningDraftV1 {
         let draft = try await ProductionPlanningAcceptanceFixture.writeShotPlanning(in: context, continuity: continuity)
-        guard lookOnFirstShot else { return draft }
+        guard lookOnFirstShot || placesOnFirstShot else { return draft }
+        let look = ShotPlanningDraftV1.Obligation(id: "look", kind: .look, subject: "Approved side lighting",
+            requirement: "Use the actual approved Production Design reference.", required: true)
         // The draft's own look and optional place obligations; continuity obligations are derived from the rows and stay.
         let proposal = draft.shots.enumerated().map { index, shot in
             ShotPlanningDraftV1.ShotIntent(shotID: shot.shotID, sourceMode: shot.sourceMode, camera: shot.camera,
-                obligations: index == 0 ? [.init(id: "look", kind: .look, subject: "Approved side lighting",
-                    requirement: "Use the actual approved Production Design reference.", required: true)] + locationObligations : [])
+                obligations: index == 0 ? (lookOnFirstShot ? [look] : []) + locationObligations : [])
         }
         try await ProductionPlanningAcceptanceFixture.run("write_shot_planning_draft", args: [
             "origin": "agentRevision", "shots": try ProductionPlanningAcceptanceFixture.object(proposal),
@@ -385,7 +386,7 @@ enum OwnerFlowData {
     static func resolveObligations(in context: Context, includingLook: Bool) async throws {
         let root = context.dataRoot
         let snapshot = try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root)
-        for shot in snapshot.draft.shots where shot.sourceMode == .generated {
+        for shot in snapshot.draft.shots {
             for obligation in shot.obligations where includingLook || obligation.id != "look" {
                 let current = try PipelineShotPlanningPromotionStore.readSnapshot(dataRoot: root)
                 guard !current.resolutions.contains(where: { $0.shotID == shot.shotID && $0.obligationID == obligation.id }) else { continue }

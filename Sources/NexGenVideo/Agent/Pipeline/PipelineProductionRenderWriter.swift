@@ -399,7 +399,10 @@ enum PipelineProductionRenderWriter {
         guard record.projection.path == ProductionPlanProjectionV1.versionPath(projection.header.revision) else { throw changed() }
         let binding = try PlanningWriterIO.read(RenderSubmissionBindingV1.self, at: record.submission.path, dataRoot: dataRoot)
         guard binding.shotID == record.shotID, binding.requestID == "host-event:" + completed.assetID else { throw changed() }
-        try PipelineProductionSubmissionAuthority.requireBinding(binding, dataRoot)
+        try PipelineContinuationChain.predecessorsFirst(of: record.shotID, chains: projection.chains, dataRoot: dataRoot,
+            select: { try requireSelected(shotID: $0, dataRoot: dataRoot) }) {
+            try PipelineProductionSubmissionAuthority.requireBinding(binding, dataRoot)
+        }
         return record
     }
 
@@ -421,6 +424,15 @@ enum PipelineProductionRenderWriter {
     }
 
     nonisolated static func requireSelected(shotID: String, dataRoot: URL) throws -> (record: Record, selection: Selection, reference: CanonicalArtifactReferenceV1) {
+        try PipelineContinuationChain.selected(shotID, dataRoot: dataRoot) {
+            guard let pass = PipelineEvidenceReadPass.current else { return try verifiedSelection(shotID: shotID, dataRoot: dataRoot) }
+            return try pass.once(.selectedTake(shotID: shotID), dataRoot: dataRoot) {
+                try verifiedSelection(shotID: shotID, dataRoot: dataRoot)
+            }
+        }
+    }
+
+    nonisolated private static func verifiedSelection(shotID: String, dataRoot: URL) throws -> (record: Record, selection: Selection, reference: CanonicalArtifactReferenceV1) {
         let selection = try PlanningWriterIO.read(Selection.self, at: selectionPath(shotID), dataRoot: dataRoot)
         let bytes = try PlanningWriterIO.json(selection)
         let hash = FileDigest.sha256(of: bytes)

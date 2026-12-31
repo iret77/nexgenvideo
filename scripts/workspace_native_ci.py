@@ -114,12 +114,15 @@ MEASURED_SECONDS = {'filmreview': 1611, 'hoststates': 1052, 'corefilmreview': 80
                     'framecontinuation': 35, 'nativeextension': 35, 'medialibrary': 33, 'embeddedtools': 22,
                     'ledger': 40, 'chronologynegative': 32, 'analysis': 31, 'modelchoice': 25, 'workspace': 19,
                     'phasestates': 12, 'provenance': 7}
-DIALOG_CASES = frozenset({'aienhanced', 'analysis', 'animatedstill', 'appnle', 'corefilmreview', 'filmreview', 'framecontinuation',
-                          'frames', 'genericnle', 'hoststates', 'medialibrary', 'nativeextension', 'performance', 'performanceroles'})
+DIALOG_CASES = frozenset({'aienhanced', 'analysis', 'animatedstill', 'appnle', 'captionrevision', 'corefilmreview', 'exportformats',
+                          'exportrecovery', 'filmreview', 'framecontinuation', 'frames', 'genericnle', 'hoststates', 'layeredtimeline',
+                          'mediabrowser', 'medialibrary', 'nativeextension', 'performance', 'performanceroles'})
 BIBLE_CASES = frozenset({'embeddedtools', 'corefilmreview', 'filmreview', 'performance', 'performanceroles'})
 MODEL_CASES = frozenset({'filmreview', 'performance'})
 TEARDOWN_SECONDS = 20
-# Crash reports (45 s), unified log (60 s), file dialog start (90 s) and finish (50 s) around the inner limit.
+# Start (90 s) and finish (50 s) of one file dialog test.
+DIALOG_SESSION_SECONDS = 140
+# Crash reports (45 s), unified log (60 s) and one file dialog test around the inner limit.
 ENTRY_GRACE_SECONDS = 300
 MODEL_LIMIT_SECONDS = 1200
 SWEEP_TERM_SECONDS = 10
@@ -131,8 +134,8 @@ SWEEP_SECONDS = SWEEP_LIST_SECONDS + SWEEP_TERM_SECONDS + SWEEP_KILL_SECONDS + 2
 STOP_SECONDS = 10
 PREFERENCE_SECONDS = 60
 ARCHIVE_SECONDS = 180
-# Per entry outside its own limit: a sweep before and after, TERM and KILL of a hung case, and its evidence archive.
-ENTRY_OVERHEAD_SECONDS = 2 * SWEEP_SECONDS + 2 * STOP_SECONDS + ARCHIVE_SECONDS
+# Per entry outside its own limit: a sweep before and after, one for Dictation, TERM and KILL of a hung case, and its evidence archive.
+ENTRY_OVERHEAD_SECONDS = 3 * SWEEP_SECONDS + 2 * STOP_SECONDS + ARCHIVE_SECONDS
 # Runtime restore (45), setup (8), file dialog restore and parser environment (10), upload (2).
 LANE_PREPARATION_MINUTES = 65
 
@@ -148,7 +151,8 @@ def inner_limit(case, section=None):
         return len(generation.STAGES) * (generation.STAGE_LIMIT_SECONDS + TEARDOWN_SECONDS)
     if case == 'exportrecovery':
         import export_recovery_acceptance as export
-        return export.PREPARE_LIMIT_SECONDS + export.STAGE_LIMIT_SECONDS + len(export.STAGES) * TEARDOWN_SECONDS
+        return (export.PREPARE_LIMIT_SECONDS + export.STAGE_LIMIT_SECONDS + len(export.STAGES) * TEARDOWN_SECONDS
+                + (len(export.STAGES) - 1) * DIALOG_SESSION_SECONDS)
     return timeout_for(case) + TEARDOWN_SECONDS
 
 
@@ -760,6 +764,37 @@ def stop_leftovers(roots, phase):
     return records
 
 
+# macOS Dictation (com.apple.inputmethod.ironwood) keeps its window above every later app until its process ends.
+DICTATION = '/DictationIM.app/Contents/MacOS/'
+
+
+def end_dictation():
+    """Ends a Dictation process an earlier entry left on this machine; macOS starts a new one, without a window, on demand."""
+    import signal
+    import time
+    ended = [pid for pid, _ in lane_processes([DICTATION])]
+    waiting = ended
+    for sent, limit in ((signal.SIGTERM, SWEEP_TERM_SECONDS), (signal.SIGKILL, SWEEP_KILL_SECONDS)):
+        for pid in waiting:
+            try:
+                os.kill(pid, sent)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                raise RuntimeError(f'Dictation process {pid} belongs to another user') from None
+        deadline = time.monotonic() + limit
+        while waiting and time.monotonic() < deadline:
+            time.sleep(0.2)
+            try:
+                alive = {pid for pid, _ in lane_processes([DICTATION], max(SWEEP_QUERY_SECONDS, deadline - time.monotonic()))}
+            except subprocess.TimeoutExpired:
+                continue  # Unknown counts as alive.
+            waiting = [pid for pid in waiting if pid in alive]
+    if waiting:
+        raise RuntimeError('Dictation from an earlier entry could not be ended')
+    return ended
+
+
 def provide_models(cache, home, limit):
     import shutil
     import time
@@ -800,6 +835,7 @@ def run_entry(row, executable, identity_file, root, publication, bible_python, c
         environment = {**os.environ, 'HOME': str(home), 'CFFIXED_USER_HOME': str(home), 'TMPDIR': str(temporary) + '/',
                        'NGV_NATIVE_IDENTITY_FILE': str(identity_file)}
         result['leftoverProcesses'] += stop_leftovers(scoped, 'before')
+        result['endedDictation'] = end_dictation()
         if case in MODEL_CASES:
             provide_models(cache, home, MODEL_LIMIT_SECONDS)
         if case == 'generationbatch':

@@ -47,7 +47,9 @@ enum TimelineEditingOwnerAcceptance {
             let bounds = window.contentView!.bounds
             let effectiveScale = AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey))
             guard effectiveScale == scale, editor.timeline == initial else { throw GateBlocked("The native timeline fixture or interface scale changed before input.") }
-            let view = try timelineView(window)
+            // The first layout applies the fit-all zoom after the timeline appears.
+            let view = try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
+            try await driver.wait("initial timeline zoom applied") { editor.timelineVisibleWidth > 0 }
             try await fitVisibleFrames(380...650, view: view, window: window, editor: editor, driver: driver)
             try snapshot("initial", editor: editor, directory: directory)
             let pairIDs: Set<String> = ["a", "b", "a-audio", "b-audio"]
@@ -94,8 +96,7 @@ enum TimelineEditingOwnerAcceptance {
             try await key(9, "v", window: window, driver: driver)
             try await undo(initial, editor: editor, window: window, driver: driver)
             for edge in ["left", "right"] {
-                let rect = view.geometry.clipRect(for: initial.tracks[0].clips[0], trackIndex: 0)
-                let from = NSPoint(x: edge == "left" ? rect.minX + 1 : rect.maxX - 1, y: rect.midY)
+                let from = trimHandle(edge == "left" ? .left : .right, of: initial.tracks[0].clips[0], view: view)
                 let to = point(frame: edge == "left" ? 45 : 75, row: 0, view: view)
                 try await gesture(from: from, to: to, view: view, window: window, driver: driver, label: "trim-" + edge)
                 try await driver.wait("native linked " + edge + " trim") { editor.clipFor(id: "a")?.durationFrames == 45 && editor.clipFor(id: "a-audio")?.durationFrames == 45 }
@@ -111,8 +112,7 @@ enum TimelineEditingOwnerAcceptance {
             let unlocked = editor.timeline
             guard !unlocked.tracks[2].syncLocked else { throw GateBlocked("The actual Sync Lock control did not change the intended track.") }
             try await revealRow(0, view: view, window: window, driver: driver)
-            let rippleRect = view.geometry.clipRect(for: unlocked.tracks[0].clips[0], trackIndex: 0)
-            try await gesture(from: NSPoint(x: rippleRect.maxX - 1, y: rippleRect.midY), to: point(frame: 75, row: 0, view: view),
+            try await gesture(from: trimHandle(.right, of: unlocked.tracks[0].clips[0], view: view), to: point(frame: 75, row: 0, view: view),
                 modifiers: .shift, view: view, window: window, driver: driver, label: "ripple-trim-right")
             try await driver.wait("native ripple trim moves linked following edits") { editor.clipFor(id: "a")?.durationFrames == 45 && editor.clipFor(id: "b")?.startFrame == 135 }
             try snapshot("ripple-trim", editor: editor, directory: directory); try driver.capture("ripple-trim", target: window)
@@ -161,6 +161,7 @@ enum TimelineEditingOwnerAcceptance {
             try await driver.wait("native timeline save", seconds: 30) { !document.isDocumentEdited }
             document.close(); closed = true
             let reopened = try await VideoProject.load(from: package, agentService: AgentService(refreshBackendStatusOnInit: false))
+            NSDocumentController.shared.addDocument(reopened); reopened.makeWindowControllers()
             defer { reopened.close() }
             guard reopened.editorViewModel.timeline == final, let actual = reopened.editorViewModel.mediaResolver.resolveURL(for: asset.id),
                   try Data(contentsOf: actual) == Data(contentsOf: movie) else { throw GateBlocked("Reopening lost actual timeline edits or their media source.") }
@@ -174,19 +175,25 @@ enum TimelineEditingOwnerAcceptance {
         try JSONEncoder().encode(editor.timeline).write(to: directory.appendingPathComponent(name + ".json"), options: .atomic)
     }
 
-    private static func timelineView(_ window: NSWindow) throws -> TimelineView {
-        guard let root = window.contentView, let view = AppNativeMenuAcceptance.views(root).compactMap({ $0 as? TimelineView }).first(where: { !$0.isHiddenOrHasHiddenAncestor }) else { throw GateBlocked("The actual timeline is unavailable.") }
-        return view
-    }
-
     private static func point(frame: Int, row: Int, view: TimelineView) -> NSPoint {
         NSPoint(x: view.geometry.xForFrame(frame) + view.geometry.pixelsPerFrame / 2,
             y: view.geometry.trackY(at: row) + view.geometry.trackHeight(at: row) / 2)
     }
 
+    /// The fade knee covers the upper part of both clip edges; the trim handle is free below it.
+    /// Just below it, because the lane's lower edge can be scrolled out of a small timeline.
+    private static func trimHandle(_ edge: FadeEdge, of clip: Clip, view: TimelineView) -> NSPoint {
+        let rect = view.geometry.clipRect(for: clip, trackIndex: 0)
+        let knee = view.geometry.fadeKneeRect(clip: clip, edge: edge, in: rect)
+        return NSPoint(x: edge == .left ? rect.minX + 1 : rect.maxX - 1, y: knee.maxY + 3)
+    }
+
     private static func exposed(_ point: NSPoint, view: NSView, window: NSWindow) throws {
+        let covering = window.contentView.flatMap { $0.hitTest(view.convert(point, to: $0.superview)) }
         guard window.isKeyWindow, view.window === window, !view.isHiddenOrHasHiddenAncestor, view.visibleRect.contains(point),
-              let root = window.contentView, let hit = root.hitTest(view.convert(point, to: root.superview)), hit === view || hit.isDescendant(of: view) else { throw GateBlocked("The native timeline target is clipped or covered.") }
+              let hit = covering, hit === view || hit.isDescendant(of: view) else {
+            throw GateBlocked("The native timeline target is clipped or covered: point \(point), visible \(view.visibleRect), key \(window.isKeyWindow), hit \(covering.map { String(describing: type(of: $0)) } ?? "nothing").")
+        }
     }
 
     private static func post(_ type: NSEvent.EventType, point: NSPoint, modifiers: NSEvent.ModifierFlags = [], window: NSWindow) throws {
@@ -201,7 +208,20 @@ enum TimelineEditingOwnerAcceptance {
         try exposed(from, view: view, window: window); try exposed(to, view: view, window: window)
         let first = view.convert(from, to: nil), last = view.convert(to, to: nil)
         if hover {
-            try post(.mouseMoved, point: first, window: window)
+            // Only the system pointer reaches the tracking area, and a pointer travels: one jump from outside may only enter it.
+            guard let screen = NSScreen.screens.first else { throw GateBlocked("The native screen is unavailable.") }
+            var previews: [Int] = []
+            for offset in [-9, -6, -3, 0] {
+                let stop = NSPoint(x: from.x + Double(offset) * view.geometry.pixelsPerFrame, y: from.y)
+                try exposed(stop, view: view, window: window)
+                let global = window.convertPoint(toScreen: view.convert(stop, to: nil))
+                try await ProductionNativeReadingAcceptance.movePointer(to: CGPoint(x: global.x, y: screen.frame.maxY - global.y),
+                    window: window, driver: driver)
+                try await Task.sleep(for: .milliseconds(30))
+                previews.append(view.inputController.razorPreviewFrame ?? -1)
+            }
+            try driver.record("timeline-razor-hover", fields: ["previews": previews, "trackingAreas": view.trackingAreas.map { String(describing: $0) },
+                "visible": [view.visibleRect.minX, view.visibleRect.minY, view.visibleRect.width, view.visibleRect.height]])
             try await driver.wait("actual Razor hover at frame 60") { view.inputController.razorPreviewFrame == 60 }
         }
         var released = false
@@ -248,8 +268,10 @@ enum TimelineEditingOwnerAcceptance {
 
     private static func marquee(view: TimelineView, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
         let y = view.geometry.trackY(at: 0)
+        // An always-visible horizontal scroller can cover the lower edge of the lane.
+        let bottom = min(y + view.geometry.trackHeight(at: 0), view.visibleRect.maxY) - 4
         try await gesture(from: NSPoint(x: view.geometry.xForFrame(10), y: y + 4),
-            to: NSPoint(x: view.geometry.xForFrame(220), y: y + view.geometry.trackHeight(at: 0) - 4),
+            to: NSPoint(x: view.geometry.xForFrame(220), y: bottom),
             view: view, window: window, driver: driver, label: "marquee-pairs")
     }
 

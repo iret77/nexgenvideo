@@ -69,6 +69,17 @@ struct ClipRulerBlock: View {
     }
 }
 
+struct KeyframeDrag {
+    let start: CGPoint
+    let originalFrame: Int
+    var currentFrame: Int
+
+    /// SwiftUI ends a press without a callback when a menu opens over it, so the next press can still find its drag.
+    func belongs(to start: CGPoint, frames: [Int]) -> Bool {
+        self.start == start && frames.contains(currentFrame)
+    }
+}
+
 /// Per-property keyframe track
 struct KeyframesLaneRow: View {
     let clip: Clip
@@ -79,13 +90,8 @@ struct KeyframesLaneRow: View {
     @Binding var snapX: CGFloat?
 
     @Environment(EditorViewModel.self) private var editor
-    @State private var drag: KFDrag?
+    @State private var drag: KeyframeDrag?
     @State private var snapState = SnapEngine.SnapState()
-
-    private struct KFDrag {
-        let originalFrame: Int
-        var currentFrame: Int
-    }
 
     private var span: Int { max(1, clip.endFrame - clip.startFrame) }
 
@@ -114,16 +120,19 @@ struct KeyframesLaneRow: View {
                 }
 
                 // Per-kf invisible hit areas for right-click context menus.
-                ForEach(frames, id: \.self) { kf in
+                // Identified by position: a drag moves the frame, and replacing the pressed area would end that drag.
+                ForEach(Array(frames.enumerated()), id: \.offset) { _, kf in
                     let x = KeyframesMetrics.xForFrame(kf, clipStart: clip.startFrame, span: span, width: proxy.size.width)
                     AppTheme.Background.clearColor
                         .frame(
                             width: AppTheme.Timeline.keyframeHitTolerance * 2,
                             height: AppTheme.Timeline.keyframeRowHeight
                         )
-                        .position(x: x, y: AppTheme.Timeline.keyframeRowHeight / 2)
+                        .contentShape(Rectangle())
                         .reviewAcceptanceProbe("editing.keyframe." + target.identifier + "." + String(kf))
                         .contextMenu { contextMenu(for: kf) }
+                        // Last, because a positioned view fills the whole lane.
+                        .position(x: x, y: AppTheme.Timeline.keyframeRowHeight / 2)
                 }
             }
             .contentShape(Rectangle())
@@ -144,9 +153,15 @@ struct KeyframesLaneRow: View {
     private func dragGesture(width: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
+                if let left = drag,
+                   !left.belongs(to: value.startLocation, frames: editor.clipFor(id: clip.id).map(target.frames(in:)) ?? []) {
+                    if left.currentFrame != left.originalFrame { editor.revertClipProperty(clipId: clip.id) }
+                    drag = nil
+                    snapState = SnapEngine.SnapState()
+                }
                 if drag == nil {
                     if let hit = nearestKf(at: value.startLocation.x, width: width) {
-                        drag = KFDrag(originalFrame: hit, currentFrame: hit)
+                        drag = KeyframeDrag(start: value.startLocation, originalFrame: hit, currentFrame: hit)
                         return
                     }
                     // Empty-area click: scrub.

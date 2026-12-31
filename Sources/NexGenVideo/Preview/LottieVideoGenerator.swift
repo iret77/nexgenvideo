@@ -77,7 +77,7 @@ enum LottieVideoGenerator {
     @MainActor
     static func lottieVideo(for url: URL, mediaRef: String, size: CGSize) async throws -> URL {
         let target = clampedForEncoder(size)
-        let filename = "\(mediaRef)_\(Int(target.width))x\(Int(target.height)).mov"
+        let filename = "\(mediaRef)_\(Int(target.width))x\(Int(target.height))_pm.mov"
         let outputURL = cacheDirectory.appendingPathComponent(filename)
         if FileManager.default.fileExists(atPath: outputURL.path) { return outputURL }
 
@@ -255,6 +255,9 @@ enum LottieVideoGenerator {
             bytesPerRow: CVPixelBufferGetBytesPerRow(buffer)
         ) else { throw LottieVideoError.pixelBufferCreationFailed }
         CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, colorSpace, .shouldPropagate)
+        // Undeclared ProRes alpha counts as straight and would be multiplied into the color a second time.
+        CVBufferSetAttachment(buffer, kCVImageBufferAlphaChannelModeKey,
+                              kCVImageBufferAlphaChannelMode_PremultipliedAlpha, .shouldPropagate)
 
         render(view: view, frame: frame, into: context, target: target)
     }

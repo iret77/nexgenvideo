@@ -57,7 +57,7 @@ enum ProductionChronologyOwnerAcceptance {
                     && driver.text("pipeline.overview.dock.status", in: window) == "Incomplete"
                     && WorkspaceUIAcceptance.probeFrame(identifier: "pipeline.overview.approve.treatment", in: window) == nil
             }
-            try await driver.click("pipeline.overview.dock.diagnostics", in: window)
+            try await press("pipeline.overview.dock.diagnostics", in: window, driver: driver)
             func diagnosticWindow() -> NSWindow? {
                 NSApp.windows.first {
                     $0.isVisible && driver.text("pipeline.overview.dock.diagnostic-text", in: $0)?.contains(failure) == true
@@ -87,7 +87,7 @@ enum ProductionChronologyOwnerAcceptance {
             try await driver.wait("repaired Treatment can be approved") { driver.state("pipeline.overview.approve.treatment", in: window) == true }
             let beforeApproval = Set(editor.agentService.messages.map(\.id))
             let lineage = try FileDigest.sha256(of: root.appendingPathComponent(PipelineLayout.lineageFile))
-            try await driver.click("pipeline.overview.approve.treatment", in: window)
+            try await press("pipeline.overview.approve.treatment", in: window, driver: driver)
             try await driver.wait("repaired Treatment actually approved") {
                 editor.projectState?.phases.first(where: { $0.phase == "treatment" })?.approved == true
                     && editor.projectState?.nextPhaseName == "script"
@@ -137,7 +137,7 @@ enum ProductionChronologyOwnerAcceptance {
         let approvedBefore = try await Task.detached { try YAMLArtifactStore(dataRoot: root).load(Gates.self, at: PipelineLayout.gatesFile) }.value.get("treatment").approved
         guard approvedBefore else { throw GateBlocked("Treatment was not canonically approved before Needs revision.") }
         try before.write(to: driver.output.appendingPathComponent("needs-revision-before-gates.yaml"))
-        try await confirmRevision("Needs revision", context: context, driver: driver)
+        try await confirmRevision("Needs revision", phase: "treatment", context: context, driver: driver)
         try await driver.wait("native Needs revision is reflected in the selected phase") {
             guard let phase = editor.projectState?.phases.first(where: { $0.phase == "treatment" }) else { return false }
             return !phase.approved && phase.state == "needs_revision" && editor.projectState?.nextPhaseName == "treatment"
@@ -162,21 +162,21 @@ enum ProductionChronologyOwnerAcceptance {
                                         driver: ProductionVisualSourcesDriver) async throws {
         let editor = context.editor
         try await ProductionV2PlanningAcceptance.selectPhase("treatment", context: context, driver: driver)
-        try await confirmRevision("Rewind to Treatment", context: context, driver: driver)
+        try await confirmRevision("Rewind to Treatment", phase: "treatment", context: context, driver: driver)
         try await driver.wait("explicit rewind persisted") {
             editor.projectState?.nextPhaseName == "treatment" && editor.projectState?.phases.first(where: { $0.phase == "treatment" })?.approved == false
         }
         try await ProductionV2PlanningAcceptance.selectPhase("treatment", context: context, driver: driver)
     }
 
-    private static func confirmRevision(_ action: String, context: ProductionPlanningAcceptanceFixture.Context,
-                                        driver: ProductionVisualSourcesDriver) async throws {
+    static func confirmRevision(_ action: String, phase: String, context: ProductionPlanningAcceptanceFixture.Context,
+                                driver: ProductionVisualSourcesDriver) async throws {
         let editor = context.editor, window = driver.window
-        try await driver.wait("approved Treatment ready to revise") {
-            !editor.agentService.isStreaming && editor.shownProductionPhase == "treatment"
+        try await driver.wait("approved " + phase + " ready to revise") {
+            !editor.agentService.isStreaming && editor.shownProductionPhase == phase
                 && driver.state("pipeline.overview.dock.revise", in: window) == true
         }
-        try await driver.click("pipeline.overview.dock.revise", in: window)
+        try await press("pipeline.overview.dock.revise", in: window, driver: driver)
         var observedDialog: NSWindow?
         var observedFrame: NSRect?
         var stableSince = 0.0
@@ -202,10 +202,22 @@ enum ProductionChronologyOwnerAcceptance {
             }
             return now - stableSince >= 0.25
         }
-        guard let dialog = observedDialog else { throw GateBlocked("The Treatment revision confirmation disappeared.") }
+        guard let dialog = observedDialog else { throw GateBlocked("The revision confirmation of " + phase + " disappeared.") }
         try driver.capture("revision-confirmation", target: dialog)
         try AppNativeMenuAcceptance.accessibilityClick(action, in: dialog, driver: driver)
         try await driver.wait("revision confirmation closed") { !dialog.isVisible && window.isKeyWindow }
+    }
+
+    /// The dock checks its phase again after a write or a finished turn and locks its buttons meanwhile. A click refused
+    /// as disabled sent no input, so it is tried again until the limit.
+    private static func press(_ id: String, in window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        let deadline = ProcessInfo.processInfo.systemUptime + 30 * NativeAcceptancePatience.factor
+        while true {
+            try await driver.wait("unlocked " + id, seconds: 30) { driver.state(id, in: window) == true }
+            do { return try await driver.click(id, in: window) }
+            catch let error as GateBlocked where error == GateBlocked("Control is disabled: " + id)
+                && ProcessInfo.processInfo.systemUptime < deadline { continue }
+        }
     }
 
     private static func revise(_ text: String, context: ProductionPlanningAcceptanceFixture.Context,
@@ -216,7 +228,7 @@ enum ProductionChronologyOwnerAcceptance {
         try await driver.wait("ready to request Treatment changes") {
             driver.state("production.changes", in: window) == true && context.editor.shownProductionPhase == "treatment"
         }
-        try await driver.click("production.changes", in: window)
+        try await press("production.changes", in: window, driver: driver)
         try await driver.fill("production.note.field", value: text, in: window)
         try await driver.click("production.note.send", in: window)
         try await driver.wait("actual agent Treatment write", seconds: 30) {
@@ -282,7 +294,8 @@ enum ProductionChronologyOwnerAcceptance {
                 "downstreamConsequence": "Script and all later approvals must remain pending until the state sequence is confirmed.",
                 "affectedBeatIDs": ["beat-red", "beat-blue"], "checks": StoryCausalityDraftV1.ReviewQuestion.allCases.map {
                     ["question": $0.rawValue, "verdict": "satisfied", "explanation": "Both explicit wall changes and their stable identities remain in the draft."] }]]
-        let args: [String: Any] = ["origin": "agent_revision", "summary_oneline": "The wall changes from dark through red to blue.",
+        // The change lint refuses the agent's own unordered reuse of the wall, so that draft is the director's revision.
+        let args: [String: Any] = ["origin": defect == .unknownOrder ? "user_revision" : "agent_revision", "summary_oneline": "The wall changes from dark through red to blue.",
             "body_markdown": body.joined(separator: "\n\n"), "causality_plan": proposal]
         return String(decoding: try JSONSerialization.data(withJSONObject: args, options: [.sortedKeys]), as: UTF8.self)
     }

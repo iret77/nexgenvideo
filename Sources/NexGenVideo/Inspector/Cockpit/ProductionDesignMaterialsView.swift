@@ -20,7 +20,7 @@ struct ProductionDesignMaterialsView: View {
     }
 
     var body: some View {
-        ScrollView {
+        SteadyWidthScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
                 if loading { ProgressView().controlSize(.small) }
                 if let failure {
@@ -186,11 +186,11 @@ struct ProductionDesignSummaryView: View {
                     .help("No reference images in the design yet.")
                     .reviewAcceptanceProbe("production-design.references.empty")
             } else {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.md, alignment: .top), count: columns),
-                          alignment: .leading, spacing: AppTheme.Spacing.md) {
+                PictureGrid(columns: columns, spacing: AppTheme.Spacing.md) {
                     ForEach(images) { image in
                         ProductionImageThumbnail(image: image, images: images, backLabel: "Production Design",
-                                                 probe: "production-design.image." + image.id, fitsColumn: true, showsLabel: false)
+                                                 probe: "production-design.image." + image.id, fitsColumn: true, showsLabel: false,
+                                                 loadsInView: true)
                     }
                 }
             }

@@ -68,7 +68,7 @@ struct PluginPickerView: View {
             }
             .frame(maxWidth: .infinity)
         } else {
-            ScrollView {
+            SteadyWidthScrollView {
                 LazyVGrid(columns: gridColumns(count: rows.count),
                           alignment: .leading, spacing: AppTheme.Spacing.md) {
                     ForEach(rows) { row in packCard(row) }

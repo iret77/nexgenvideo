@@ -34,6 +34,7 @@ enum MediaOrganizationAcceptance {
         func media() async throws {
             try await driver.click("editor.workspace.media", in: window, enabled: false)
             try await driver.wait("organization media workspace") { editor.workspaceFocus == .media }
+            try await driver.menu("media.menu.View", title: MediaBrowserViewMode.folder.title, in: window)
             try await driver.click("media.breadcrumb.__root__", in: window)
         }
         @discardableResult func propose(revision: Bool = false) async throws -> Bool {

@@ -148,6 +148,8 @@ enum MediaLibraryAcceptance {
             try await driver.wait("native used asset removal") { !editor.mediaAssets.contains(where: { $0.id == video.id }) && editor.timeline.tracks.flatMap(\.clips).isEmpty }
             let usedRemoved = !editor.mediaAssets.contains(where: { $0.id == video.id }) && editor.timeline.tracks.flatMap(\.clips).isEmpty
             let usedRestored = try await undo("native used asset deletion undo") { editor.timeline == inserted && editor.mediaAssets.contains(where: { $0.id == video.id }) }
+            // Only the Folders view shows the folder path.
+            try await mode(.folder)
             try await driver.click("media.breadcrumb.__root__", in: window)
             let archive = try await createFolder("Archive", parent: nil)
             try await driver.contextMenu("media.folder-tile." + archive, path: ["Open"], in: window)
@@ -157,8 +159,9 @@ enum MediaLibraryAcceptance {
             try await driver.contextMenu("media.asset." + video.id, path: ["Move to Folder", "Selected"], in: window)
             try await driver.wait("native asset move") { editor.mediaAssets.first(where: { $0.id == video.id })?.folderId == nested }
             let movedIntoNested = editor.mediaAssets.first(where: { $0.id == video.id })?.folderId == nested && editor.folder(id: nested)?.parentFolderId == archive
-            try await driver.click("media.breadcrumb.__root__", in: window)
             try await mode(.folder)
+            try await driver.click("media.breadcrumb.__root__", in: window)
+            try await driver.wait("native library root") { editor.mediaBrowserState(for: .media).currentFolderId == nil }
             let organized = editor.mediaManifest
             try driver.capture("nested-folders", target: window)
             try await driver.contextMenu("media.folder-tile." + archive, path: ["Delete"], in: window)

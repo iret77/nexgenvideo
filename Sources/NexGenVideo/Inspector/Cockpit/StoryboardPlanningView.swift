@@ -289,7 +289,7 @@ struct StoryboardPlanningView: View {
         return VStack(spacing: AppTheme.Spacing.none) {
             if let song, !lanesScroll { songLanes(song) }
             ScrollViewReader { proxy in
-                ScrollView {
+                SteadyWidthScrollView {
                     VStack(spacing: AppTheme.Spacing.none) {
                         if let song, lanesScroll { songLanes(song) }
                         VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {

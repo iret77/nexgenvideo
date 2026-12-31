@@ -4,23 +4,25 @@ import NexGenEngine
 @MainActor
 enum ProductionV2PlanningAcceptance {
     static func run(context: ProductionPlanningAcceptanceFixture.Context, sourceVideo: URL,
-                    driver: ProductionVisualSourcesDriver, generatedFirstShot: Bool,
+                    driver: ProductionVisualSourcesDriver, generatedFirstShot: Bool, placesOnFirstShot: Bool = false,
                     sketchGeneration: ProductionV2GenerationAcceptance? = nil,
                     continuity: ([ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1] = ProductionPlanningAcceptanceFixture.emptyContinuity,
                     beforeShotPlanningApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context, ProductionVisualSourcesDriver) async throws -> Void)? = nil) async throws -> ShotPlanningDraftV1 {
         let visual = try await runStoryboard(context: context, sourceVideo: sourceVideo, driver: driver,
             generatesFirstShotSketches: sketchGeneration != nil)
         return try await runShotPlanning(context: context, visual: visual, sourceVideo: sourceVideo, driver: driver,
-            generatedFirstShot: generatedFirstShot, continuity: continuity, beforeShotPlanningApproval: beforeShotPlanningApproval)
+            generatedFirstShot: generatedFirstShot, placesOnFirstShot: placesOnFirstShot, continuity: continuity,
+            beforeShotPlanningApproval: beforeShotPlanningApproval)
     }
 
     /// Shot Planning on the approved Storyboard: the draft as data, then native source choice, ranges, Undo and approval.
     static func runShotPlanning(context: ProductionPlanningAcceptanceFixture.Context, visual: StoryboardBundleSnapshot, sourceVideo: URL,
-                                driver: ProductionVisualSourcesDriver, generatedFirstShot: Bool,
+                                driver: ProductionVisualSourcesDriver, generatedFirstShot: Bool, placesOnFirstShot: Bool = false,
                                 continuity: ([ShotPlanningDraftV1.ShotIntent]) -> [ContinuityRowV1],
                                 beforeShotPlanningApproval: (@MainActor (ProductionPlanningAcceptanceFixture.Context, ProductionVisualSourcesDriver) async throws -> Void)? = nil) async throws -> ShotPlanningDraftV1 {
         let editor = context.editor, window = driver.window, root = context.dataRoot
-        let draft = try await OwnerFlowData.writeShotPlanning(in: context, lookOnFirstShot: generatedFirstShot, continuity: continuity)
+        let draft = try await OwnerFlowData.writeShotPlanning(in: context, lookOnFirstShot: generatedFirstShot,
+            placesOnFirstShot: placesOnFirstShot, continuity: continuity)
         try await driver.waitForPresentation(of: window, control: "pipeline.overview.select.shot_planning") {
             let readiness = editor.phaseApprovalReadiness
             let status = driver.text("pipeline.overview.select.shot_planning", in: window)

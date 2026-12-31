@@ -287,10 +287,8 @@ struct WhisperCppTranscriber: ContextualAudioTranscribing, AudioLyricsAligning {
         }
 
         if source.channelCount == 1, source.sampleRate == target, source.commonFormat == .pcmFormatFloat32 {
-            guard let buf = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(frames)) else {
-                throw TranscribeError.audioLoadFailed("could not allocate read buffer")
-            }
-            do { try file.read(into: buf) } catch {
+            let buf: AVAudioPCMBuffer
+            do { buf = try file.readToEnd() } catch {
                 throw TranscribeError.audioLoadFailed(error.localizedDescription)
             }
             guard let ch = buf.floatChannelData?[0] else { return [] }
@@ -301,10 +299,8 @@ struct WhisperCppTranscriber: ContextualAudioTranscribing, AudioLyricsAligning {
             throw TranscribeError.audioLoadFailed("no converter to 16 kHz mono")
         }
         converter.downmix = true
-        guard let readBuffer = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(frames)) else {
-            throw TranscribeError.audioLoadFailed("could not allocate read buffer")
-        }
-        do { try file.read(into: readBuffer) } catch {
+        let readBuffer: AVAudioPCMBuffer
+        do { readBuffer = try file.readToEnd() } catch {
             throw TranscribeError.audioLoadFailed("\(url.lastPathComponent) (\(error.localizedDescription))")
         }
         let ratio = target / source.sampleRate

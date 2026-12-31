@@ -360,9 +360,19 @@ enum PipelineProductionAssemblyWriter {
     }
 
     nonisolated static func verifyCurrent(dataRoot: URL) throws -> Verified {
+        guard let pass = PipelineEvidenceReadPass.current else { return try verifyAnew(dataRoot: dataRoot) }
+        let verified = try pass.once(.assembly, dataRoot: dataRoot) { try verifyAnew(dataRoot: dataRoot) }
+        // A pass can span an await, so the files it rests on are compared again on every use.
+        for reference in verified.references { _ = try ProjectLocalFile.requireHash(reference.sha256, at: reference.path, dataRoot: dataRoot) }
+        return verified
+    }
+
+    nonisolated private static func verifyAnew(dataRoot: URL) throws -> Verified {
         let checked = VerifiedReceipt()
         let proof = try ProductionPlanAssemblyV1.requireCurrent(projection: ProductionPlanningLineageV2.projection(dataRoot: dataRoot),
-            dataRoot: dataRoot, evidenceVerifier: { proof, root in checked.value = try verify(proof, root) })
+            dataRoot: dataRoot, evidenceVerifier: { proof, root in
+                checked.value = try PipelineContinuationChain.sharing { try verify(proof, root) }
+            })
         guard let receipt = checked.value?.receipt, let bytes = checked.value?.bytes else { throw changed() }
         let receiptReference = PlanningWriterIO.reference(receiptPath, id: "host-assembly", role: "host.production-assembly", bytes: bytes)
         // The core check does not cover the host receipt; bind it to the bytes the evidence check read.

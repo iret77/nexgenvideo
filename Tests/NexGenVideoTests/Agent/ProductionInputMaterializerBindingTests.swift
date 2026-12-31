@@ -114,6 +114,18 @@ struct ProductionInputMaterializerBindingTests {
         }
     }
 
+    @Test("A last frame recorded from the project folder is the prepared pipeline file, another file is not")
+    func recordedAndPreparedFramePathsNameOneFile() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let dataRoot = home.appendingPathComponent("pipeline"), renders = dataRoot.appendingPathComponent("renders")
+        try FileManager.default.createDirectory(at: renders, withIntermediateDirectories: true)
+        for name in ["last.png", "other.png"] { try Data("same-bytes".utf8).write(to: renders.appendingPathComponent(name)) }
+        #expect(PipelineProductionInputMaterializer.isSameFile("pipeline/renders/last.png", "renders/last.png", dataRoot: dataRoot))
+        #expect(!PipelineProductionInputMaterializer.isSameFile("pipeline/renders/other.png", "renders/last.png", dataRoot: dataRoot))
+        #expect(!PipelineProductionInputMaterializer.isSameFile("pipeline/renders/missing.png", "renders/last.png", dataRoot: dataRoot))
+    }
+
     private func reference(_ path: String, _ character: Swift.Character) -> CanonicalArtifactReferenceV1 {
         .init(id: "fixture-reference", role: "verified-output", path: path, sha256: String(repeating: String(character), count: 64))
     }

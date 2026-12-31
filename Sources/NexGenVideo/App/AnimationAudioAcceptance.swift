@@ -60,7 +60,9 @@ enum AnimationAudioAcceptance {
         var closed = false
         defer { if !closed { document.close() } }
         func seek(_ frame: Int) async throws {
-            try await driver.click("editing.keyframe-ruler", in: window, fraction: .init(x: Double(frame) / 120, y: 0.5))
+            // The ruler is a drag surface, not a control: press and release at one point.
+            let point = NSPoint(x: Double(frame) / 120, y: 0.5)
+            try await driver.drag("editing.keyframe-ruler", from: point, to: point, in: window)
             try await driver.wait("native keyframe seek \(frame)") { editor.activeFrame == frame }
         }
         var undoRestored: [String: Bool] = [:]
@@ -83,6 +85,7 @@ enum AnimationAudioAcceptance {
         do {
             try await driver.click("editor.workspace.edit", in: window, enabled: false)
             try await driver.wait("editing workspace") { editor.workspaceFocus == .edit }
+            try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
             try await inspect(visual, tab: "Video")
             for (frame, value) in [(30, "25"), (90, "75")] {
                 try await seek(frame)
@@ -115,6 +118,8 @@ enum AnimationAudioAcceptance {
             let nextFrame = editor.activeFrame
             let beforeMove = editor.timeline
             try await driver.drag("editing.keyframe-lane.opacity", from: .init(x: 0.75, y: 0.5), to: .init(x: 0.5, y: 0.5), in: window)
+            try driver.record("opacity keyframes after the drag", fields: ["playhead": editor.activeFrame,
+                "frames": editor.clipFor(id: visual.id)?.keyframeFrames(for: .opacity) ?? []])
             try await driver.wait("native keyframe move") { editor.clipFor(id: visual.id)?.keyframeFrames(for: .opacity) == [30, 60] }
             let movedFrames = editor.clipFor(id: visual.id)?.keyframeFrames(for: .opacity) ?? []
             try await undo(beforeMove, "native keyframe move undo")
@@ -156,6 +161,7 @@ enum AnimationAudioAcceptance {
             let effectNextFrame = editor.activeFrame
             let beforeEffectMove = editor.timeline
             try await driver.drag("editing.keyframe-lane.effect.color.exposure.ev", from: .init(x: 0.75, y: 0.5), to: .init(x: 0.5, y: 0.5), in: window)
+            try driver.record("effect keyframes after the drag", fields: ["playhead": editor.activeFrame, "frames": exposureFrames()])
             try await driver.wait("native effect keyframe move") { exposureFrames() == [30, 60] }
             let effectMovedFrames = exposureFrames()
             try await undo(beforeEffectMove, "native effect move undo")

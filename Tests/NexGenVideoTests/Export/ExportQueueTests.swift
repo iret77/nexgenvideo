@@ -842,6 +842,51 @@ struct ExportQueueTests {
         } == true)
     }
 
+    @Test("interchange with project media accepts a file name that contains a dot", arguments: [ExportFormat.xml, .fcpxml])
+    func interchangeAcceptsDottedFileName(format: ExportFormat) async throws {
+        let fixture = try await makeDeliveryFixture(
+            name: "DottedInterchange",
+            durationFrames: 30,
+            projectMedia: true
+        )
+        defer { fixture.remove() }
+        let queue = ExportQueue()
+        let output = fixture.root.appendingPathComponent("timeline-1.10.\(format.fileExtension)")
+        let job = try await queue.enqueueInterchange(
+            editor: fixture.editor,
+            format: format,
+            outputURL: output,
+            projectName: "Dotted"
+        )
+        _ = await queue.waitForCompletion(jobID: job.id)
+
+        #expect(job.status == .completed)
+        #expect(FileManager.default.fileExists(atPath: output.path))
+        #expect(FileManager.default.fileExists(
+            atPath: fixture.root.appendingPathComponent("timeline-1.10 Media").path
+        ))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path)
+            .allSatisfy { !$0.contains(".partial") })
+    }
+
+    @Test("a partial export name depends only on the destination path")
+    func partialNameIsStable() {
+        let id = "11111111-2222-3333-4444-555555555555"
+        let folder = URL(fileURLWithPath: "/tmp/exports", isDirectory: true)
+        func name(_ url: URL) -> String {
+            ExportQueue.DestinationBinding.makeTemporaryURL(url: url, jobID: id).lastPathComponent
+        }
+        let media = [
+            folder.appendingPathComponent("cut 1.10 Media", isDirectory: true),
+            folder.appendingPathComponent("cut 1.10 Media", isDirectory: false),
+            URL(fileURLWithPath: "/tmp/exports/cut 1.10 Media"),
+        ]
+        for url in media { #expect(name(url) == ".cut 1.10 Media.\(id).partial") }
+        #expect(name(folder.appendingPathComponent("film.mp4")) == ".film.\(id).partial.mp4")
+        #expect(name(folder.appendingPathComponent("cut 1.10.fcpxml")) == ".cut 1.10.\(id).partial.fcpxml")
+        #expect(name(folder.appendingPathComponent("film Media")) == ".film Media.\(id).partial")
+    }
+
     @Test("interchange preserves unsaved working-copy media after its source is released")
     func interchangeOutlivesUnsavedWorkingCopyMedia() async throws {
         for format in [ExportFormat.xml, .fcpxml] {

@@ -128,8 +128,14 @@ extension EditorViewModel {
             editor.restoreRelink(id: id, binding: previous)
         }
         undoManager?.setActionName("Relink Media")
+        // The last timeline build judged the previous file, and it is not repeated while a source is previewed.
+        offlineMediaRefs.remove(id)
+        unprocessableMediaRefs.remove(id)
         refreshMissingMediaCache()
         notifyTimelineChanged()
+        if case .mediaAsset(let previewed, _, _) = activePreviewTab, previewed == id {
+            videoEngine?.activateTab(activePreviewTab)
+        }
         let root = workingRoot
         let key = openWorkingCopyKey
         let generation = openWorkingCopyGeneration

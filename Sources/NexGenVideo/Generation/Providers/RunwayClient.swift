@@ -100,18 +100,14 @@ actor RunwayClient {
     /// POST /v1/video_to_video — the Aleph restyle pass (#223). `videoUri` is the source clip; the
     /// model re-renders it under `promptText`. Same task+poll flow as every other Runway call.
     ///
-    /// Body shape verified LIVE against the API: a probe with an unreachable `videoUri` is rejected
-    /// only on that field (`path: ["videoUri"]`), i.e. model / promptText / ratio all validate — for
-    /// `aleph2` and its sunset predecessor alike.
-    func createVideoToVideo(
-        model: String, videoUri: String, promptText: String, ratio: String
-    ) async throws -> String {
-        try await createTask(path: "video_to_video", body: [
-            "model": model,
-            "videoUri": videoUri,
-            "promptText": promptText,
-            "ratio": ratio,
-        ])
+    /// The output keeps the source's resolution and format; the API's `ratio` is deprecated and never sent.
+    func createVideoToVideo(model: String, videoUri: String, promptText: String) async throws -> String {
+        try await createTask(path: "video_to_video",
+                             body: Self.videoToVideoBody(model: model, videoUri: videoUri, promptText: promptText))
+    }
+
+    static func videoToVideoBody(model: String, videoUri: String, promptText: String) -> [String: Any] {
+        ["model": model, "videoUri": videoUri, "promptText": promptText]
     }
 
     func createVideoExtension(model: String, params: VideoGenerationParams) async throws -> String {

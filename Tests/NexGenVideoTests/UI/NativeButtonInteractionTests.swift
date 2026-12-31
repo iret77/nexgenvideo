@@ -683,6 +683,38 @@ struct NativeButtonInteractionTests {
         #expect(outcome.1.clean)
     }
 
+    /// The Media workspace keeps its folder list beside the viewer; a list's column has no children of its own.
+    @Test func theFolderListKeepsTheRestOfTheWindowReadable() async throws {
+        let fixture = Fixture()
+        defer { fixture.close() }
+        let editor = EditorViewModel()
+        _ = editor.createFolder(name: "Plates")
+        fixture.window.contentView = NSHostingView(rootView: HStack {
+            MediaFolderTreeView().environment(editor)
+            Button("Undo") {}.buttonStyle(.capsule())
+            ImageViewerButton(control: .fit) {}
+        })
+        fixture.window.contentView?.layoutSubtreeIfNeeded()
+        let outcome = try await NativeAXPeer.withSession { session in
+            let value = try await fixture.ready(using: session)
+            try #require(value.complete, "\(value.failure ?? "")")
+            #expect(value.nodes.contains { $0.role == kAXOutlineRole || $0.role == kAXTableRole })
+            #expect(value.nodes.contains { $0.role == kAXButtonRole && ($0.label ?? $0.title) == ImageViewerControl.fit.title })
+        }
+        #expect(outcome.1.clean)
+    }
+
+    @Test func onlyAnExplicitAnswerProvesThatAnElementHasNoChildren() {
+        let unsupported = AXError.attributeUnsupported.rawValue, noValue = AXError.noValue.rawValue
+        #expect(Query.childless(role: kAXColumnRole, status: noValue))
+        #expect(Query.childless(role: kAXButtonRole, status: noValue))
+        #expect(Query.childless(role: kAXGroupRole, status: unsupported))
+        #expect(!Query.childless(role: kAXGroupRole, status: noValue))
+        #expect(!Query.childless(role: kAXColumnRole, status: AXError.cannotComplete.rawValue))
+        #expect(!Query.childless(role: kAXButtonRole, status: nil))
+        #expect(!Query.childless(role: nil, status: unsupported))
+    }
+
     @Test func malformedOrAmbiguousWindowAttributeListsAreRejected() {
         let valid = [kAXRoleAttribute, kAXChildrenAttribute]
         #expect(Query.validatedWindowAttributes(valid) == valid)
@@ -1142,6 +1174,14 @@ struct NativePointerInteractionTests {
         #expect(fixture.capture.count("Undo") == 1)
         try fixture.driver.capture("native-adjacent-buttons", target: fixture.window)
         try fixture.record("callbacks", ["callbacks": fixture.capture.callbacks])
+    }
+
+    @Test func aRefusalNamesOnlyTheCoveringForeignApp() {
+        let foreign = getpid() + 1
+        #expect(NativeAcceptancePointer.foreignCover(["ownerPID": foreign, "bundleID": "com.example.cover"]) == " Covered by com.example.cover.")
+        #expect(NativeAcceptancePointer.foreignCover(["ownerPID": foreign, "bundleID": ""]) == " Covered by process \(foreign).")
+        #expect(NativeAcceptancePointer.foreignCover(["ownerPID": getpid(), "bundleID": "com.example.cover"]).isEmpty)
+        #expect(NativeAcceptancePointer.foreignCover(NativeAcceptancePointer.windowObservation(-1, windows: [])).isEmpty)
     }
 
     @Test func unselectedAndDisabledTargetsKeepDifferentMeaning() async throws {
@@ -3755,6 +3795,114 @@ struct GenerationReviewCatalogTests {
         #expect(shown.error?.contains("no longer available") == true, "\(shown.error ?? "no message")")
     }
 
+    @Test func contentGivesUpHeightBeforeTheActions() {
+        #expect(GenerationPanelLayout.heights(ideal: [12, 200, 30], maxHeight: 400, spacing: 8) == [12, 200, 30])
+        #expect(GenerationPanelLayout.heights(ideal: [12, 900, 30], maxHeight: 400, spacing: 8) == [12, 342, 30])
+        #expect(GenerationPanelLayout.heights(ideal: [12, 900], maxHeight: 400, spacing: 8) == [12, 380])
+        #expect(GenerationPanelLayout.heights(ideal: [12, 900, 30], maxHeight: 20, spacing: 8) == [12, 0, 30])
+    }
+
+    // The composed prompt adds about 300 characters, and the model accepts 1000 in all.
+    private nonisolated static let sentencesWithinTheLimit = 14
+    private static func sourceIntent(sentences: Int) -> String {
+        Array(repeating: "Preserve the source composition and motion.", count: sentences).joined(separator: " ")
+    }
+
+    @Test func aSourceVideoPromptOverTheModelsLimitSaysHowMuchToCut() async throws {
+        func compose(_ sentences: Int) async throws -> String {
+            try await PromptComposer.compose(intent: Self.sourceIntent(sentences: sentences), modality: .video,
+                modelId: "runway/aleph2", projectDir: nil, preserveComposition: true).text
+        }
+        #expect(try await compose(Self.sentencesWithinTheLimit).count <= 1000)
+        do {
+            _ = try await compose(20)
+            Issue.record("A prompt over the limit was composed.")
+        } catch let error as PromptComposer.ComposeError {
+            guard case .tooLong(let count, let cap, _) = error else { throw error }
+            #expect(cap == 1000 && count > cap)
+            let message = try #require(error.errorDescription)
+            #expect(message.contains("by about \(count - cap) characters") && !message.contains("runway/"), "\(message)")
+        }
+    }
+
+    /// The media column of a 960 × 640 project window, the smallest one.
+    @Test(arguments: [1, sentencesWithinTheLimit])
+    func aSourceVideoReviewStaysInsideTheSmallestMediaColumn(sentences: Int) async throws {
+        let events = try #require(ProcessInfo.processInfo.environment["NGV_APPKIT_TEST_EVENTS"])
+        let folder = URL(fileURLWithPath: events).deletingLastPathComponent()
+            .appendingPathComponent("generation-column-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        let defaultsName = "GenerationReviewCatalogTests." + UUID().uuidString
+        let defaults = try #require(UserDefaults(suiteName: defaultsName))
+        defer { defaults.removePersistentDomain(forName: defaultsName) }
+        let sourceOnly = "runway/aleph2"
+        let models = RunwayModelRegistry.discoveredEntries(availableModelIds: ["aleph2"])
+        let catalog = ModelCatalog()
+        catalog.load(entries: ModelCatalog.launchEntries)
+        catalog.applyDiscovered(models, for: .runway)
+        catalog.setProviderDiscoveryState(.ready(modelCount: models.count), for: .runway)
+        let services = GenerationPanelServices(catalog: catalog, preferences: ModelPreferences(defaults: defaults),
+            activation: { .init(active: [.init(provider: .fal, transport: .api), .init(provider: .runway, transport: .api)]) },
+            quoteLoader: { _, _ in GenerationPackageFixture.money() })
+
+        let video = try await ProductionPlanningAcceptanceFixture.makeSourceVideo()
+        defer { try? FileManager.default.removeItem(at: video) }
+        let source = MediaAsset(url: video, type: .video, name: "Source", duration: 8)
+        await source.loadMetadata()
+        let editor = EditorViewModel(agentService: AgentService(refreshBackendStatusOnInit: false))
+        editor.mediaAssets = [source]
+        editor.setWorkspaceFocus(.media)
+        var stored = GenerationInput(prompt: Self.sourceIntent(sentences: sentences), model: sourceOnly, duration: 0, aspectRatio: "16:9")
+        stored.sourceVideoAssetId = source.id
+        editor.seedGenerationPanel(asset: source, stored: stored)
+
+        let application = try await NativePointerApplicationLease.acquire()
+        defer { application.close() }
+        let column = NSSize(width: 396, height: 536)
+        let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: 100, y: 100), size: column),
+            styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        window.contentView = NSHostingView(rootView: MediaTab(workspace: .media, generationServices: services)
+            .frame(width: column.width, height: column.height)
+            .environment(editor).environment(\.pipelineAcceptanceProbes, true))
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+
+        let driver = ProductionVisualSourcesDriver(window: window, output: folder, name: "generation-column")
+        try await driver.wait("source video request ready for review") {
+            NSApp.isActive && window.isKeyWindow && editor.pendingPanelSeed == nil
+                && driver.text("generation.media.slot.Source Video", in: window) == source.id
+                && driver.state("generation.media.review", in: window) == true
+        }
+        #expect(driver.shown("generation.media.panel", in: window))
+        #expect(driver.shown("generation.media.review", in: window))
+        try await driver.click("generation.media.review", in: window)
+        // The panel shows its error only for some seconds, so it is noted while the review is awaited.
+        var shownError: String?
+        do {
+            try await driver.wait("source video review") {
+                shownError = driver.text("generation.media.error", in: window) ?? shownError
+                return driver.state("generation.media.approve", in: window) == true
+            }
+        } catch {
+            Issue.record("The panel showed: \(shownError ?? "no error")")
+            throw error
+        }
+        func actionsShown() -> Bool {
+            ["panel", "approve", "discard"].allSatisfy { driver.shown("generation.media." + $0, in: window) }
+        }
+        try await driver.wait("the panel and its actions are inside the column", actionsShown)
+        for control in ["package.details", "slot.Source Video", "intent", "model", "package.details"] {
+            try await driver.reveal("generation.media." + control, in: window)
+            #expect(driver.shown("generation.media." + control, in: window), "\(control)")
+            #expect(actionsShown(), "\(control)")
+        }
+        try await driver.click("generation.media.package.details", in: window)
+        try await driver.reveal("generation.media.package.copy-package", in: window)
+        #expect(actionsShown())
+    }
+
     /// Presses Review Request and changes the catalog while the price is looked up.
     private func review(changing change: @escaping @MainActor (ModelCatalog) -> Void) async throws
         -> (approve: Bool, model: String?, error: String?) {
@@ -3792,8 +3940,11 @@ struct GenerationReviewCatalogTests {
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         defer { window.contentView = nil; window.close() }
-        window.contentView = NSHostingView(rootView: GenerationView(maxPanelHeight: 600, workspace: .media, services: services)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        // The Media panel's asset list claims all flexible height above the panel.
+        window.contentView = NSHostingView(rootView: VStack(spacing: 0) {
+            Color.clear.layoutPriority(1)
+            GenerationView(maxPanelHeight: 480, workspace: .media, services: services)
+        }
             .environment(editor).environment(\.pipelineAcceptanceProbes, true))
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -3808,6 +3959,12 @@ struct GenerationReviewCatalogTests {
         try await driver.wait("review or its reason") {
             changed && (driver.state("generation.media.approve", in: window) == true
                 || driver.text("generation.media.error", in: window) != nil)
+        }
+        if driver.state("generation.media.approve", in: window) == true {
+            try await driver.wait("the request to approve is readable") {
+                driver.shown("generation.media.package.details", in: window)
+                    && driver.shown("generation.media.approve", in: window)
+            }
         }
         return (driver.state("generation.media.approve", in: window) == true,
                 driver.text("generation.media.model", in: window), driver.text("generation.media.error", in: window))
@@ -3922,6 +4079,21 @@ extension NativeButtonInteractionTests {
             tolerating: [kAXTitleAttribute])
         #expect(untolerated.failure != nil && untolerated.values.isEmpty)
         #expect(untolerated.statuses[kAXValueAttribute] == AXError.cannotComplete.rawValue)
+    }
+
+    @Test func onlyATextAreaMayFailItsDescription() {
+        let failed = AXError.failure.rawValue
+        #expect(Query.descriptionFailure(role: kAXTextAreaRole, status: failed) == nil)
+        let strict: [String?] = [kAXButtonRole, kAXStaticTextRole, kAXTextFieldRole, nil]
+        for role in strict {
+            #expect(Query.descriptionFailure(role: role, status: failed) == "AX-read-AXDescription:-25200")
+            #expect(Query.descriptionFailure(role: role, status: AXError.noValue.rawValue) == nil)
+            #expect(Query.descriptionFailure(role: role, status: AXError.success.rawValue) == nil)
+        }
+        let area = node(role: kAXTextAreaRole, label: nil, failure: kAXDescriptionAttribute)
+        #expect(Query.buttons(snapshot([area, node()]), title: "Undo", inside: probe).count == 1)
+        let button = node(label: nil, failure: kAXDescriptionAttribute)
+        #expect(Query.buttons(snapshot([button, node()]), title: "Undo", inside: probe).isEmpty)
     }
 
     @Test func aHelpTagAtTheWindowFrameIsNeverTheTargetWindow() {

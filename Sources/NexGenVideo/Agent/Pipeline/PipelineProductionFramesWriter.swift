@@ -326,10 +326,13 @@ enum PipelineProductionFramesWriter {
 
     nonisolated static func requireEvidence(receipt: Receipt, usage: FrameReferenceUsageV1,
         projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> FrameEntry {
-        if let source = receipt.upscaleSource {
-            return try PipelineProductionFrameUpscale.requireEvidence(receipt: receipt, source: source, usage: usage,
-                projection: projection, dataRoot: dataRoot)
-        }
+        try PipelineProductionFrameUpscale.requireEvidence(.init(receipt: receipt, usage: usage), projection: projection, dataRoot: dataRoot)
+    }
+
+    /// The evidence of a frame made by the image model itself, not by an upscale.
+    nonisolated static func requireGeneratedEvidence(receipt: Receipt, usage: FrameReferenceUsageV1,
+        projection: ProductionPlanProjectionV1, dataRoot: URL) throws -> FrameEntry {
+        guard receipt.upscaleSource == nil else { throw changed() }
         let shotID = receipt.shotID, role = receipt.role, frame = receipt.frame
         guard let shot = projection.shots.first(where: { $0.id == shotID }),
               projection.requiredFrameRoles(for: shotID).contains(role) else { throw changed() }

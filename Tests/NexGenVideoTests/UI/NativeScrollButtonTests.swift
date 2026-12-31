@@ -1,5 +1,6 @@
 import AppKit
 import NexGenEngine
+import SwiftUI
 import Testing
 @testable import NexGenVideo
 
@@ -9,6 +10,7 @@ struct NativeScrollButtonTests {
         var role: NSAccessibility.Role
         var frame: NSRect
         var children: [Any] = []
+        var label: String?
 
         init(role: NSAccessibility.Role, frame: NSRect) {
             self.role = role
@@ -18,6 +20,32 @@ struct NativeScrollButtonTests {
         @objc func accessibilityRole() -> NSAccessibility.Role? { role }
         @objc func accessibilityFrame() -> NSRect { frame }
         @objc func accessibilityChildren() -> [Any]? { children }
+        @objc func accessibilityLabel() -> String? { label }
+    }
+
+    @Test func sheetButtonsAreNamedWithoutAFormalProtocol() {
+        let frame = NSRect(x: 10, y: 30, width: 24, height: 24)
+        let group = MethodBasedAXElement(role: .group, frame: frame)
+        let named = MethodBasedAXElement(role: .button, frame: frame)
+        let unnamed = MethodBasedAXElement(role: .button, frame: frame.offsetBy(dx: 30, dy: 0))
+        named.label = "Fit"
+        group.children = [named, unnamed]
+        let read = ProductionImageViewerAcceptance.buttonNames(in: [group]).sorted { $0.frame.minX < $1.frame.minX }
+        #expect(read.map(\.name) == ["Fit", ""])
+        #expect(read.map(\.frame) == [named.frame, unnamed.frame])
+    }
+
+    @Test func tabStepsThroughEveryPictureAndLeavesAtTheEnds() {
+        let order = ["a", "b", "c"]
+        #expect(PictureTabOrder.neighbor(of: "b", by: 1, in: order) == "c")
+        #expect(PictureTabOrder.neighbor(of: "b", by: -1, in: order) == "a")
+        #expect(PictureTabOrder.neighbor(of: "c", by: 1, in: order) == nil)
+        #expect(PictureTabOrder.neighbor(of: "a", by: -1, in: order) == nil)
+        #expect(PictureTabOrder.delta(key: .tab, modifiers: []) == 1)
+        #expect(PictureTabOrder.delta(key: .tab, modifiers: .shift) == -1)
+        #expect(PictureTabOrder.delta(key: KeyEquivalent("\u{19}"), modifiers: .shift) == -1)
+        #expect(PictureTabOrder.delta(key: .tab, modifiers: .control) == nil)
+        #expect(PictureTabOrder.delta(key: .return, modifiers: []) == nil)
     }
 
     @Test func scrollHitRequiresOneActualButtonAtThePointer() throws {

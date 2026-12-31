@@ -135,12 +135,12 @@ struct DemucsStemSeparator: AudioStemSeparating {
         guard frames > 0 else { return ([], []) }
         guard let target = AVAudioFormat(
             commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 2, interleaved: false),
-            let converter = AVAudioConverter(from: source, to: target),
-            let readBuffer = AVAudioPCMBuffer(pcmFormat: source, frameCapacity: AVAudioFrameCount(frames))
+            let converter = AVAudioConverter(from: source, to: target)
         else {
             throw SeparateError.audioLoadFailed("could not build 44.1 kHz stereo converter")
         }
-        do { try file.read(into: readBuffer) } catch {
+        let readBuffer: AVAudioPCMBuffer
+        do { readBuffer = try file.readToEnd() } catch {
             throw SeparateError.audioLoadFailed("\(url.lastPathComponent) (\(error.localizedDescription))")
         }
         let ratio = sampleRate / source.sampleRate

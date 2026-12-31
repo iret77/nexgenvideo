@@ -92,16 +92,17 @@ def timeout_for(case, section=None):
     if case == 'hoststates':
         return 1800
     # Native editing and export precede the rendered adjustment and undo comparisons.
-    if case == 'genericnle':
+    # The export formats pass through 21 file dialogs besides their exports.
+    if case in {'genericnle', 'exportformats'}:
         return 1200
-    if case in {'modelchoice', 'filmflow', 'analysis', 'ledger', 'captionrevision', 'exportformats', 'aienhanced', 'framecontinuation',
+    if case in {'modelchoice', 'filmflow', 'analysis', 'ledger', 'captionrevision', 'layeredtimeline', 'aienhanced', 'framecontinuation',
                 'nativeextension', 'animatedstill', 'frames', 'performance', 'performanceroles',
                 'storyboard'}:
         return 600
-    if case in {'embeddedtools', 'layeredtimeline', 'timelineediting', 'chronologynegative', 'sanitynegative', 'manualvideomodes',
+    if case in {'embeddedtools', 'mediabrowser', 'timelineediting', 'chronologynegative', 'sanitynegative', 'manualvideomodes',
                 'sourceoperations', 'appnle', 'animationaudio', 'manualgeneration', 'textcaptions'}:
         return 360
-    return 180 if case in {'mediabrowser', 'planning', 'medialibrary'} else 90
+    return 180 if case in {'planning', 'medialibrary'} else 90
 
 
 def evidence_progress(output):
@@ -208,9 +209,10 @@ def run_case(executable, output, case, scale, section=None):
                            'NGV_WORKSPACE_UI_CASE': case, 'NGV_INSPECTOR_UI_ACCEPTANCE': '1'}
             if section is not None:
                 environment['NGV_WORKSPACE_UI_SECTION'] = section
-            scenario = case if case in {'aienhanced', 'analysis', 'animatedstill', 'appnle', 'corefilmreview', 'filmreview',
-                                        'framecontinuation', 'frames', 'genericnle', 'hoststates', 'medialibrary',
-                                        'nativeextension', 'performance', 'performanceroles'} else None
+            scenario = case if case in {'aienhanced', 'analysis', 'animatedstill', 'appnle', 'captionrevision', 'corefilmreview',
+                                        'exportformats', 'filmreview', 'framecontinuation', 'frames', 'genericnle', 'hoststates',
+                                        'layeredtimeline', 'mediabrowser', 'medialibrary', 'nativeextension', 'performance',
+                                        'performanceroles'} else None
             if scenario and section is not None:
                 scenario = case + '.' + section
             with session(Path(executable).parents[2], environment, output, scenario, scale=round(scale * 100)) as client, log_path.open('w') as log:

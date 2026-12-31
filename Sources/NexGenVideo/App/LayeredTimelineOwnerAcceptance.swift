@@ -89,8 +89,9 @@ enum LayeredTimelineOwnerAcceptance {
                 try await revealTrack(titleTrack.id, editor: editor, window: window, driver: driver)
                 try await GenericNLEAcceptance.pointerOnClip(clip, editor: editor, window: window, driver: driver)
                 try await driver.wait("native title selection") { editor.selectedClipIds == [clip.id] && editor.activePreviewTab == .timeline }
-                try await driver.click("inspector.tab.Text", in: window, enabled: false)
-                try await driver.fill("text.content", value: text, in: window, requireFocusExit: true)
+                // A single title has one inspector page, so there is no tab to choose.
+                try await driver.wait("title inspector " + text) { driver.text("text.content", in: window) == "Text" }
+                try await TextCaptionAcceptance.fillTitle(text, in: window, driver: driver)
                 try await driver.fill("inspector.value.Text size", value: "144", in: window, requireFocusExit: true)
                 if editor.clipFor(id: clip.id)?.textStyle?.shadow.enabled == true { try await driver.click("text.toggle.Shadow", in: window) }
                 try await driver.fill("inspector.value.Position X", value: "8", in: window, requireFocusExit: true)
@@ -159,6 +160,7 @@ enum LayeredTimelineOwnerAcceptance {
                 throw failed("Save/Reopen lost the native track height, hidden/muted/sync-lock state or actual layered edits.")
             }
             try await NativeEditingOwnerAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
+            try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
             try await revealTrack(trackIDs[0], editor: editor, window: window, driver: driver)
             try driver.capture("reopened-flags-height", target: window)
             try await toggle("hidden", trackID: trackIDs[0], editor: editor, window: window, driver: driver)
@@ -201,6 +203,7 @@ enum LayeredTimelineOwnerAcceptance {
             try await layout(window, scale: scale, driver: driver)
             guard editor.timeline == final else { throw failed("The final saved layered movie changed on reopen.") }
             try await NativeEditingOwnerAcceptance.workspace(.edit, editor: editor, window: window, driver: driver)
+            try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
             try await revealTrack(trackIDs[0], editor: editor, window: window, driver: driver)
             try driver.capture("saved-final", target: window)
             return ["directory": name, "project": package.lastPathComponent, "movie": movie.lastPathComponent,
@@ -402,9 +405,8 @@ enum LayeredTimelineOwnerAcceptance {
         guard soundReader.status == .completed, let audioStart else { throw soundReader.error ?? failed("Actual audio did not finish decoding.") }
         try samples.write(to: directory.appendingPathComponent("decoded.f32"))
         let source = try AVAudioFile(forReading: sourceAudio)
-        guard source.processingFormat.channelCount == 1, source.processingFormat.sampleRate == 48000,
-              let original = AVAudioPCMBuffer(pcmFormat: source.processingFormat, frameCapacity: AVAudioFrameCount(source.length)) else { throw failed("The source PCM clock changed.") }
-        try source.read(into: original)
+        guard source.processingFormat.channelCount == 1, source.processingFormat.sampleRate == 48000 else { throw failed("The source PCM clock changed.") }
+        let original = try source.readToEnd()
         guard let originalSamples = original.floatChannelData?[0] else { throw failed("The original sound PCM is unreadable.") }
         try Data(bytes: originalSamples, count: Int(original.frameLength) * 4).write(to: directory.appendingPathComponent("source.f32"))
         return .init(duration: duration.seconds, frames: frames, audioStart: audioStart, audioSamples: samples.count / 4, sourceSamples: Int(original.frameLength))

@@ -10,28 +10,28 @@ struct FrameFindingsReviewView: View {
     private var reviewImages: [ProductionImage] {
         guard let home, let root = DataRootResolver.dataRoot(of: home) else { return [] }
         return items.map { .init(id: $0.id, home: home, root: root, path: $0.audit.renderPath,
-            title: "\($0.audit.shotId) · \($0.audit.role)", group: $0.audit.shotId, object: .shot($0.audit.shotId)) }
+            title: $0.title, group: $0.audit.shotId, object: .shot($0.audit.shotId)) }
     }
 
     private struct Item: Identifiable, Sendable {
         let audit: FrameAudit
         let snapshot: String
+        let title: String
         var id: String { audit.shotId + "/" + audit.role }
     }
 
     var body: some View {
-        ScrollView {
-          VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+        // The review page scrolls; a second scroll view here would cut the picture.
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
             if let failure { Text(failure).foregroundStyle(AppTheme.Text.secondaryColor) }
             if home == editor.workingRoot {
                 ForEach(items) { item in
-                    FrameFindingsCard(audit: item.audit, snapshot: item.snapshot, project: home, images: reviewImages)
+                    FrameFindingsCard(audit: item.audit, snapshot: item.snapshot, title: item.title, project: home, images: reviewImages)
                         .id(item.snapshot)
                 }
             }
         }
-        }
-        .frame(maxHeight: items.isEmpty && failure == nil ? AppTheme.Spacing.none : AppTheme.ComponentSize.productionStyleReviewMaxHeight)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .interfaceFont(size: AppTheme.Typography.ui)
         .task(id: "\(editor.workingRoot?.path ?? ""):\(editor.engineStateRevision)") {
             let current = editor.workingRoot
@@ -40,12 +40,20 @@ struct FrameFindingsReviewView: View {
                     guard let current, let root = DataRootResolver.dataRoot(of: current),
                           FileManager.default.fileExists(atPath: root.appendingPathComponent(PipelineLayout.framesManifestFile).path) else { return [] }
                     let manifest = try loadFramesManifest(dataRoot: root)
+                    let numbered = (try? ProductionPlanningLineageV2.projection(dataRoot: root))?.shots.map(\.id) ?? []
                     return try manifest.shots.flatMap { shot in
                         try shot.frames.compactMap { frame in
                             guard let audit = try loadFrameAudit(dataRoot: root, shotId: shot.shotId, frame: frame),
                                   !FrameAuditAcceptanceStoreV1.unresolvedChecks(audit).isEmpty else { return nil }
                             if (try? FrameAuditAcceptanceStoreV1.requireResolved(audit: audit, dataRoot: root)) != nil { return nil }
-                            return Item(audit: audit, snapshot: try FrameAuditAcceptanceStoreV1.snapshot(audit: audit, dataRoot: root))
+                            let name = numbered.firstIndex(of: shot.shotId).map { "Shot \($0 + 1)" } ?? shot.shotId
+                            let role = switch audit.role {
+                            case "start": String(localized: "Start frame")
+                            case "end": String(localized: "End frame")
+                            default: audit.role
+                            }
+                            return Item(audit: audit, snapshot: try FrameAuditAcceptanceStoreV1.snapshot(audit: audit, dataRoot: root),
+                                title: "\(name) · \(role)")
                         }
                     }
                 }.value
@@ -63,6 +71,7 @@ private struct FrameFindingsCard: View {
     @Environment(EditorViewModel.self) private var editor
     let audit: FrameAudit
     let snapshot: String
+    let title: String
     let project: URL?
     let images: [ProductionImage]
     @State private var reason = ""
@@ -125,7 +134,7 @@ private struct FrameFindingsCard: View {
             }
             .padding(.top, AppTheme.Spacing.sm)
         } label: {
-            Text("Review deviations: \(audit.shotId) · \(audit.role)")
+            Text("Review deviations: \(title)")
         }
         .padding(AppTheme.Spacing.md)
         .task(id: refreshID) {

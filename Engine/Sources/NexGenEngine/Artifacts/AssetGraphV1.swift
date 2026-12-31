@@ -32,6 +32,8 @@ public enum CoreReferenceInputSlotIDV1 {
 public enum CoreAssetProvenanceKindIDV1 {
     public static let approvedFrame = "core.approved-frame"
     public static let renderFrame = "core.render-frame"
+    /// The part of a predecessor's video that its next shot extends, cut out as its own file.
+    static let selectedPredecessorRange = "core.selected-predecessor-range"
 }
 
 public enum AssetPhysicalModalityV1: String, Codable, CaseIterable, Sendable, Equatable {
@@ -668,6 +670,11 @@ public enum AssetGraphValidatorV1 {
                     proofPath: proofPath,
                     dataRoot: dataRoot
                 )
+            case CoreAssetProvenanceKindIDV1.selectedPredecessorRange:
+                try validatePreparedRange(for: asset, proofURL: proofURL, dataRoot: dataRoot)
+            case PlanningSpatialAssetV1.provenanceKindID:
+                // Its proof has several formats. The host matches it with the location or shot when it admits the asset to the plan.
+                break
             default:
                 throw AssetGraphValidationError.invalidProvenance(asset.id)
             }
@@ -714,6 +721,48 @@ public enum AssetGraphValidatorV1 {
         }
     }
 
+    /// The fields of the host's receipt for a cut media range that bind the file to its source.
+    private struct PreparedRangeReceipt: Decodable {
+        struct Selection: Decodable {
+            let source: CanonicalArtifactReferenceV1
+            let startTicks: Int64
+            let durationTicks: Int64
+            let modality: AssetPhysicalModalityV1
+        }
+        let schema: String
+        let selection: Selection
+        let output: CanonicalArtifactReferenceV1
+    }
+
+    private static func validatePreparedRange(for asset: AssetGraphNodeV1, proofURL: URL, dataRoot: URL) throws {
+        guard asset.modality == .video,
+              let sourceRoleID = asset.provenance.sourceRoleID,
+              ProductionIdentifierNormalizerV1.matches(sourceRoleID, CoreReferenceSemanticJobIDV1.sourceVideo),
+              let data = try? Data(contentsOf: proofURL),
+              let receipt = try? JSONDecoder().decode(PreparedRangeReceipt.self, from: data),
+              receipt.schema == "production-input-media/v1",
+              receipt.selection.modality == .video,
+              receipt.selection.startTicks > 0, receipt.selection.durationTicks > 0,
+              receipt.output.sha256 == asset.sha256,
+              isSameFile(receipt.output.path, asset.path, dataRoot: dataRoot),
+              (try? ProjectLocalFile.requireHash(
+                  receipt.selection.source.sha256,
+                  at: receipt.selection.source.path,
+                  dataRoot: dataRoot
+              )) != nil else {
+            throw AssetGraphValidationError.invalidProvenance(asset.id)
+        }
+    }
+
+    /// Render records name a file from the project folder, asset graphs from the pipeline folder in it.
+    private static func isSameFile(_ first: String?, _ second: String, dataRoot: URL) -> Bool {
+        guard let first else { return false }
+        if first == second { return true }
+        guard let left = try? ProjectLocalFile.resolve(first, dataRoot: dataRoot),
+              let right = try? ProjectLocalFile.resolve(second, dataRoot: dataRoot) else { return false }
+        return left == right
+    }
+
     private static func validateRenderProof(
         for asset: AssetGraphNodeV1,
         projectID: String,
@@ -746,10 +795,9 @@ public enum AssetGraphValidatorV1 {
               !proofEntry.generationModel.trimmingCharacters(
                   in: .whitespacesAndNewlines
               ).isEmpty,
-              proof.outputs.contains(RenderPublishedArtifactV1(
-                  path: asset.path,
-                  sha256: asset.sha256
-              )),
+              proof.outputs.contains(where: {
+                  $0.sha256 == asset.sha256 && isSameFile($0.path, asset.path, dataRoot: dataRoot)
+              }),
               let outputURL = try? ProjectLocalFile.requireHash(
                   proofEntry.outputSha256,
                   at: proofEntry.output,
@@ -781,11 +829,11 @@ public enum AssetGraphValidatorV1 {
               proof.renderEntry.phase == proof.phase,
               proof.renderEntry.status == .rendered,
               proof.renderEntry.output == proofEntry.output,
-              proof.renderEntry.lastFramePath == asset.path,
+              isSameFile(proof.renderEntry.lastFramePath, asset.path, dataRoot: dataRoot),
               let frameProof = proof.lastFrame,
               frameProof.shotID == sourceShotID,
               frameProof.phase == proof.phase,
-              frameProof.path == asset.path,
+              isSameFile(frameProof.path, asset.path, dataRoot: dataRoot),
               frameProof.sha256 == asset.sha256,
               frameProof.sourceOutput == proofEntry.output,
               frameProof.sourceOutputSHA256 == proofEntry.outputSha256 else {

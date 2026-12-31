@@ -152,10 +152,24 @@ struct FilmTileGrid<Content: View>: View {
     }
 }
 
+/// Pictures in equal columns: as many as fit `minimum`, or exactly `columns`.
+struct PictureGrid<Content: View>: View {
+    var minimum: CGFloat = AppTheme.ComponentSize.sheetTileMinWidth
+    var columns: Int? = nil
+    var spacing: CGFloat = AppTheme.Spacing.sm
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        FilmTileGridLayout(minimum: minimum, spacing: spacing, columns: columns) { content() }
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
 /// Builds every tile, so a tile below the visible part stays reachable; its picture loads once it is scrolled into view.
 struct FilmTileGridLayout: SwiftUI.Layout {
     let minimum: CGFloat
     let spacing: CGFloat
+    var columns: Int? = nil
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: LayoutSubviews, cache: inout ()) -> CGSize {
         let width = proposal.width.flatMap { $0.isFinite ? max(AppTheme.Spacing.none, $0) : nil } ?? minimum
@@ -176,24 +190,25 @@ struct FilmTileGridLayout: SwiftUI.Layout {
                            subviews: LayoutSubviews, cache: inout ()) -> CGFloat? { nil }
 
     private func frames(width: CGFloat, subviews: LayoutSubviews) -> [CGRect] {
-        let column = Self.columnWidth(width: width, minimum: minimum, spacing: spacing)
-        return Self.frames(width: width, minimum: minimum, spacing: spacing,
+        let column = Self.columnWidth(width: width, minimum: minimum, spacing: spacing, columns: columns)
+        return Self.frames(width: width, minimum: minimum, spacing: spacing, columns: columns,
             heights: subviews.map { $0.sizeThatFits(ProposedViewSize(width: column, height: nil)).height })
     }
 
-    static func columnCount(width: CGFloat, minimum: CGFloat, spacing: CGFloat) -> Int {
+    static func columnCount(width: CGFloat, minimum: CGFloat, spacing: CGFloat, columns: Int? = nil) -> Int {
+        if let columns { return max(1, columns) }
         guard width.isFinite, minimum + spacing > 0 else { return 1 }
         return max(1, Int((width + spacing) / (minimum + spacing)))
     }
 
-    static func columnWidth(width: CGFloat, minimum: CGFloat, spacing: CGFloat) -> CGFloat {
-        let count = CGFloat(columnCount(width: width, minimum: minimum, spacing: spacing))
+    static func columnWidth(width: CGFloat, minimum: CGFloat, spacing: CGFloat, columns: Int? = nil) -> CGFloat {
+        let count = CGFloat(columnCount(width: width, minimum: minimum, spacing: spacing, columns: columns))
         return max(0, (width - spacing * (count - 1)) / count)
     }
 
-    static func frames(width: CGFloat, minimum: CGFloat, spacing: CGFloat, heights: [CGFloat]) -> [CGRect] {
-        let count = columnCount(width: width, minimum: minimum, spacing: spacing)
-        let column = columnWidth(width: width, minimum: minimum, spacing: spacing)
+    static func frames(width: CGFloat, minimum: CGFloat, spacing: CGFloat, columns: Int? = nil, heights: [CGFloat]) -> [CGRect] {
+        let count = columnCount(width: width, minimum: minimum, spacing: spacing, columns: columns)
+        let column = columnWidth(width: width, minimum: minimum, spacing: spacing, columns: columns)
         var frames: [CGRect] = []
         var y: CGFloat = 0
         for start in stride(from: 0, to: heights.count, by: count) {

@@ -24,11 +24,12 @@ concurrency:
 jobs:
   cold:
     runs-on: macrunner
-    timeout-minutes: 15
+    timeout-minutes: 25
     outputs:
       cache_key: ${{ steps.key.outputs.value }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-native-test-python
       - uses: actions/download-artifact@v4
         with:
           name: workspace-ui-app
@@ -48,6 +49,12 @@ jobs:
             "$RUNNER_TEMP/search-runtime/qualified-source/NexGenVideo-bpy-5.2.2-corresponding-source.manifest.json"
           tar -xzf "$RUNNER_TEMP/search-runtime/workspace-ui.tar.gz" -C "$RUNNER_TEMP/search-runtime"
           [ "$(/usr/libexec/PlistBuddy -c 'Print :NGVSourceCommit' "$RUNNER_TEMP/search-runtime/NexGenVideo.app/Contents/Info.plist")" = "$GITHUB_SHA" ]
+      - name: Restore the app producer’s file dialog XCTest
+        uses: ./.github/actions/file-dialog-products
+        with:
+          mode: restore
+          app-source: ${{ github.sha }}
+          app-run: ${{ inputs.runtime_run_id || github.run_id }}
       - name: Exercise actual HTTP failure, Retry, checksum, CoreML, indexing and Storage
         run: |
           python3 scripts/smart_search_owner_acceptance.py \
@@ -83,9 +90,10 @@ jobs:
       matrix:
         scale: ['1.25', '1.5']
     runs-on: macrunner
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-native-test-python
       - uses: actions/download-artifact@v4
         with:
           name: workspace-ui-app
@@ -110,6 +118,12 @@ jobs:
             "$RUNNER_TEMP/search-runtime/qualified-source/NexGenVideo-bpy-5.2.2-corresponding-source.manifest.json"
           tar -xzf "$RUNNER_TEMP/search-runtime/workspace-ui.tar.gz" -C "$RUNNER_TEMP/search-runtime"
           [ "$(/usr/libexec/PlistBuddy -c 'Print :NGVSourceCommit' "$RUNNER_TEMP/search-runtime/NexGenVideo.app/Contents/Info.plist")" = "$GITHUB_SHA" ]
+      - name: Restore the app producer’s file dialog XCTest
+        uses: ./.github/actions/file-dialog-products
+        with:
+          mode: restore
+          app-source: ${{ github.sha }}
+          app-run: ${{ inputs.runtime_run_id || github.run_id }}
       - name: Verify real installed bytes and load them through the actual native layout
         env:
           NGV_SCALE: ${{ matrix.scale }}

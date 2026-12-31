@@ -16,6 +16,7 @@ enum NativeAcceptanceStallGuard {
     static let limitSeconds: TimeInterval = 60
     static let recordName = "native-stall.json"
     static let sampleName = "native-stall.sample.txt"
+    static let layoutName = "native-stall-layout.json"
     private static let suspensionSeconds: TimeInterval = 3.5
     private static let stackCaptures = 3
     // Bounds the captures, so the run ends even if a capture never returns.
@@ -80,7 +81,10 @@ enum NativeAcceptanceStallGuard {
             current.scale = scale
             return true
         }
-        if begins { queue.async { tick() } }
+        if begins {
+            NativeLayoutTrace.start()
+            queue.async { tick() }
+        }
     }
 
     /// A new driver stage; it ends the previous stage's pointer step.
@@ -163,6 +167,7 @@ enum NativeAcceptanceStallGuard {
     }
 
     private static func answer(_ id: UInt64) {
+        NativeLayoutTrace.served()
         state.withLock { $0.probes.acknowledge(id) }
     }
 
@@ -172,6 +177,7 @@ enum NativeAcceptanceStallGuard {
         DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + exitDeadlineSeconds) {
             finish(stall, stacks: [], sample: "timedOut")
         }
+        let traced = NativeLayoutTrace.read()
         var stacks: [[String: Any]] = []
         for index in 0..<stackCaptures {
             // Repeated captures tell a blocked main thread from one that keeps running.
@@ -180,6 +186,12 @@ enum NativeAcceptanceStallGuard {
             let result = stall.evidence.appendingPathComponent(name).path.withCString { ngv_capture_self($0) }
             stacks.append(["file": name, "result": Int(result)])
         }
+        let later = NativeLayoutTrace.read()
+        write(["entriesBeforeStacks": traced.total, "entriesAfterStacks": later.total, "views": later.views,
+               "latest": later.entries.map { entry -> [String: Any] in
+                   ["uptime": entry.uptime, "kind": entry.kind, "id": entry.id,
+                    "size": entry.size.map { [Double($0.width), Double($0.height)] } as Any? ?? NSNull()]
+               }], to: stall.evidence.appendingPathComponent(layoutName))
         let sample = MainThreadHangWatchdog.captureProcessSample(to: stall.evidence.appendingPathComponent(sampleName))
         finish(stall, stacks: stacks, sample: sample)
     }

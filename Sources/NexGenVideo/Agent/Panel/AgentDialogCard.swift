@@ -109,7 +109,7 @@ struct AgentDialogCard: View {
                 if let summary = dialog.generatedImageQuestion?.reviewSummary { imageStatus(summary, probe: "summary") }
             }
             .padding(.horizontal, AppTheme.Spacing.md)
-            ScrollView {
+            SteadyWidthScrollView {
                 decisionBody
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, AppTheme.Spacing.md)
@@ -915,15 +915,8 @@ private struct MediaChoiceGrid: View {
     let focusNamespace: String
     let onTap: (String) -> Void
 
-    private var columns: [GridItem] {
-        [GridItem(
-            .adaptive(minimum: AppTheme.ComponentSize.agentMediaChoiceMinWidth),
-            spacing: AppTheme.Spacing.sm
-        )]
-    }
-
     var body: some View {
-        LazyVGrid(columns: columns, alignment: .leading, spacing: AppTheme.Spacing.sm) {
+        PictureGrid(minimum: AppTheme.ComponentSize.agentMediaChoiceMinWidth) {
             ForEach(options) { option in
                 let asset = option.mediaRef.flatMap { ref in
                     assets.first(where: { $0.id == ref })

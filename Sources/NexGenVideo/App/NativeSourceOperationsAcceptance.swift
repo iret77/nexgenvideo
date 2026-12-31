@@ -54,6 +54,7 @@ enum NativeSourceOperationsAcceptance {
             let bounds = window.contentView!.bounds
             let measuredScale = AppTheme.Typography.validatedScale(UserDefaults.standard.double(forKey: AppTheme.Typography.scaleKey))
             guard measuredScale == scale else { throw GateBlocked("The requested source-operation interface scale was not applied.") }
+            try await GenericNLEAcceptance.settledTimeline(in: window, driver: driver)
             try await GenericNLEAcceptance.pointerOnClip(video, editor: editor, window: window, driver: driver)
             try await driver.click("inspector.tab.Video", in: window, enabled: false)
             try await driver.click("inspector.value.Speed", in: window)
@@ -129,11 +130,14 @@ enum NativeSourceOperationsAcceptance {
             let silence = synchronized.tracks[3].clips[0]
             try await select(reference, and: silence, editor: editor, window: window, driver: driver)
             try await menu(["Synchronize", "Audio"], clip: silence, editor: editor, window: window, driver: driver)
-            try await driver.wait("silent source synchronization refusal", seconds: 45) {
-                editor.mediaPanelToast?.message == "Audio contains no usable non-silent anchors."
+            let expectedRefusal = "Audio contains no usable non-silent anchors. No move was applied."
+            try await driver.wait("silent source synchronization result", seconds: 45) {
+                editor.mediaPanelToast.map { !$0.message.hasPrefix("Synchronized by audio") } == true
             }
-            guard editor.timeline == synchronized, let refusal = editor.mediaPanelToast?.message,
-                  refusal == "Audio contains no usable non-silent anchors." else { throw GateBlocked("Silent audio was falsely synchronized.") }
+            let refusal = editor.mediaPanelToast?.message ?? ""
+            try driver.record("silent source synchronization result", fields: ["message": refusal])
+            guard refusal == expectedRefusal else { throw GateBlocked("Silent audio was not refused as silent: " + refusal) }
+            guard editor.timeline == synchronized else { throw GateBlocked("Silent audio was falsely synchronized.") }
             try driver.capture("sync-refused", target: window)
             try driver.pressKey(1, characters: "s", modifiers: .command, in: window)
             try await driver.wait("native source-operation save", seconds: 30) { !document.isDocumentEdited }
@@ -173,6 +177,11 @@ enum NativeSourceOperationsAcceptance {
     }
 
     private static func select(_ first: Clip, and second: Clip, editor: EditorViewModel, window: NSWindow, driver: ProductionVisualSourcesDriver) async throws {
+        // A plain click keeps an existing multiple selection, so it is cleared first.
+        if editor.selectedClipIds.count > 1 {
+            try driver.pressKey(53, characters: "\u{1b}", in: window)
+            try await driver.wait("previous clip selection cleared") { editor.selectedClipIds.isEmpty }
+        }
         let (firstView, firstPoint) = try await visibleClip(first, editor: editor, window: window, driver: driver)
         try AppNativeMenuAcceptance.pointer(firstPoint, in: firstView, window: window, driver: driver, label: first.id)
         try await driver.wait("select reference") { editor.selectedClipIds == [first.id] }
@@ -290,7 +299,11 @@ enum NativeSourceOperationsAcceptance {
             CVPixelBufferUnlockBaseAddress(buffer, .readOnly); frames += 1
         }
         let duration = try await asset.load(.duration).seconds
-        guard reader.status == .completed, frames == expectedFrames, abs(duration - Double(expectedFrames) / 30) < 0.05 else { throw GateBlocked("Decoded saved video has the wrong source duration.") }
+        guard reader.status == .completed, frames == expectedFrames, abs(duration - Double(expectedFrames) / 30) < 0.05 else {
+            try FileManager.default.copyItem(at: url, to: output.deletingPathExtension().appendingPathExtension("rejected.mp4"))
+            throw GateBlocked("Decoded saved video has the wrong source duration: \(frames) frames in \(duration) s"
+                + " instead of \(expectedFrames) frames in \(Double(expectedFrames) / 30) s, reader status \(reader.status.rawValue).")
+        }
         try pixels.write(to: output)
         let motion = output.deletingPathExtension().appendingPathExtension("motion.json")
         try JSONEncoder().encode(centers).write(to: motion)

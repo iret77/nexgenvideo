@@ -144,6 +144,14 @@ enum PipelineProductionInputMaterializer {
             try Task.checkCancellation()
             try revalidate?()
             let media = try PlanningWriterIO.read(PipelineProductionInputMedia.Receipt.self, at: mediaRef.path, dataRoot: root)
+            if let capabilities = target.binding?.resolvedVideoCapabilities,
+               capabilities.inputPolicy.preservesSourceComposition, capabilities.aspectRatios.isEmpty {
+                try await PipelineProductionInputMedia.requireFilmFormat(
+                    source: ProjectLocalFile.resolve(media.output.path, dataRoot: root),
+                    brief: YAMLArtifactStore(dataRoot: root).load(Brief.self, at: PipelineLayout.briefFile))
+                try Task.checkCancellation()
+                try revalidate?()
+            }
             let asset = try PipelineProductionCoreInputs.upsertingAsset(path: media.output.path, modality: .video,
                 semanticJobID: CoreReferenceSemanticJobIDV1.sourceVideo,
                 provenance: .init(kindID: "core.selected-source-range", sourceAssetID: selected.source.id, recordedAt: media.recordedAt),
@@ -264,10 +272,13 @@ enum PipelineProductionInputMaterializer {
             role: "host.production-input-materialization", dataRoot: dataRoot)
         guard try PlanningWriterIO.read(Receipt.self, at: receiptRef.path, dataRoot: dataRoot) == receipt else { throw changed() }
         let projection = try ProductionPlanningLineageV2.projection(dataRoot: dataRoot)
-        let plan = try ProductionPlanReferencesV1.requireCurrent(projection: projection, shotID: shotID,
-            graphReference: receipt.graph, demandReference: receipt.demands, routeReference: receipt.route,
-            referencePlanReference: receipt.referencePlan, materializationReceipt: receiptRef,
-            materializedRequirement: receipt.requirement, dataRoot: dataRoot, evidenceVerifier: verify)
+        let plan = try PipelineContinuationChain.predecessorsFirst(of: shotID, chains: projection.chains, dataRoot: dataRoot,
+            select: { try PipelineProductionRenderWriter.requireSelected(shotID: $0, dataRoot: dataRoot) }) {
+            try ProductionPlanReferencesV1.requireCurrent(projection: projection, shotID: shotID,
+                graphReference: receipt.graph, demandReference: receipt.demands, routeReference: receipt.route,
+                referencePlanReference: receipt.referencePlan, materializationReceipt: receiptRef,
+                materializedRequirement: receipt.requirement, dataRoot: dataRoot, evidenceVerifier: verify)
+        }
         return Bundle(receipt: receipt, reference: receiptRef,
             graph: try PlanningWriterIO.read(AssetGraphV1.self, at: receipt.graph.path, dataRoot: dataRoot),
             demands: try PlanningWriterIO.read(ReferenceDemandSetV1.self, at: receipt.demands.path, dataRoot: dataRoot),
@@ -291,12 +302,12 @@ enum PipelineProductionInputMaterializer {
                   predecessor.selectedEndTicks == sourceRange.endTicks, sourceRange.endTicks == sourceRange.fullDurationTicks,
                   predecessor.sourceTimebase == sourceRange.timebase else { throw changed() }
             if chain.kind == .frameContinuation || sourceRange.startTicks == 0 {
-                guard predecessor.outputVideo.path == selected.record.output.path,
+                guard isSameFile(predecessor.outputVideo.path, selected.record.output.path, dataRoot: root),
                       predecessor.outputVideo.sha256 == selected.record.output.sha256 else { throw changed() }
             }
             if chain.kind == .frameContinuation {
                 guard let frame = selected.selection.lastFrame, let actual = predecessor.lastFrame,
-                      actual.path == frame.path, actual.sha256 == frame.sha256 else { throw changed() }
+                      isSameFile(actual.path, frame.path, dataRoot: root), actual.sha256 == frame.sha256 else { throw changed() }
             } else if predecessor.lastFrame != nil { throw changed() }
         } else if receipt.predecessor != nil { throw changed() }
         let declaration = try ProjectPackGate.captureMutationDeclaration(projectURL: FrameInventory.projectHome(of: root))
@@ -358,6 +369,14 @@ enum PipelineProductionInputMaterializer {
                 at: RenderShotProvenancePublicationV1.artifactPath(phase: "frames"), dataRoot: root)
             try requireFrameBindings(assets: graph.assets, publication: publication)
         }
+    }
+
+    /// The render record names the last frame from the project folder, the prepared inputs from the pipeline folder in it.
+    nonisolated static func isSameFile(_ first: String, _ second: String, dataRoot: URL) -> Bool {
+        if first == second { return true }
+        guard let left = try? ProjectLocalFile.resolve(first, dataRoot: dataRoot),
+              let right = try? ProjectLocalFile.resolve(second, dataRoot: dataRoot) else { return false }
+        return left == right
     }
 
     nonisolated static func requireSourceVideoBinding(assetID: String?, assets: [AssetGraphNodeV1],

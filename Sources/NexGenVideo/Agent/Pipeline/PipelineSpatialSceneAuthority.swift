@@ -278,7 +278,7 @@ final class PipelineSpatialSceneAuthority: SpatialSceneAuthority {
         var references = [try reference("\(SpatialSceneStore.basePath)/index.v1.json", dataRoot: dataRoot)]
         for head in index.scenes {
             let revision = try SpatialSceneStore.load(head, in: dataRoot)
-            references += try verifiedReferences(revision, dataRoot: dataRoot, visited: [])
+            references += try verifiedReferences(revision, dataRoot: dataRoot)
         }
         var unique: [String: CanonicalArtifactReferenceV1] = [:]
         for reference in references {
@@ -289,10 +289,25 @@ final class PipelineSpatialSceneAuthority: SpatialSceneAuthority {
         return ProductionSpatialInventoryV1(projectID: meta.project, references: unique.values.sorted { $0.path < $1.path })
     }
 
-    nonisolated private static func verifiedReferences(_ revision: SpatialSceneRevision, dataRoot: URL,
-                                                       visited: Set<UUID>) throws -> [CanonicalArtifactReferenceV1] {
+    /// A restored location is checked back to the one it was first restored from. Every restore can add a step, so this is a loop.
+    nonisolated static func verifiedReferences(_ revision: SpatialSceneRevision, dataRoot: URL,
+                                               onRevision: (UUID) -> Void = { _ in }) throws -> [CanonicalArtifactReferenceV1] {
+        var references: [CanonicalArtifactReferenceV1] = []
+        var visited = Set<UUID>()
+        var next: SpatialSceneRevision? = revision
+        while let current = next {
+            guard visited.insert(current.manifest.revision).inserted else { throw SpatialSceneError.changed }
+            let step = try verifiedStep(current, dataRoot: dataRoot, onRevision: onRevision)
+            references += step.references
+            next = step.source
+        }
+        return references
+    }
+
+    nonisolated private static func verifiedStep(_ revision: SpatialSceneRevision, dataRoot: URL, onRevision: (UUID) -> Void) throws
+        -> (references: [CanonicalArtifactReferenceV1], source: SpatialSceneRevision?) {
         let manifest = revision.manifest
-        guard !visited.contains(manifest.revision) else { throw SpatialSceneError.changed }
+        onRevision(manifest.revision)
         let path = SpatialSceneStore.revisionPath(scene: manifest.sceneID, revision: manifest.revision)
         let record = try PlanningWriterIO.read(Adoption.self, at: adoptionPath(manifest.revision), dataRoot: dataRoot)
         let meta = try YAMLArtifactStore(dataRoot: dataRoot).load(ProjectMeta.self, at: PipelineLayout.projectFile)
@@ -302,7 +317,7 @@ final class PipelineSpatialSceneAuthority: SpatialSceneAuthority {
               record.manifest.sha256 == FileDigest.sha256(of: revision.manifestData) else {
             throw GateBlocked("The location has no matching host verification. Import or create it again in Production Design.")
         }
-        var references = try (["\(path)/manifest.v1.json", "\(path)/scene.blend", "\(path)/snapshot.v1.json",
+        let references = try (["\(path)/manifest.v1.json", "\(path)/scene.blend", "\(path)/snapshot.v1.json",
             adoptionPath(manifest.revision)] + manifest.resources.map { "\(path)/resources/\($0.id.uuidString)/\($0.filename)" })
             .map { try reference($0, dataRoot: dataRoot) }
         if let originalID = manifest.restoredFromRevision {
@@ -315,9 +330,10 @@ final class PipelineSpatialSceneAuthority: SpatialSceneAuthority {
                   source.manifest.snapshotSHA256 == manifest.snapshotSHA256,
                   source.manifest.resourceClosureSHA256 == manifest.resourceClosureSHA256,
                   source.manifest.receipt == manifest.receipt else { throw SpatialSceneError.changed }
-            references += try verifiedReferences(source, dataRoot: dataRoot, visited: visited.union([manifest.revision]))
-        } else if record.restoredFrom != nil { throw SpatialSceneError.changed }
-        return references
+            return (references, source)
+        }
+        guard record.restoredFrom == nil else { throw SpatialSceneError.changed }
+        return (references, nil)
     }
 
     nonisolated private static func restoredSource(_ revision: SpatialSceneRevision, dataRoot: URL) throws -> CanonicalArtifactReferenceV1? {
@@ -325,7 +341,7 @@ final class PipelineSpatialSceneAuthority: SpatialSceneAuthority {
         let path = "\(SpatialSceneStore.revisionPath(scene: revision.manifest.sceneID, revision: originalID))/manifest.v1.json"
         let original = try reference(path, dataRoot: dataRoot)
         let source = try restoredRevision(original, sceneID: revision.manifest.sceneID, revisionID: originalID, dataRoot: dataRoot)
-        _ = try verifiedReferences(source, dataRoot: dataRoot, visited: [])
+        _ = try verifiedReferences(source, dataRoot: dataRoot)
         try BpyMediaReadScope.withScope(dataRoot: dataRoot) { scope in
             guard try source.scenePayload.verify(checking: scope.check) == revision.scenePayload.verify(checking: scope.check),
                   source.scenePayload.byteCount == revision.scenePayload.byteCount, source.snapshotData == revision.snapshotData,
@@ -342,7 +358,7 @@ final class PipelineSpatialSceneAuthority: SpatialSceneAuthority {
             manifestSHA256: reference.sha256), in: dataRoot)
     }
 
-    nonisolated private static func recordAdoption(_ revision: SpatialSceneRevision, restoredFrom: CanonicalArtifactReferenceV1?, dataRoot: URL) throws {
+    nonisolated static func recordAdoption(_ revision: SpatialSceneRevision, restoredFrom: CanonicalArtifactReferenceV1?, dataRoot: URL) throws {
         let manifest = revision.manifest
         let path = adoptionPath(manifest.revision)
         guard !FileManager.default.fileExists(atPath: dataRoot.appendingPathComponent(path).path) else { throw SpatialSceneError.changed }

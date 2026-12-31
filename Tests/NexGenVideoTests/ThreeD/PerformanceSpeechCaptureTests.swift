@@ -26,6 +26,26 @@ struct PerformanceSpeechCaptureTests {
         }
     }
 
+    @Test func aMissingEndBufferCompletesOnlyAfterTheFinishAndAQuietPeriod() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        let pcm = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16))
+        pcm.frameLength = 16
+        let quiet = PerformanceSpeechCapture.quietSeconds
+        let silent = PerformanceSpeechCapture(url: url)
+        silent.receivedUtteranceFinish(at: 0)
+        #expect(!silent.status(at: quiet * 2).0)
+        let capture = PerformanceSpeechCapture(url: url)
+        capture.append(pcm, at: 0)
+        #expect(!capture.status(at: quiet * 2).0)
+        capture.receivedUtteranceFinish(at: quiet * 2)
+        capture.append(pcm, at: quiet * 2.5)
+        #expect(!capture.status(at: quiet * 3.25).0)
+        #expect(capture.status(at: quiet * 3.5).0 && capture.status().1 == nil)
+        #expect(try AVAudioFile(forReading: url).length == 32)
+    }
+
     @Test func endBufferAloneDoesNotClaimACompletedUtterance() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
         defer { try? FileManager.default.removeItem(at: url) }

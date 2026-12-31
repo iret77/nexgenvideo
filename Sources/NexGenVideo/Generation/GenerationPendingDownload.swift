@@ -13,7 +13,8 @@ struct GenerationPendingDownload: Codable, Sendable {
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let file = location(asset.id, in: folder)
-            try JSONEncoder().encode(Self(asset: asset.toManifestEntry(projectURL: home), url: url)).write(to: file, options: .atomic)
+            let pending = Self(asset: asset.toManifestEntry(projectURL: home), url: url)
+            try RoomyStack.run { try JSONEncoder().encode(pending) }.write(to: file, options: .atomic)
             try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         } catch {
             Log.generation.error("could not keep the address of a delivered result: \(error.localizedDescription)")
@@ -41,7 +42,7 @@ struct GenerationPendingDownload: Codable, Sendable {
         let delivered = Set(executions.flatMap(\.outputAssetIDs) + snapshots.flatMap { $0.recoveredOutputs.map(\.asset.id) })
         let transactions = Set(editor.generationLog.spendEvents.map(\.transactionId))
         for file in files where file.pathExtension == "json" {
-            guard let bytes = try? Data(contentsOf: file), let pending = try? JSONDecoder().decode(Self.self, from: bytes),
+            guard let bytes = try? Data(contentsOf: file), let pending = try? RoomyStack.decode(Self.self, from: bytes),
                   case .project(let path) = pending.asset.source,
                   !editor.generationService.downloadingAssetIDs.contains(pending.asset.id) else { continue }
             if let transaction = pending.asset.generationInput?.spendTransactionId, !transactions.contains(transaction) { continue }

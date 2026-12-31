@@ -5,6 +5,7 @@ struct MediaTab: View {
     @Environment(\.projectPalette) private var palette
     @Environment(\.interfaceScale) private var interfaceScale
     let workspace: EditorViewModel.WorkspaceFocus
+    var generationServices: GenerationPanelServices? = nil
 
     var browserState: MediaBrowserState { editor.mediaBrowserState(for: workspace) }
     var scrollAssetBinding: Binding<String?> {
@@ -70,6 +71,7 @@ struct MediaTab: View {
     @State var marqueeSelection = MarqueeSelection()
 
     @State private var mediaPanelHeight: CGFloat = 600
+    @State private var toolbarHeight: CGFloat = 0
 
     typealias ViewMode = MediaBrowserViewMode
 
@@ -101,11 +103,14 @@ struct MediaTab: View {
 
     var body: some View {
         VStack(spacing: AppTheme.Spacing.none) {
-            toolbar
+            VStack(spacing: AppTheme.Spacing.none) {
+                toolbar
 
-            if editor.pendingSwapClipId != nil {
-                swapBanner
+                if editor.pendingSwapClipId != nil {
+                    swapBanner
+                }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { toolbarHeight = $0 }
 
             ZStack(alignment: .top) {
                 MediaPanelDropArea(
@@ -158,13 +163,16 @@ struct MediaTab: View {
             if editor.showGenerationPanel && !mediaAreaCollapsed {
                 GenerationView(
                     maxPanelHeight: generationPanelMaxHeight,
-                    workspace: workspace
+                    workspace: workspace,
+                    services: generationServices
                 )
                     .frame(maxHeight: CGFloat(generationPanelMaxHeight), alignment: .bottom)
                     .tourAnchor(.generation)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        // Measures the column itself: content that is too high would otherwise raise its own limit.
+        .frame(minHeight: AppTheme.Spacing.none, maxHeight: .infinity, alignment: .top)
         .onGeometryChange(for: CGFloat.self) { proxy in
             proxy.size.height
         } action: { newValue in
@@ -675,7 +683,7 @@ struct MediaTab: View {
     }
 
     private var generationPanelMaxHeight: Double {
-        Double(max(0, mediaPanelHeight - AppTheme.GenerationPanel.mediaAreaMinHeight))
+        Double(max(0, mediaPanelHeight - max(toolbarHeight, AppTheme.GenerationPanel.mediaAreaMinHeight)))
     }
 
     private func toggleGenerationPanel() {

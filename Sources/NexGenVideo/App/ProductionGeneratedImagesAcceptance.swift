@@ -109,8 +109,7 @@ enum ProductionGeneratedImagesAcceptance {
         }
         var stops = [editor.focusedImageThumbnail], forward = [assetIDs[0]], backward: [String] = []
         for _ in assetIDs.dropFirst() {
-            try driver.pressKey(48, characters: "\t", in: window)
-            try await driver.wait("Tab reaches another batch picture") {
+            try await GenerationBatchBusyOwnerAcceptance.tab("Tab reaches another batch picture", in: window, driver: driver) {
                 editor.focusedImageThumbnail.map { !stops.contains($0) } == true
             }
             let focus = editor.focusedImageThumbnail
@@ -118,8 +117,7 @@ enum ProductionGeneratedImagesAcceptance {
             stops.append(focus)
         }
         for focus in stops.dropLast().reversed() {
-            try driver.pressKey(48, characters: "\u{19}", modifiers: .shift, in: window)
-            try await driver.wait("Shift-Tab returns to the previous batch picture") { editor.focusedImageThumbnail == focus }
+            try await GenerationBatchBusyOwnerAcceptance.tab("Shift-Tab returns to the previous batch picture", back: true, in: window, driver: driver) { editor.focusedImageThumbnail == focus }
             backward.append(try await openFocused(focus))
         }
         guard forward == assetIDs, backward == Array(assetIDs.dropLast().reversed()) else {
@@ -129,6 +127,9 @@ enum ProductionGeneratedImagesAcceptance {
         if !activityWasOpen { try await driver.click("production.ai", in: driver.window) }
         try await driver.wait("AI activity as before the walk") { editor.productionActivityVisible == activityWasOpen }
     }
+
+    /// Since macOS 14 visibleRect may extend past the view's own bounds, so alone it also counts a view scrolled out of sight.
+    static func isOnScreen(_ view: NSView) -> Bool { !view.visibleRect.intersection(view.bounds).isEmpty }
 
     /// The grid's thumbnails load after the dialog appears and SwiftUI rebuilds the confirm button meanwhile; click it
     /// only once every tile on screen is decoded, no image is selected (the label reads Keep all) and the button stopped moving.
@@ -142,9 +143,9 @@ enum ProductionGeneratedImagesAcceptance {
             return paths
         }
         func settled() -> Bool {
-            // The lazy grid also builds the next tile below the fold, whose image loads only once it scrolls into view.
+            // The grid also builds the tiles below the fold, whose images load only once they scroll into view.
             let shown = question.outputs.filter {
-                ProductionImageViewerAcceptance.probe("agent.dialog.image." + $0.id, window)?.visibleRect.isEmpty == false
+                ProductionImageViewerAcceptance.probe("agent.dialog.image." + $0.id, window).map { isOnScreen($0) } == true
             }
             guard let first = shown.first,
                   let grid = ProductionImageViewerAcceptance.probe("agent.dialog.image." + first.id, window)?.enclosingScrollView?.documentView,
@@ -152,7 +153,27 @@ enum ProductionGeneratedImagesAcceptance {
             else { return false }
             return Set(shown.map(\.image.path)).isSubset(of: loadedPaths(in: grid))
         }
-        try await driver.wait("every review tile on screen decoded", settled)
+        do { try await driver.wait("every review tile on screen decoded", settled) } catch {
+            func pictures(in view: NSView) -> [AppRelaunchClickProbeView] {
+                let own = (view as? AppRelaunchClickProbeView).map { $0.identifier?.rawValue == "preview.reference.image" ? [$0] : [] } ?? []
+                return own + view.subviews.flatMap { pictures(in: $0) }
+            }
+            let built = window.contentView.map { pictures(in: $0) } ?? []
+            try driver.observe("review tiles when the wait ended", fields: [
+                "selected": (editor.agentService.dialogChoiceSelections[GeneratedImageQuestion.selectionKey] ?? []).sorted(),
+                "tiles": question.outputs.map { output -> [String: Any] in
+                    let tile = ProductionImageViewerAcceptance.probe("agent.dialog.image." + output.id, window)
+                    let clip = tile?.enclosingScrollView?.contentView
+                    return ["id": output.id, "path": output.image.path, "built": tile != nil,
+                        "visible": NSStringFromRect(tile?.visibleRect ?? .zero),
+                        "frameInViewport": NSStringFromRect(tile.flatMap { tile in clip.map { tile.convert(tile.bounds, to: $0) } } ?? .zero),
+                        "viewport": NSStringFromRect(clip?.bounds ?? .zero),
+                        "pictures": built.filter { $0.acceptanceText == output.image.path }.map {
+                            ["decoded": $0.acceptanceState == true, "visible": NSStringFromRect($0.visibleRect)] as [String: Any]
+                        }]
+                }])
+            throw error
+        }
         try await driver.waitForPresentation(of: window, control: "agent.dialog.confirm", ready: settled)
     }
 

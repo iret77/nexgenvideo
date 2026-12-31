@@ -35,7 +35,7 @@ def model_choice_evidence(rows, output, scale):
     if viewport.get("width") != 960 or viewport.get("textScale") != scale:
         return False, []
     short, full, search = (recorded.get(key, []) for key in ("shortlistRows", "fullRows", "searchRows"))
-    if len(short) != 4 or len(full) != 6 or len(search) != 2:
+    if len(short) != 4 or len(full) != 6 or len(search) != 3:
         return False, []
     if len({row["id"] for row in full}) != 6 or len({row["title"] for row in full}) != 6:
         return False, []
@@ -47,6 +47,10 @@ def model_choice_evidence(rows, output, scale):
             or any(text not in recommended["text"] for text in (
                 "Recommended", "It preserves the subject while changing the lighting.", "from 4 credits per image"))):
         return False, []
+    # The selected recommendation stays visible above the matches.
+    if search[0]["id"] != recommended["id"]:
+        return False, []
+    search = search[1:]
     if not all(row["title"].startswith("Nano Banana Edit") and "Price unknown" in row["text"] for row in search):
         return False, []
     current = [row for row in full if row["id"] == "fal-ai/gpt-image-2.5/flare/edit"]

@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Foundation
 import Testing
 @testable import NexGenVideo
@@ -67,6 +68,22 @@ struct MediaRelinkTests {
         #expect(asset.url == linkedURL)
         #expect(editor.timeline == timeline)
         #expect(editor.mediaAssets.first === asset)
+    }
+
+    @Test func relinkingAPreviewedTimelineSourceBringsItBackOnline() async throws {
+        let (editor, root, asset) = try fixture()
+        defer { editor.releaseWorkingCopy(); try? FileManager.default.removeItem(at: root) }
+        let engine = VideoEngine(editor: editor)
+        editor.videoEngine = engine
+        defer { engine.teardown() }
+        editor.offlineMediaRefs = [asset.id]
+        editor.selectMediaAsset(asset)
+        let replacement = root.appendingPathComponent("Replacement.mp4")
+        try Data("copied bytes".utf8).write(to: replacement)
+        await editor.relinkAsset(id: asset.id, to: replacement)
+        await editor.missingMediaRefreshTask?.value
+        #expect(!editor.isMediaOffline(asset.id))
+        #expect((engine.player.currentItem?.asset as? AVURLAsset)?.url == asset.url)
     }
 
     @Test func deletingAssetDuringRelinkRollsBackOnlyNewCopy() async throws {

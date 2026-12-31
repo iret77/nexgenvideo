@@ -36,18 +36,26 @@ enum ProductionSanityOwnerAcceptance {
         let report = try await audit(root)
         guard report.errors.count == 1, report.errors.first?.code == "BLOCKING_ANCHOR_MISSING",
               report.errors.first?.shotId == target.id else {
-            throw GateBlocked("The deliberate missing blocking anchor did not produce its actual deterministic finding.")
+            throw GateBlocked("The deliberate missing blocking anchor did not produce exactly its actual deterministic finding: "
+                + report.errors.map { $0.code + "@" + ($0.shotId ?? "plan") }.joined(separator: ", "))
         }
         try await preserve(context: context, output: output, name: "blocked", projection: invalid)
         try await ProductionV2PlanningAcceptance.selectPhase("sanity", context: context, driver: driver)
         let finding = "sanity.finding.BLOCKING_ANCHOR_MISSING." + target.id
         try await driver.wait("actual blocking Sanity finding") { driver.text(finding, in: window)?.hasPrefix("error:") == true }
         try await driver.reveal(finding, in: window)
-        try driver.visible([finding, "pipeline.overview.approve.sanity"], in: window)
+        try await driver.wait("Sanity approval unavailable") {
+            driver.state("pipeline.overview.dock.diagnostics", in: window) == true
+                && driver.text("pipeline.overview.dock.status", in: window) == "Incomplete"
+                && WorkspaceUIAcceptance.probeFrame(identifier: "pipeline.overview.approve.sanity", in: window) == nil
+        }
+        try driver.visible([finding, "pipeline.overview.dock.continue"], in: window)
         try driver.capture("blocking-finding", target: window)
         try await driver.click(finding, in: window, enabled: false)
         guard editor.inspectedObject == .shot(target.id) else { throw GateBlocked("The native finding did not inspect its actual shot.") }
-        try await driver.wait("Sanity approval unavailable") { driver.state("pipeline.overview.approve.sanity", in: window) == false }
+        guard WorkspaceUIAcceptance.probeFrame(identifier: "pipeline.overview.approve.sanity", in: window) == nil else {
+            throw GateBlocked("Inspecting the finding offered to approve the unresolved Sanity error.")
+        }
         let before = try await gateBytes(root)
         guard let home = editor.workingRoot else { throw GateBlocked("The Sanity working copy disappeared.") }
         var refused = false
@@ -70,8 +78,17 @@ enum ProductionSanityOwnerAcceptance {
             throw GateBlocked("The valid Script call was not refused by its actual phase capability contract: " + refusal)
         }
         try await rewind(context: context, driver: driver)
-        editor.inspectedObject = .shot(target.id)
-        guard editor.selectedObjectRevisionTask != nil else { throw GateBlocked("The selected shot has no actual scoped revision task.") }
+        try await selectShot(target.id, editor: editor, driver: driver)
+        let selected = AgentTaskSelectionContext.capture(editor: editor)
+        guard editor.selectedObjectRevisionTask != nil, selected.planningShotID == target.id,
+              selected.planningRevision == invalid.header.revision else {
+            throw GateBlocked("The selected shot has no actual scoped revision task: " + (selected.target ?? "no target"))
+        }
+        // Selecting a shot shows its inspector in the place of the AI activity, which holds the task menu.
+        if !editor.productionActivityVisible { try await driver.click("production.ai", in: window) }
+        try await driver.wait("AI activity offers a task choice") {
+            editor.productionActivityVisible && driver.state("agent.task.choose", in: window) == true
+        }
         let fixedProposal = try await proposal(in: context, missingAnchor: false)
         let direction = "Bind this shot's character blocking to the approved set image; retain its action, source, framing and timing."
         let arguments: [String: Any] = ["origin": "agentRevision", "proposal": try ProductionPlanningAcceptanceFixture.object(fixedProposal)]
@@ -82,11 +99,35 @@ enum ProductionSanityOwnerAcceptance {
         try await driver.fill("agent.composer.input", value: direction, in: window)
         try driver.visible(["agent.composer.input", "agent.task.run"], in: window)
         try driver.capture("scoped-sanity-correction", target: window)
+        let service = editor.agentService, prior = Set(service.messages.map(\.id))
         try await driver.click("agent.task.run", in: window)
-        try await driver.wait("actual scoped plan correction", seconds: 45) {
-            !editor.agentService.isStreaming && runtime.completedCalls == 1
+        func sent() -> Bool { service.messages.contains { !prior.contains($0.id) && $0.userPresentation?.typedText == direction } }
+        func correctionState() -> [String: Any] {
+            var state: [String: Any] = ["sent": sent(), "streaming": service.isStreaming, "completedCalls": runtime.completedCalls]
+            state["toolFailure"] = runtime.failure
+            state["streamError"] = service.streamError?.localizedDescription
+            state["orderRefusal"] = service.workOrderRefusal
+            state["nextPhase"] = editor.projectState?.nextPhaseName
+            state["runningPhase"] = editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root)
+            state["activityVisible"] = editor.productionActivityVisible
+            state["stagedTask"] = service.pendingFunction?.title
+            state["draftKept"] = service.draft == direction
+            state["runEnabled"] = driver.state("agent.task.run", in: window) == true
+            state["lastRole"] = service.messages.last?.role.rawValue
+            return state
         }
-        guard editor.agentService.streamError == nil else { throw GateBlocked(editor.agentService.streamError?.localizedDescription ?? "The native correction failed.") }
+        do {
+            try await driver.wait("scoped revision order sent") { sent() }
+            try await driver.wait("actual scoped plan correction", seconds: 45) { !service.isStreaming }
+            guard runtime.completedCalls == 1, service.streamError == nil else { throw GateBlocked("The native correction failed.") }
+        } catch {
+            let state = correctionState()
+            try? driver.observe("scoped plan correction failed", fields: state)
+            try? driver.capture("scoped-sanity-correction-failed", target: window)
+            throw GateBlocked(error.localizedDescription + " " + String(describing: state))
+        }
+        if editor.productionActivityVisible { try await driver.click("production.ai", in: window) }
+        try await driver.wait("AI activity closed") { !editor.productionActivityVisible }
         let corrected = try await projection(root)
         guard corrected.header.revision > invalid.header.revision,
               corrected.shots.map(\.id) == invalid.shots.map(\.id), corrected.timings == invalid.timings,
@@ -95,7 +136,7 @@ enum ProductionSanityOwnerAcceptance {
             next: "sanity", context: context, driver: driver)
         try await ProductionPlanningAcceptanceFixture.prepareImportedSanity(in: context)
         let clean = try await audit(root)
-        guard clean.errors.isEmpty else { throw GateBlocked("The actual repaired Sanity report still has errors.") }
+        guard clean.errors.isEmpty else { throw GateBlocked("The actual repaired Sanity report still has errors: " + clean.errors.map(\.code).joined(separator: ", ")) }
         try await ProductionV2PlanningAcceptance.selectPhase("sanity", context: context, driver: driver)
         try await ProductionV2PlanningAcceptance.approve("sanity", artifact: PipelineLayout.sanityReportFile,
             next: "frames", context: context, driver: driver)
@@ -146,16 +187,23 @@ enum ProductionSanityOwnerAcceptance {
     private static func rewind(context: ProductionPlanningAcceptanceFixture.Context,
                                driver: ProductionVisualSourcesDriver) async throws {
         try await driver.wait("idle before Shot List rewind") { !context.editor.agentService.isStreaming }
-        try await driver.menu("pipeline.overview.actions.shotlist", title: "Rewind to here…", in: driver.window)
-        try await driver.wait("actual Shot List rewind confirmation") {
-            NSApp.windows.contains { $0.isVisible && $0.isKeyWindow && AppNativeMenuAcceptance.buttons(in: $0).contains { $0.title == "Rewind to Shot List" } }
-        }
-        guard let sheet = NSApp.windows.first(where: { $0.isVisible && $0.isKeyWindow && AppNativeMenuAcceptance.buttons(in: $0).contains { $0.title == "Rewind to Shot List" } }) else {
-            throw GateBlocked("The native Shot List rewind confirmation disappeared.")
-        }
-        try AppNativeMenuAcceptance.accessibilityClick("Rewind to Shot List", in: sheet, driver: driver)
+        try await ProductionV2PlanningAcceptance.selectPhase("shotlist", context: context, driver: driver)
+        try await ProductionChronologyOwnerAcceptance.confirmRevision("Rewind to Shot List", phase: "shotlist", context: context, driver: driver)
         try await driver.wait("Shot List actually pending") { context.editor.projectState?.nextPhaseName == "shotlist" }
         try await ProductionV2PlanningAcceptance.selectPhase("shotlist", context: context, driver: driver)
+    }
+
+    /// The Shot List's tasks follow the shot selected in it, not the object a Sanity finding inspected.
+    private static func selectShot(_ id: String, editor: EditorViewModel, driver: ProductionVisualSourcesDriver) async throws {
+        let tile = "production.plan.select." + id
+        try await driver.wait("Shot List shows the shot " + id, seconds: 30) {
+            WorkspaceUIAcceptance.probeFrame(identifier: tile, in: driver.window) != nil
+        }
+        try await driver.click(tile, in: driver.window)
+        try await driver.wait("Shot List selects the shot " + id) {
+            editor.productionPlanSelection?.shotID == id && editor.productionPlanSelection?.reloading == false
+                && driver.text("production.plan.inputs." + id, in: driver.window) != nil
+        }
     }
 
     private static func projection(_ root: URL) async throws -> ProductionPlanProjectionV1 {

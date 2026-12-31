@@ -62,7 +62,7 @@ struct GenerationPackageReviewView: View {
                     .foregroundStyle(AppTheme.Text.secondaryColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            DisclosureSection("Request details") {
+            DisclosureSection("Request details", probe: probeID("details")) {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                     if let prompt = Self.providerPrompt(package.payload.prompt) {
                         Text("Provider prompt")
@@ -114,7 +114,6 @@ struct GenerationPackageReviewView: View {
                 }
                 .padding(.top, AppTheme.Spacing.xs)
             }
-            .reviewAcceptanceProbe(probeID("details"))
         }
     }
 

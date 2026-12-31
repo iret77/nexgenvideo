@@ -83,12 +83,12 @@ struct ProductionFrameCandidatesView: View {
                     .reviewAcceptanceProbe("frames.remix.\(snapshot.shotID).\(snapshot.role)", state: writable && selection.count >= 2)
             }
             if snapshot.items.isEmpty { Text("Generate this boundary frame to review candidates.") }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: AppTheme.ComponentSize.reviewRedoPopoverWidth), spacing: AppTheme.Spacing.md)], spacing: AppTheme.Spacing.md) {
+            PictureGrid(minimum: AppTheme.ComponentSize.reviewRedoPopoverWidth, spacing: AppTheme.Spacing.md) {
                 ForEach(snapshot.items) { item in
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
                         ProductionImageThumbnail(image: item.image, images: images, backLabel: "Frames",
                             tileHeight: AppTheme.Layout.inputPreviewMaxHeight,
-                            probe: "production.input.image.open.\(item.id)")
+                            probe: "production.input.image.open.\(item.id)", loadsInView: true)
                         if item.id == snapshot.index.active {
                             Text("Current frame").foregroundStyle(AppTheme.Status.successColor)
                                 .reviewAcceptanceProbe("frames.current.\(snapshot.shotID).\(snapshot.role)", text: item.id)

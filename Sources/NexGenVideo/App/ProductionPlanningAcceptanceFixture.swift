@@ -61,7 +61,8 @@ enum ProductionPlanningAcceptanceFixture {
                            stopBeforeTreatment: Bool = false,
                            directorStyle: String? = nil,
                            finalResolution: VideoResolution = .res1080p,
-                           knowledge: ProductionKnowledgeRevisionV1? = nil) async throws -> Context {
+                           knowledge: ProductionKnowledgeRevisionV1? = nil,
+                           illustrated: Bool = false) async throws -> Context {
         diagnosticStage("makeScript.enter")
         let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("Production planning \(UUID().uuidString).ngv")
@@ -127,6 +128,11 @@ enum ProductionPlanningAcceptanceFixture {
         try await approve("project_init", in: context)
         try PipelineStorySourceWriter.confirmGreenfield(editor: editor)
         var briefArguments = coreBrief
+        let mediumNotes = illustrated ? filmStyle : ""
+        if illustrated {
+            briefArguments["visual_medium"] = VisualMedium.illustration.rawValue
+            briefArguments["visual_medium_notes"] = mediumNotes
+        }
         if documentFixture {
             let modelID = "google/nano-banana-3"
             let image = CatalogEntry(id: modelID, kind: .image, displayName: "Nano Banana 3",
@@ -148,7 +154,7 @@ enum ProductionPlanningAcceptanceFixture {
         _ = try ProjectLocalFile.ensureDirectory("production_design/refs", dataRoot: workingRoot)
         try imageBytes(index: 0).write(to: workingRoot.appendingPathComponent(image))
         var design: [String: Any] = [
-            "visual_medium": "live_action_realistic", "visual_medium_notes": "",
+            "visual_medium": (illustrated ? VisualMedium.illustration : .liveActionRealistic).rawValue, "visual_medium_notes": mediumNotes,
             "refs": [["path": image, "note": "Hard side light and a pale neutral background."]],
             "color_script": [], "lighting_anchor": "",
         ]
@@ -170,6 +176,9 @@ enum ProductionPlanningAcceptanceFixture {
         return context
     }
 
+    /// The Bible's style, which an illustrated film's Brief, Design and Treatment state too.
+    private static let filmStyle = "Minimal abstract compositions"
+
     /// The Brief of the abstract Core film.
     /// The director style whose criteria the owner film's style review checks.
     static let ownerDirectorStyle = "director-wes-anderson-symmetry-deadpan"
@@ -190,7 +199,11 @@ enum ProductionPlanningAcceptanceFixture {
         let brief = try YAMLArtifactStore(dataRoot: context.dataRoot).load(Brief.self, at: PipelineLayout.briefFile)
         guard brief.conceptType == .abstract else { throw GateBlocked("Choose the fixture's abstract visual concept in Brief before writing its independent compositions.") }
         try recordStoryChoice(in: context)
-        try await run("write_treatment", args: treatmentArguments(documentFixture: documentFixture), in: context)
+        var arguments = try treatmentArguments(documentFixture: documentFixture)
+        if let notes = brief.visualMediumNotes, !notes.isEmpty, let body = arguments["body_markdown"] as? String {
+            arguments["body_markdown"] = body + "\n\nLook: " + notes + "."
+        }
+        try await run("write_treatment", args: arguments, in: context)
     }
 
     /// The first treatment needs the user's choice of a recorded story variant; an existing choice or treatment stays.
@@ -399,12 +412,13 @@ enum ProductionPlanningAcceptanceFixture {
     }
 
     /// `withPerformer` shows one Bible character in the first shot and blocks it at the approved Design image.
+    /// Its film is illustrated, because the shots are animated stills and people in live action need a real take.
     static func makePromotion(withLookObligation: Bool = false, withPerformer: Bool = false, attachingSketches: Bool = true,
                               agentService: AgentService? = nil, presentation: Presentation = .nativeWindow,
                               finalResolution: VideoResolution = .res1080p,
                               knowledge: ProductionKnowledgeRevisionV1? = nil) async throws -> Context {
         let context = try await makeScript(agentService: agentService, presentation: presentation, finalResolution: finalResolution,
-                                           knowledge: knowledge)
+                                           knowledge: knowledge, illustrated: withPerformer)
         var ready = false
         defer { if !ready { context.document.close() } }
         try await approve("script", in: context)
@@ -849,7 +863,7 @@ enum ProductionPlanningAcceptanceFixture {
              "attributes": [["key": "kind", "value": "geometric symbol"], ["key": "colour", "value": identity.2], ["key": "shape", "value": identity.3]],
              "reference_images": [], "sheets": [["view": "front", "path": destinations[index]]]]
         }
-        try await run("write_bible", args: ["look": try object(LookGuide(style: "Minimal abstract compositions", lightingAnchor: design.lightingAnchor)),
+        try await run("write_bible", args: ["look": try object(LookGuide(style: filmStyle, lightingAnchor: design.lightingAnchor)),
             "characters": characters, "ensembles": [], "props": [], "locations": [],
             "identity_variants": [["base_entity_id": "shape", "variant_entity_id": "shape_blue",
                 "changed_attributes": [["attribute": "colour", "value": "blue"], ["attribute": "shape", "value": "square"]],
@@ -863,7 +877,7 @@ enum ProductionPlanningAcceptanceFixture {
 
     static func writeBible(in context: Context) async throws {
         let design = try YAMLArtifactStore(dataRoot: context.dataRoot).load(ProductionDesign.self, at: PipelineLayout.productionDesignFile)
-        let look = LookGuide(style: "Minimal abstract compositions", palette: "Red, blue and pale white",
+        let look = LookGuide(style: filmStyle, palette: "Red, blue and pale white",
             lighting: "Hard side lighting", lens: "Static frontal view", motionStyle: "One restrained movement per composition",
             lightingAnchor: design.lightingAnchor)
         try await run("write_bible", args: ["look": try object(look), "characters": [], "ensembles": [], "props": [], "locations": []], in: context)

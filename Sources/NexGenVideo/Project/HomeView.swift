@@ -87,7 +87,7 @@ struct HomeView: View {
 
     private var projectGrid: some View {
         let entries = ProjectRegistry.shared.sortedEntries
-        return ScrollView {
+        return SteadyWidthScrollView {
             LazyVGrid(columns: columns, alignment: .leading, spacing: AppTheme.Spacing.xl) {
                 if entries.isEmpty {
                     NewProjectCard(action: appState.startNewProject)

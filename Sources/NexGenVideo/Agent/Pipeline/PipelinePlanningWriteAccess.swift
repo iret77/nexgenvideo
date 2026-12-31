@@ -87,11 +87,11 @@ enum PlanningWriterIO {
     static func json<T: Encodable>(_ value: T) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        return try encoder.encode(value)
+        return try RoomyStack.run { try encoder.encode(value) }
     }
 
     static func read<T: Decodable>(_ type: T.Type, at path: String, dataRoot: URL) throws -> T {
-        try JSONDecoder().decode(type, from: Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: dataRoot)))
+        try RoomyStack.decode(type, from: Data(contentsOf: ProjectLocalFile.resolve(path, dataRoot: dataRoot)))
     }
 
     static func reference(_ path: String, id: String, role: String, dataRoot: URL) throws -> CanonicalArtifactReferenceV1 {

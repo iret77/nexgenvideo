@@ -174,6 +174,8 @@ struct ProductionPictureOpenButton<Label: View>: View {
             label().contentShape(Rectangle()).modifier(ControlKeyboardFocusRing(radius: AppTheme.Radius.sm))
         }
         .buttonStyle(.plain)
+        // One Tab stop: with keyboard navigation the button would be a second one.
+        .focusable(false)
         .focusable().focused($focused)
         .focusEffectDisabled()
         .onKeyPress(keys: [.space, .return]) { _ in open(); return .handled }

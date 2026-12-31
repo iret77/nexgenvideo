@@ -112,7 +112,7 @@ struct GenerationBatchListState {
 struct GenerationBatchList: View {
     let editor: EditorViewModel
     @Binding var state: GenerationBatchListState
-    let reveal: (String) -> Void
+    let reveal: (String, UnitPoint?) -> Void
 
     private struct Attention: Equatable {
         let notices: [GenerationBatchCoordinator.ActivityNotice]
@@ -152,7 +152,7 @@ struct GenerationBatchList: View {
                     let id = snapshot.batch.id
                     GenerationBatchRow(editor: editor, snapshot: snapshot,
                         state: .init(snapshot.journal, hasNotice: noticed.contains(id), isActive: coordinator.activeBatchID == id),
-                        isExpanded: Binding(get: { opened.contains(id) }, set: { setOpen(id, $0) }))
+                        isExpanded: Binding(get: { opened.contains(id) }, set: { setOpen(id, $0) }), reveal: reveal)
                         .id(id)
                 }
             }
@@ -163,7 +163,7 @@ struct GenerationBatchList: View {
             // Runs after the update that opened the row, so the scroll meets its final height.
             .task(id: state.target) {
                 guard let target = state.target else { return }
-                reveal(target.id)
+                reveal(target.id, .top)
                 state.target = nil
             }
         }
@@ -187,8 +187,8 @@ struct GenerationBatchScrolledList: View {
     var body: some View {
         if GenerationBatchList.hasContent(editor) {
             ScrollViewReader { scroll in
-                ScrollView {
-                    GenerationBatchList(editor: editor, state: $state) { scroll.scrollTo($0, anchor: .top) }
+                SteadyWidthScrollView {
+                    GenerationBatchList(editor: editor, state: $state) { scroll.scrollTo($0, anchor: $1) }
                         .padding(.horizontal, AppTheme.Spacing.sm)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
                 }
@@ -205,12 +205,13 @@ private struct GenerationBatchRow: View {
     let snapshot: GenerationBatchStore.Snapshot
     let state: GenerationBatchRowState
     @Binding var isExpanded: Bool
+    let reveal: (String, UnitPoint?) -> Void
 
     var body: some View {
         let id = snapshot.batch.id, title = GenerationBatchPresentation.title(of: snapshot)
         AgentActivityRow(probe: "generation-batch.row." + id, titleProbe: "generation-batch.title." + id, title: title,
             glyph: state.glyph, accessibilityTitle: state.label + ", " + title, isExpanded: $isExpanded) {
-            GenerationBatchContent(editor: editor, snapshot: snapshot, scrolls: false)
+            GenerationBatchContent(editor: editor, snapshot: snapshot, scrolls: false, reveal: reveal)
                 .padding(.top, AppTheme.Spacing.sm)
         }
         .reviewAcceptanceProbe("generation-batch.row-state." + id, text: state.label)
@@ -277,6 +278,10 @@ struct GenerationBatchContent: View {
     let snapshot: GenerationBatchStore.Snapshot
     /// The dock scrolls the tiles itself below its own header; in the AI activity the list around the batches scrolls.
     let scrolls: Bool
+    /// Moves the scroll around the batch to a tile; the dock's own scroll needs none.
+    var reveal: (String, UnitPoint?) -> Void = { _, _ in }
+    /// The tile that takes the focus once the scroll has built it.
+    @State private var focusRequest: String?
     @State private var facts: GenerationBatchFacts?
     @State private var loadedRequest: GenerationBatchFacts.Request?
     /// In the list only a row in view reads the project; the dock always shows its batch.
@@ -297,7 +302,13 @@ struct GenerationBatchContent: View {
         let request = isShown ? GenerationBatchFacts.Request(snapshot, editor: editor) : nil
         VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) {
             actions(presentation, library: library)
-            scrolled($tilesHeight) { tiles(presentation, library: library) }
+            if scrolls {
+                ScrollViewReader { scroll in
+                    scrolled($tilesHeight) { tiles(presentation, library: library) { scroll.scrollTo($0, anchor: $1) } }
+                }
+            } else {
+                tiles(presentation, library: library, reveal: reveal)
+            }
             if !scrolls {
                 GenerationBatchHeader(id: id, presentation: presentation,
                     showsProgress: GenerationBatchRowState(snapshot.journal, hasNotice: false, isActive: false) != .done)
@@ -332,7 +343,7 @@ struct GenerationBatchContent: View {
     private func scrolled<Inner: View>(_ height: Binding<CGFloat?>, @ViewBuilder content: () -> Inner) -> some View {
         if scrolls {
             // The inset keeps a focus ring at the edge visible without moving the tiles off the header's edge.
-            ScrollView {
+            SteadyWidthScrollView {
                 content()
                     .padding(AppTheme.Spacing.xxs)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height.wrappedValue = $0 }
@@ -431,28 +442,42 @@ struct GenerationBatchContent: View {
 
     // MARK: Tiles
 
-    private func tiles(_ presentation: GenerationBatchPresentation, library: [String: MediaAsset]) -> some View {
+    private func tiles(_ presentation: GenerationBatchPresentation, library: [String: MediaAsset],
+                       reveal: @escaping (String, UnitPoint?) -> Void) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: AppTheme.ComponentSize.sheetTileMinWidth), spacing: AppTheme.Spacing.smMd, alignment: .top)],
                   alignment: .leading, spacing: AppTheme.Spacing.smMd) {
             ForEach(presentation.tiles) { tile in
-                tileView(tile, assets: tile.outputs.compactMap { library[$0] })
+                tileView(tile, assets: tile.outputs.compactMap { library[$0] }, order: PictureTabOrder(id: tile.id, request: $focusRequest) { delta in
+                    guard let next = PictureTabOrder.neighbor(of: tile.id, by: delta, in: opening(presentation, library: library)) else { return false }
+                    reveal(next, nil)
+                    focusRequest = next
+                    return true
+                })
                     .truncationMode(tile.name.contains(" · ") ? .middle : .tail)
                     .reviewAcceptanceProbe("generation-batch.state." + tile.id, text: tile.state.rawValue)
             }
         }
     }
 
+    /// The tiles that open something, in request order.
+    private func opening(_ presentation: GenerationBatchPresentation, library: [String: MediaAsset]) -> [String] {
+        presentation.tiles.filter { tile in
+            guard tile.picture == .output, let first = tile.outputs.lazy.compactMap({ library[$0] }).first else { return false }
+            return first.type != .image || (facts?.checked.contains(first.id) == true && editor.mediaViewerImage(first) != nil)
+        }.map(\.id)
+    }
+
     @ViewBuilder
-    private func tileView(_ tile: GenerationBatchPresentation.Tile, assets: [MediaAsset]) -> some View {
+    private func tileView(_ tile: GenerationBatchPresentation.Tile, assets: [MediaAsset], order: PictureTabOrder) -> some View {
         if tile.picture == .output, let first = assets.first {
             Group {
                 if first.type != .image {
-                    GenerationBatchMediaTile(tile: tile, asset: first) { editor.revealAssetInMedia(first) }
+                    GenerationBatchMediaTile(tile: tile, asset: first, order: order) { editor.revealAssetInMedia(first) }
                 } else if facts?.checked.contains(first.id) == true {
                     let images = gallery(tile, assets: assets)
                     if let image = images.first {
                         ProductionImageThumbnail(image: image, images: images, backLabel: backLabel, probe: "generation-batch.open." + first.id,
-                            tile: .init(caption: tile.caption, help: tile.help, accessibilityLabel: tile.accessibilityLabel))
+                            tile: .init(caption: tile.caption, help: tile.help, accessibilityLabel: tile.accessibilityLabel), tabOrder: order)
                     }
                 } else {
                     GenerationBatchTileFrame(caption: tile.caption) { PhaseWorkingIndicator() }
@@ -613,6 +638,7 @@ private struct GenerationBatchTileFrame<Picture: View>: View {
 private struct GenerationBatchMediaTile: View {
     let tile: GenerationBatchPresentation.Tile
     let asset: MediaAsset
+    let order: PictureTabOrder
     let open: () -> Void
     @Environment(EditorViewModel.self) private var editor
     @FocusState private var focused: Bool
@@ -631,9 +657,12 @@ private struct GenerationBatchMediaTile: View {
             }
         }
         .buttonStyle(.plain)
+        // One Tab stop: with keyboard navigation the button would be a second one.
+        .focusable(false)
         .focusable().focused($focused)
         .onKeyPress(.space) { activate(); return .handled }
         .onKeyPress(.return) { activate(); return .handled }
+        .modifier(PictureTabStop(order: order, focused: $focused))
         // Keeps Space here instead of starting playback.
         .onChange(of: focused) { _, value in
             if value { editor.focusedImageThumbnail = focusIdentity }

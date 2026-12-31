@@ -915,11 +915,10 @@ struct TreatmentSummaryView: View {
     }
 
     private func thumbnailGrid(_ images: [ProductionImage], showsLabels: Bool) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: AppTheme.Spacing.md, alignment: .top), count: 3),
-                  alignment: .leading, spacing: AppTheme.Spacing.md) {
+        PictureGrid(columns: 3, spacing: AppTheme.Spacing.md) {
             ForEach(images) { image in
                 ProductionImageThumbnail(image: image, images: images, backLabel: "Treatment",
-                                         probe: "treatment.image." + image.id, fitsColumn: true, showsLabel: showsLabels)
+                                         probe: "treatment.image." + image.id, fitsColumn: true, showsLabel: showsLabels, loadsInView: true)
             }
         }
     }

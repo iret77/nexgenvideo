@@ -6,7 +6,7 @@ import struct
 import tempfile
 import unittest
 
-from media_browser_owner_evidence import FLAGS, CAPTURES, media_browser_owner_evidence, validate
+from media_browser_owner_evidence import CAPTURES, DIALOG_CAPTURES, FLAGS, media_browser_owner_evidence, validate
 
 
 class MediaBrowserOwnerEvidenceTests(unittest.TestCase):
@@ -115,7 +115,8 @@ class MediaBrowserOwnerEvidenceTests(unittest.TestCase):
             "id": identifier, "frame": frame, "newTrackIndex": track, "pixelsPerFrame": 4,
             "point": [frame * 4 + 2, 30], "viewport": [0, 0, 500, 100]}}
             for identifier, frame, track in (("media.moment.a.1.0", 0, 0), ("media.spoken.c.0.5", 45, 1))]
-        images = [self.name + "-" + label + ".png" for label in sorted(CAPTURES)]
+        labels = sorted(CAPTURES) + [label for label, count in DIALOG_CAPTURES.items() for _ in range(count)]
+        images = [self.name + "-" + str(index) + "-" + label + ".png" for index, label in enumerate(labels)]
         for name in images:
             (self.output / name).write_bytes(b"\x89PNG\r\n\x1a\n" + b"synthetic-validator-image" * 100)
         self.row = {"event": "media-browser-owner", "scale": 1.5, "effectiveScale": 1.5, "backingScale": 2,
@@ -267,6 +268,15 @@ class MediaBrowserOwnerEvidenceTests(unittest.TestCase):
         self.assertFalse(validate(self.row, self.output, 1.5))
 
 
+    def test_missing_dialog_picture_or_changed_copy_timeline_fails(self):
+        changed = copy.deepcopy(self.row)
+        changed["screenshots"].pop()
+        self.persist(changed)
+        self.assertFalse(validate(changed, self.output, 1.5))
+        self.persist(self.row)
+        self.write(self.directory / "Search copy.ngv" / "project.json", {**self.timeline, "fps": 24})
+        self.assertFalse(validate(self.row, self.output, 1.5))
+
     def add_search_overlap(self):
         incoming = self.directory / "Incoming"
         incoming.mkdir()
@@ -281,7 +291,8 @@ class MediaBrowserOwnerEvidenceTests(unittest.TestCase):
             entries.append({"id": identifier, "source": {"external": {"absolutePath": "/fixture/" + self.name + "/Incoming/" + filename}}})
         for package, identity in zip((original, copied), identities):
             self.write(package / "ngv.json", {"id": identity})
-            (package / "project.json").write_bytes((self.project / "project.json").read_bytes())
+            fields = list(self.timeline.items())
+            self.write(package / "project.json", dict(fields if package == original else reversed(fields)))
             self.write(package / "media.json", {"entries": entries})
         value = {"originalID": identities[0], "copyID": identities[1],
             "oldGeneration": "20000000-0000-4000-8000-000000000001", "newGeneration": "20000000-0000-4000-8000-000000000002",

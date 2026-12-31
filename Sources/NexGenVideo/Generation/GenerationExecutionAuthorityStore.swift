@@ -339,7 +339,7 @@ struct GenerationExecutionAuthorityStore: Sendable {
         let dataURL = outputFolder.appendingPathComponent(dataName)
         if FileManager.default.fileExists(atPath: archiveURL.path) {
             let existingBytes = try Data(contentsOf: archiveURL)
-            let existing = try JSONDecoder().decode(OutputArchive.self, from: existingBytes)
+            let existing = try RoomyStack.decode(OutputArchive.self, from: existingBytes)
             guard existing == archive, existingBytes == (try GenerationPackageV1.canonicalData(existing)),
                   try FileDigest.sha256(of: dataURL) == receipt.sha256 else {
                 throw GenerationRequestError.storage("A completed generation output cannot replace its durable archive.")
@@ -381,7 +381,7 @@ struct GenerationExecutionAuthorityStore: Sendable {
 
     private func restoreOutput(_ archiveURL: URL, into home: URL) throws -> GenerationBatchOutput {
         let bytes = try Data(contentsOf: archiveURL)
-        let archive = try JSONDecoder().decode(OutputArchive.self, from: bytes)
+        let archive = try RoomyStack.decode(OutputArchive.self, from: bytes)
         guard archive.schema == "generation-execution-output/v1",
               bytes == (try GenerationPackageV1.canonicalData(archive)),
               !archive.dataFilename.contains("/"), !archive.dataFilename.hasPrefix(".") else {

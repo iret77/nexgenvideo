@@ -40,7 +40,10 @@ enum PipelineProductionSubmissionAuthority {
         if shot.predecessor == nil {
             let actual = bundle.plan.bindings.map { CanonicalArtifactReferenceV1(id: $0.assetID,
                 role: $0.semanticJobID, path: $0.path, sha256: $0.sha256) }
-            guard shot.conditioning == actual, shot.route == bundle.receipt.route else { throw changed() }
+            guard shot.conditioning == actual else { throw changed() }
+            guard shot.route == bundle.receipt.route else {
+                throw GateBlocked("The settings of the chosen model or the inputs of this shot changed after its Render Review. Review the shot again before generating it.")
+            }
         }
         try access.revalidate()
     }

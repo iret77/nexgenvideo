@@ -309,6 +309,28 @@ struct DecisionDockIdentityTests {
         }
     }
 
+    /// The acceptance expects a decoded picture only of a tile in view; the grid also builds the tiles below the fold.
+    @Test func aTileBelowTheFoldIsNotOnScreen() {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 334, height: 134), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 334, height: 134))
+        let document = NSView(frame: NSRect(x: 0, y: 0, width: 334, height: 907))
+        let upper = AppRelaunchClickProbeView(frame: NSRect(x: 14, y: 785, width: 306, height: 82))
+        let lower = AppRelaunchClickProbeView(frame: NSRect(x: 14, y: 663, width: 306, height: 82))
+        document.addSubview(upper)
+        document.addSubview(lower)
+        scroll.documentView = document
+        window.contentView = scroll
+        window.orderFront(nil)
+        document.scroll(NSPoint(x: 0, y: 773))
+        #expect(ProductionGeneratedImagesAcceptance.isOnScreen(upper))
+        #expect(!ProductionGeneratedImagesAcceptance.isOnScreen(lower))
+        document.scroll(NSPoint(x: 0, y: 640))
+        #expect(ProductionGeneratedImagesAcceptance.isOnScreen(lower))
+    }
+
     /// The owner acceptance reads the question from the dock, so the dock must hand out what it shows.
     @Test func theDockHandsOutTheReopenQuestionItShows() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("decision-dock-\(UUID().uuidString)", isDirectory: true)

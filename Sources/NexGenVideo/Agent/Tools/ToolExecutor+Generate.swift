@@ -1383,6 +1383,10 @@ extension ToolExecutor {
             sourceSeconds: trimmed?.durationSeconds ?? sourceAsset.duration
         )
         let editSeconds = editDuration.seconds ?? initialCapabilities.durationCapabilities.maximumSeconds ?? 0
+        if productionRouting == nil, initialCapabilities.inputPolicy.preservesSourceComposition,
+           initialCapabilities.aspectRatios.isEmpty, let asked = args.string("aspectRatio"), !asked.isEmpty {
+            throw ToolError("\(model.displayName) keeps the source video's format, so aspectRatio \(asked) cannot be ordered. Leave it out, or choose a source video in that format.")
+        }
         let editAspectRatio = productionRouting?.selection.requirement.aspectRatio
             ?? args.string("aspectRatio") ?? ""
         let editResolution = productionRouting?.selection.requirement.resolution

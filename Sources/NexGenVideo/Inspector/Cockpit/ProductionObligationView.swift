@@ -30,7 +30,7 @@ struct ProductionObligationView: View {
     }
 
     var body: some View {
-        ScrollView {
+        SteadyWidthScrollView {
             VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
                 HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.sm) {
                     Text("Shot references").interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
@@ -275,8 +275,7 @@ private struct ProductionObligationRow: View {
     }
 
     private func tiles(_ candidates: [ProductionReferenceCandidate]) -> some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: AppTheme.ComponentSize.sheetTileMinWidth), spacing: AppTheme.Spacing.sm)],
-                  alignment: .leading, spacing: AppTheme.Spacing.sm) {
+        PictureGrid {
             ForEach(candidates) { candidate in
                 let chosen = !skip && candidate.id == assetID
                 // While the typed range is not valid there is no frame that stands for it.
@@ -470,6 +469,8 @@ private struct ProductionReferenceTile: View {
     var body: some View {
         Button { focused = true; select() } label: { face }
             .buttonStyle(FilmTileButtonStyle())
+            // One Tab stop: with keyboard navigation the button would be a second one.
+            .focusable(false)
             .focusable().focused($focused)
             .focusEffectDisabled()
             .onKeyPress(.return) { select(); return .handled }
