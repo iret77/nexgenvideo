@@ -64,7 +64,9 @@ def film_delivery_evidence(directory, delivery):
         if not (movie_sha == delivery.get('outputSHA256') and poster_sha == delivery.get('posterSHA256')
                 and attempt.get('schema') == 'delivery-attempt/v1' and attempt.get('status') == 'succeeded'
                 and attempt.get('output_sha256') == movie_sha and attempt.get('output_byte_count') == movie.stat().st_size
-                and qc.get('passed') is True and type(qc.get('audio_channels')) is int and qc['audio_channels'] > 0
+                and qc.get('passed') is True and type(qc.get('audio_channels')) is int
+                # A film is silent only when the acceptance found no sound in any of its placed sources.
+                and (qc['audio_channels'] > 0) is delivery.get('expectsSound', True)
                 and finished['schema'] == 'production-finished-evidence/v1'
                 and digest_string(finished['timelineSHA256'])
                 and finished['timelineSHA256'] == attempt['finished_timeline_sha256']

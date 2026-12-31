@@ -91,13 +91,15 @@ def timeout_for(case, section=None):
     # Each backend runs a 34-shot review with preparation, cancellation and a 300-second context stall limit.
     if case == 'hoststates':
         return 1800
+    # One take (about 530 s) or two (about 730 s on macrunner) with every repair decision, then the whole film; a hosted Mac is slower.
+    if case in {'aienhanced', 'framecontinuation', 'nativeextension'}:
+        return 1800
     # Native editing and export precede the rendered adjustment and undo comparisons.
     # The export formats pass through 21 file dialogs besides their exports.
     if case in {'genericnle', 'exportformats'}:
         return 1200
-    if case in {'modelchoice', 'filmflow', 'analysis', 'ledger', 'captionrevision', 'layeredtimeline', 'aienhanced', 'framecontinuation',
-                'nativeextension', 'animatedstill', 'frames', 'performance', 'performanceroles',
-                'storyboard'}:
+    if case in {'modelchoice', 'filmflow', 'analysis', 'ledger', 'captionrevision', 'layeredtimeline',
+                'animatedstill', 'frames', 'performance', 'performanceroles', 'storyboard'}:
         return 600
     if case in {'embeddedtools', 'mediabrowser', 'timelineediting', 'chronologynegative', 'sanitynegative', 'manualvideomodes',
                 'sourceoperations', 'appnle', 'animationaudio', 'manualgeneration', 'textcaptions'}:
