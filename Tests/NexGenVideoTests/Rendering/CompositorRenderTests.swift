@@ -287,6 +287,20 @@ extension CompositorRenderTests {
         #expect(isWhite(f.br), "transparent overlay region shows bg through: \(f.br)")
     }
 
+    @Test func standardDefinitionSourceKeepsItsColorInTheFilm() async throws {
+        let url = try await FixtureVideo.write(scenes: [.init(rgb: (255, 0, 0), seconds: 2)], fps: 30,
+                                               standardDefinitionColor: true)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let source = try await AVAssetImageGenerator(asset: AVURLAsset(url: url)).image(at: .zero).image
+        let shown = Frame(bytes: ColorProbeHelpers.srgbBytes(source, size: Self.size), w: Int(Self.size.width)).center
+        #expect(shown.g > 25, "the source must need a conversion to Rec. 709: \(shown)")
+
+        let clip = Fixtures.clip(id: "sd", mediaRef: "sd", start: 0, duration: 60)
+        let film = try await Self.render(Self.timelineWith(Fixtures.videoTrack(clips: [clip])), frame: 15,
+                                         imageURLs: ["sd": url]).center
+        #expect(max(abs(film.r - shown.r), abs(film.g - shown.g), abs(film.b - shown.b)) <= 12, "source \(shown), film \(film)")
+    }
+
     @Test func adjacentClipsBothRender() async throws {
         var second = CompositorFixtures.patternClip(id: "c2", start: 30, duration: 30)
         second.transform = Transform(flipHorizontal: true)
