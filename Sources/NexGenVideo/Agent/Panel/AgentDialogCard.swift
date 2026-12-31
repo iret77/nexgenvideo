@@ -350,6 +350,7 @@ struct AgentDialogCard: View {
                             }
                             .interfaceFont(size: AppTheme.Typography.ui)
                             .fixedSize(horizontal: false, vertical: true)
+                            .contentShape(Rectangle())
                         }
                         .toggleStyle(.checkbox)
                         .focused($focusedControl, equals: .choice(section.id + ":" + row.id))
@@ -381,6 +382,7 @@ struct AgentDialogCard: View {
                             }
                             .interfaceFont(size: AppTheme.Typography.ui)
                             .fixedSize(horizontal: false, vertical: true)
+                            .contentShape(Rectangle())
                         }
                         .toggleStyle(.checkbox)
                         .focused($focusedControl, equals: .choice(section.id + ":" + row.id))
@@ -1059,6 +1061,8 @@ private struct ChoiceControls: View {
                 label(option)
                     .interfaceFont(size: AppTheme.Typography.ui)
                     .foregroundStyle(AppTheme.Text.primaryColor)
+                    // The gap between symbol and text belongs to the answer too.
+                    .contentShape(Rectangle())
             }
             .toggleStyle(.checkbox)
         } else {
