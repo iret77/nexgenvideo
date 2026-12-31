@@ -104,17 +104,20 @@ enum ProductionPhaseStateOwnerAcceptance {
 
     private static func expectStart(_ phase: String, editor: EditorViewModel, driver: ProductionVisualSourcesDriver, window: NSWindow) async throws {
         editor.revealReviewSurface(for: phase)
-        try await driver.wait("the new phase shows Start") {
+        let showsStart = {
             driver.text("production.phase.header", in: window) == "Not started"
                 && driver.text("pipeline.overview.dock.continue", in: window) == "Start"
                 && driver.text("pipeline.overview.select." + phase, in: window) == "Not started"
         }
+        try await driver.wait("the new phase shows Start", showsStart)
+        // A background check may show Checking again; the settled window and the texts below belong to one moment.
+        try await driver.waitForPresentation(of: window, control: "pipeline.overview.dock.continue",
+            requiredViewport: AppTheme.Window.projectMin, ready: showsStart)
         guard WorkspaceUIAcceptance.probeFrame(identifier: "pipeline.overview.approve." + phase, in: window) == nil,
               let reason = driver.text("pipeline.overview.dock.reason", in: window),
               reason == driver.text("production.phase.empty", in: window), !reason.contains("missing"), !reason.contains("incomplete") else {
             throw GateBlocked("A new phase offered approval or an artifact error.")
         }
-        try await driver.waitForPresentation(of: window, control: "pipeline.overview.dock.continue", requiredViewport: AppTheme.Window.projectMin)
         try driver.visible(["pipeline.overview.dock.continue", "production.direction"], in: window)
     }
 

@@ -187,8 +187,9 @@ enum AgentReviewChildOwnerAcceptance {
             try driver.record("actual completed aggregate", fields: ["runID": final.runID.uuidString.lowercased(),
                 "authorizationCount": final.authorizations.count, "completedPages": manifest.pages.count,
                 "chatSHA256": FileDigest.sha256(of: after), "receiptCount": receipts])
-            let responsiveness = try heartbeat.result()
+            let responsiveness = heartbeat.result()
             try write(responsiveness, to: output.appendingPathComponent("actual-ui-heartbeats.json"))
+            try heartbeat.requireResponsive()
             let result: [String: Any] = ["backend": backend.rawValue, "liveAgent": false,
                 "transport": backend == .anthropicAPI ? "Actual AnthropicClient HTTP/SSE through isolated URLProtocol fixture" : "Controlled CLI NDJSON through actual ClaudeStreamDecoder; no CLI launch",
                 "scale": scale, "viewport": [window.contentView!.bounds.width, window.contentView!.bounds.height],
@@ -228,11 +229,18 @@ enum AgentReviewChildOwnerAcceptance {
         func sampledRunning(after time: TimeInterval) -> Bool {
             samples.contains { ($0["time"] as? Double ?? 0) > time && $0["state"] as? String == "running" }
         }
-        func result() throws -> [String: Any] {
-            guard samples.count >= 2, maximumGap.isFinite, maximumGap <= 0.5,
-                  samples.contains(where: { $0["state"] as? String == "running" }) else {
-                throw failed("The actual main-actor heartbeat exceeded 500 ms or did not observe running review.")
+        func requireResponsive() throws {
+            guard samples.count >= 2, samples.contains(where: { $0["state"] as? String == "running" }) else {
+                throw failed("The main-actor heartbeat did not observe the running review.")
             }
+            guard maximumGap.isFinite, maximumGap <= 0.5 else {
+                let late = samples.filter { ($0["gapSeconds"] as? Double ?? 0) > 0.5 }
+                let worst = late.max { ($0["gapSeconds"] as? Double ?? 0) < ($1["gapSeconds"] as? Double ?? 0) }
+                throw failed("The main actor was blocked for \(maximumGap) s (limit 0.5 s), \(late.count) of \(samples.count) samples late; "
+                    + "worst while \(worst?["state"] as? String ?? "") at \(worst?["stage"] as? String ?? "").")
+            }
+        }
+        func result() -> [String: Any] {
             return ["intervalSeconds": 0.05, "maximumAllowedGapSeconds": 0.5, "maximumGapSeconds": maximumGap,
                 "boundaries": boundaries, "samples": samples]
         }
