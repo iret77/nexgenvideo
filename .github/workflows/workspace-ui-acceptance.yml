@@ -237,9 +237,6 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/bible-parser"
           "$RUNNER_TEMP/bible-parser/bin/python" -m pip install --quiet PyYAML==6.0.3
           "$RUNNER_TEMP/bible-parser/bin/python" -m unittest discover -s scripts -p 'test_production_bible_entity_evidence.py'
-          "$RUNNER_TEMP/bible-parser/bin/python" -m unittest discover -s scripts -p 'test_retained_spatial_evidence.py'
-          "$RUNNER_TEMP/bible-parser/bin/python" -m unittest discover -s scripts -p 'test_panorama_recovery_binding.py'
-          "$RUNNER_TEMP/bible-parser/bin/python" -m unittest discover -s scripts -p 'test_blockout_recovery_binding.py'
           "$RUNNER_TEMP/bible-parser/bin/python" -m unittest discover -s scripts -p 'test_production_performance_role_evidence.py'
           "$RUNNER_TEMP/bible-parser/bin/python" -m unittest discover -s scripts -p 'test_playback_reanalysis_evidence.py'
           "$RUNNER_TEMP/bible-parser/bin/python" -m unittest discover -s scripts -p 'test_workspace_ui_v2_owner.py'

@@ -15,7 +15,12 @@ HARNESS_PATHS = {
     "scripts/test_diagnostic_acceptance.py",
 }
 CAPTURE_HARNESS_PATHS = HARNESS_PATHS | {".github/workflows/release.yml", "scripts/verify_hang_startup.py"}
-SIGNED_BPY_HARNESS_PATHS = HARNESS_PATHS | {".github/workflows/bpy-runtime-acceptance.yml"}
+SIGNED_BPY_HARNESS_PATHS = HARNESS_PATHS | {
+    ".github/workflows/bpy-runtime-acceptance.yml",
+    "scripts/bpy_scene_acceptance.py",
+    "scripts/test_bpy_scene_acceptance.py",
+    "scripts/test_bpy_directory_accounting.py",
+}
 SIGNED_JOURNEY_BASE_HARNESS_PATHS = SIGNED_BPY_HARNESS_PATHS | {
     ".github/workflows/external-gui-acceptance.yml",
     "scripts/external-gui/acceptance.py",

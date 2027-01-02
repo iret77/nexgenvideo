@@ -632,26 +632,26 @@ class SignedBpyCandidateTests(unittest.TestCase):
         for path in ("Sources/NexGenVideo/App/NexGenVideoApp.swift", "Package.resolved", "Package.swift",
                      "scripts/bundle.sh", ".github/workflows/release.yml", "Info.plist",
                      "musicvideo/manifest.json", "scripts/consume_bpy_distributable_source.py",
-                     ".github/actions/prepare-bpy-source/action.yml", "scripts/bpy_runtime_acceptance.py"):
+                     ".github/actions/prepare-bpy-source/action.yml", "scripts/signed_scene_history.py"):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.check([*SIGNED_BPY_HARNESS_PATHS, path])
 
     def test_distribution_source_comes_from_its_app_artifact_without_sibling_job(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/bpy-runtime-acceptance.yml").read_text()
         receipt = workflow.split("name: managed-bpy-source-receipt-", 1)[0].rsplit("      - uses:", 1)[1]
-        self.assertIn("if: inputs.runtime_run_id == '' && !inputs.distribution", receipt)
+        self.assertIn("if: matrix.scope == 'scene-history' && inputs.runtime_run_id == '' && !inputs.distribution", receipt)
         source = workflow.split("      - name: Prepare qualified source for the original CI app\n", 1)[1].split("      - name:", 1)[0]
-        self.assertIn("if: inputs.runtime_run_id != '' || inputs.distribution", source)
+        self.assertIn("if: matrix.scope == 'scene-history' && (inputs.runtime_run_id != '' || inputs.distribution)", source)
         self.assertIn("ORIGINAL_SOURCE: ${{ inputs.expected_source_sha || github.sha }}", source)
         self.assertIn('--receipt "$RUNNER_TEMP/download/bpy-source/bpy-source-receipt.json"', source)
-        relocate = workflow.split("      - name: Relocate the exact app and prepare denied resources\n", 1)[1].split("      - name:", 1)[0]
+        relocate = workflow.split("      - name: Verify the exact app\n", 1)[1].split("      - name:", 1)[0]
         for command in ('scripts/verify_bpy_bundle.sh "$APP" --distribution', 'xcrun stapler validate "$APP"',
                         'spctl -a -vvv -t exec "$APP"', 'codesign --verify --strict --verbose=2 "$APP"'):
             self.assertIn(command, relocate)
 
     def test_signed_bpy_refuses_an_app_that_differs_from_the_verified_image(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/bpy-runtime-acceptance.yml").read_text()
-        step = workflow.split("      - name: Relocate the exact app and prepare denied resources\n", 1)[1].split("\n      - ", 1)[0]
+        step = workflow.split("      - name: Verify the exact app\n", 1)[1].split("\n      - ", 1)[0]
         self.assertIn("EXPECTED_APP_TREE: ${{ inputs.expected_app_tree_sha256 }}", step)
         script = textwrap.dedent(step.split("        run: |\n", 1)[1])
         check = "set -euo pipefail\nAPP=app\n" + script.split('APP="$RUNNER_TEMP/relocated/NexGenVideo.app"\n', 1)[1].split("codesign", 1)[0]
@@ -736,7 +736,7 @@ class SignedBpyCandidateTests(unittest.TestCase):
     def test_resumed_source_preparation_passes_the_original_receipt_identity(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/bpy-runtime-acceptance.yml").read_text()
         step = workflow.split("      - name: Prepare qualified source for the original CI app\n", 1)[1].split("      - name:", 1)[0]
-        self.assertIn("if: inputs.runtime_run_id != '' || inputs.distribution", step)
+        self.assertIn("if: matrix.scope == 'scene-history' && (inputs.runtime_run_id != '' || inputs.distribution)", step)
         self.assertIn("ORIGINAL_SOURCE: ${{ inputs.expected_source_sha || github.sha }}", step)
         script = textwrap.dedent(step.split("        run: |\n", 1)[1])
         with tempfile.TemporaryDirectory() as temporary:
@@ -753,7 +753,7 @@ class SignedBpyCandidateTests(unittest.TestCase):
                              "--output-directory", str(root / "source"), "--source-sha", self.source,
                              "--receipt", str(root / "download/bpy-source/bpy-source-receipt.json")])
         normal = workflow.split("      - uses: ./.github/actions/prepare-bpy-source\n", 1)[1].split("      - name:", 1)[0]
-        self.assertIn("if: inputs.runtime_run_id == '' && !inputs.distribution", normal)
+        self.assertIn("if: matrix.scope == 'scene-history' && inputs.runtime_run_id == '' && !inputs.distribution", normal)
 
     def test_signed_retry_is_source_gated_and_runs_distribution_acceptance(self):
         workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/diagnostic-acceptance.yml").read_text()

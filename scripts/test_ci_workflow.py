@@ -1,15 +1,12 @@
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import textwrap
-import time
 import unittest
 from pathlib import Path
-import test_bpy_runtime_acceptance as scope_fixtures
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -128,130 +125,6 @@ class CIWorkflowTests(unittest.TestCase):
             self.assertIn("${{ runner.temp }}/" + path, diagnostic)
         self.assertIn("if-no-files-found: error", diagnostic)
         self.assertIn("retention-days: 14", diagnostic)
-
-    def test_bpy_host_crash_cleanup_rejects_an_orphan_in_the_first_mode(self):
-        workflow = (WORKFLOWS / "bpy-runtime-acceptance.yml").read_text()
-        step = workflow.split("      - name: Prove pre-lease and post-exec host-crash cleanup\n", 1)[1]
-        step = step.split("      - name:", 1)[0]
-        run = textwrap.dedent(step.split("        run: |\n", 1)[1])
-        cases = ((True, False, False, False, False), (False, False, False, False, False),
-                 (False, True, False, False, False), (False, False, True, False, False),
-                 (False, False, False, True, False), (False, False, False, False, True))
-        for orphan, ordinary_failure, capture_orphan, capture_failure, scope_failure in cases:
-            with self.subTest(first_mode_orphan=orphan, ordinary_failure=ordinary_failure,
-                              capture_orphan=capture_orphan, capture_failure=capture_failure, scope_failure=scope_failure), \
-                 tempfile.TemporaryDirectory() as directory:
-                root = Path(directory)
-                (root / "scope-events.json").write_text(json.dumps(scope_fixtures.StorageScopeProofTests().events()))
-                app = root / "relocated/NexGenVideo.app/Contents/MacOS/NexGenVideo"
-                app.parent.mkdir(parents=True)
-                app.write_text(textwrap.dedent("""\
-                    #!/usr/bin/env python3
-                    import json, os, signal, uuid
-                    from pathlib import Path
-                    mode = os.environ["NGV_SELFTEST_BPY_HOST_CRASH"]
-                    with open(os.environ["FAKE_APP_CALLS"], "a") as calls:
-                        calls.write(mode + "\\n")
-                    Path(os.environ["FAKE_MODE"]).write_text(mode + "\\n")
-                    if os.environ["FAKE_ORDINARY_FAILURE"] == "1":
-                        raise SystemExit(1)
-                    proof = dict(schema=1, mode=mode, state="running", pid=os.getpid(),
-                                 sourceSHA=os.environ["EXPECTED_SOURCE"], jobID=str(uuid.uuid4()),
-                                 supervisorPID=100000000)
-                    if mode == "before-authorization":
-                        proof["authorizationID"] = str(uuid.uuid4())
-                    else:
-                        proof["workerPID"] = 100000001
-                    Path(os.environ["NGV_SELFTEST_BPY_HOST_CRASH_EVIDENCE"]).write_text(json.dumps(proof))
-                    os.kill(os.getpid(), signal.SIGKILL)
-                    """))
-                (root / "scripts").mkdir()
-                shutil.copyfile(ROOT / "scripts/bpy_runtime_acceptance.py", root / "scripts/bpy_runtime_acceptance_impl.py")
-                for name in ("run_macos_tests.py", "isolated_test_home.py", "file_dialog_ui.py", "verify_swift_test_output.py"):
-                    shutil.copyfile(ROOT / "scripts" / name, root / "scripts" / name)
-                (root / "scripts/bpy_runtime_acceptance.py").write_text(textwrap.dedent("""\
-                    from contextlib import contextmanager
-                    import json, os
-                    from pathlib import Path
-                    import bpy_runtime_acceptance_impl as harness
-
-                    @contextmanager
-                    def macos_log_fixture(output):
-                        def record(event):
-                            with open(os.environ["FAKE_CAPTURE_CALLS"], "a") as calls:
-                                calls.write(event + ":" + output.name + "\\n")
-                        record("enter")
-                        if os.environ["FAKE_CAPTURE_FAILURE"] == "1":
-                            raise AssertionError("synthetic macOS log startup failure")
-                        try:
-                            yield
-                        finally:
-                            record("exit")
-                            process = json.loads((output / "process.json").read_text())
-                            events = json.loads(Path(os.environ["FAKE_SCOPE_EVENTS"]).read_text())
-                            for event in events:
-                                if event["processID"] == 123:
-                                    event["processID"] = process["pid"]
-                                event["processImagePath"] = event["processImagePath"].replace(
-                                    "/fixture", str(Path(os.environ["RUNNER_TEMP"]) / "relocated"))
-                                if os.environ["FAKE_SCOPE_FAILURE"] == "1":
-                                    event["eventMessage"] = event["eventMessage"].replace("errno=1", "errno=0")
-                            (output / "open-events.ndjson").write_text("\\n".join(json.dumps(event) for event in events))
-
-                    harness.capture_open_logs = macos_log_fixture
-                    harness.main()
-                    """))
-                app.chmod(0o755)
-                binary = root / "bin"
-                binary.mkdir()
-                pgrep = binary / "pgrep"
-                pgrep.write_text(textwrap.dedent("""\
-                    #!/bin/bash
-                    set -euo pipefail
-                    if [[ "$*" == *"/usr/bin/log stream"* ]]; then
-                      [ "$FAKE_CAPTURE_ORPHAN" = 1 ] && [ "$(cat "$FAKE_MODE")" = before-authorization ]
-                      exit $?
-                    fi
-                    if [ "$FAKE_FIRST_ORPHAN" = 1 ] && [ "$(cat "$FAKE_MODE")" = before-authorization ]; then
-                      exit 0
-                    fi
-                    exit 1
-                    """))
-                pgrep.chmod(0o755)
-                sleep = binary / "sleep"
-                sleep.write_text("#!/bin/sh\nexit 0\n")
-                sleep.chmod(0o755)
-                env = dict(os.environ, RUNNER_TEMP=str(root), PATH=str(binary) + os.pathsep + os.environ["PATH"],
-                           FAKE_APP_CALLS=str(root / "calls"), FAKE_MODE=str(root / "mode"),
-                           FAKE_CAPTURE_CALLS=str(root / "capture-calls"),
-                           FAKE_CAPTURE_ORPHAN="1" if capture_orphan else "0",
-                           FAKE_CAPTURE_FAILURE="1" if capture_failure else "0",
-                           FAKE_SCOPE_EVENTS=str(root / "scope-events.json"), FAKE_SCOPE_FAILURE="1" if scope_failure else "0",
-                           FAKE_FIRST_ORPHAN="1" if orphan else "0", EXPECTED_SOURCE="a" * 40,
-                           FAKE_ORDINARY_FAILURE="1" if ordinary_failure else "0",
-                           NGV_BPY_DIAGNOSTIC_DEADLINE=str(time.time() + 1200))
-                result = subprocess.run(
-                    ["bash", "--noprofile", "--norc", "-c", run], cwd=root, env=env,
-                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=10,
-                )
-                failed = orphan or ordinary_failure or capture_orphan or capture_failure or scope_failure
-                self.assertEqual(result.returncode, 1 if failed else 0, result.stdout)
-                expected = [] if capture_failure else ["before-authorization"] if failed else ["before-authorization", "after-authorization"]
-                actual = (root / "calls").read_text().splitlines() if (root / "calls").exists() else []
-                self.assertEqual(actual, expected)
-                captures = (["enter:host-crash-before-authorization"] if capture_failure else
-                            [event + ":host-crash-" + mode for mode in expected for event in ("enter", "exit")])
-                self.assertEqual((root / "capture-calls").read_text().splitlines(), captures)
-                if orphan:
-                    self.assertIn("orphan bpy process after before-authorization", result.stdout)
-                if ordinary_failure:
-                    self.assertIn("host probe failed before its crash was armed", result.stdout)
-                if capture_orphan:
-                    self.assertIn("orphan open diagnostic capture after before-authorization", result.stdout)
-                if capture_failure:
-                    self.assertIn("synthetic macOS log startup failure", result.stdout)
-                if scope_failure:
-                    self.assertIn("mount accessible before bookmark scope", result.stdout)
 
     def test_merge_gate_requires_every_selected_job(self):
         text = CI.read_text().split("  merge_gate:\n", 1)[1]

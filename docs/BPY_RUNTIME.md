@@ -123,12 +123,10 @@ identical process ends the address-space walk only after at least one region. Pr
 stale ownership, and visibility or malformed-kernel-view errors fail closed. Normal file renames do
 not create a path-to-`lstat` gap; incomplete directory re-resolution, permission failures, entry-level
 errors, and malformed attribute records remain fatal.
-The runtime workflow also invokes the bundled service's fixed directory-deletion probe directly.
-It first traverses a nested file, then deletes that queued directory before the real scanner resolves
-its inode. Exact event order, retained-file identity/bytes and a healthy three-snapshot followup are
-required. This checks the native directory scanner on macrunner and records the actual OS; it does not substitute for XPC or bpy execution.
-The retained-runtime preflight rejects changes to this service's source. Earlier app artifacts remain
-bound to their earlier harness; they cannot supply this new probe's evidence.
+`scripts/test_bpy_directory_accounting.py` compiles this accounting code from the service source and
+runs it against real files on macOS: deletion between listing and opening, the byte and file limits,
+deleted files that stay open, and writes outside the managed roots. It runs in the script suite and in the
+runtime workflow. It does not substitute for XPC or bpy execution.
 The service deliberately does not treat cumulative process write-I/O as disk occupancy: overwrites
 and healthy temp-file churn can increase it without increasing retained storage. A violation asks
 the exact native supervisor to terminate its directly owned worker and does not yield a candidate.
@@ -185,26 +183,13 @@ The kernel rejects symlinks anywhere in the path using `O_NOFOLLOW_ANY`; opening
 does not require read access to ancestors outside the bookmark's granted subtree.
 Host resolution and service failure diagnostics compare bookmark digests and volume metadata without
 recording capability bytes.
-Native acceptance requires PID- and session-bound evidence that the first sandboxed open is denied
-before resolving the bookmark and that the same mount passes all checks afterwards.
-The worker and data roles each prove that transition with their own lease ID, device, capacity and
-exact host bookmark digest; one role cannot stand in for the other. Both roles remain bound to the
-same original preparation, connection owner, service PID/start and event order. Forged device,
-capacity and path leases must fail on fresh session IDs at the storage validation stage, with the
-specific Cocoa identity error; missing-path or later session failures cannot satisfy those controls.
-Their evidence stores bookmark hashes only.
+The service logs the same open before and after resolving the bookmark; no acceptance check evaluates that log.
+Unit tests cover forged pair, role, device, capacity and path leases.
 The runtime kernel must reject both ancestor and leaf symlinks while permitting a searchable but
-unreadable ancestor. The existing host-crash, sandbox-denial and physical-storage probes still apply.
-This path is prepared for native verification; successful cross-process resolution is not yet proven.
-Native acceptance includes a real 64 MiB-volume ENOSPC probe while fileports, Mach memory entries or
-queued SCM_RIGHTS retain an unlinked file (or the applicable channel is actually denied). These probes
-are prepared but unexecuted. Acceptance still must prove bounded image growth, XPC container access,
-all attach/close/crash transitions,
-and rejection of replaced image/mount/symlink identities. None of these new volume claims is marked
-verified by source inspection. Disk-quota completeness remains a distribution blocker until those
-actual macrunner results exist, with the runtime OS recorded. The controlled virtual-mapping case requires exactly 8 GiB of untouched
-`PROT_NONE` address space and its deallocation, with no enforced `RLIMIT_AS` ceiling. It does not
-allocate 8 GiB of physical memory. `RLIMIT_NPROC` supplies the kernel fork/spawn barrier for the non-root app
+unreadable ancestor.
+No shipped-app check fills the private volume or retains an unlinked file through a fileport, a Mach
+memory entry or queued SCM_RIGHTS; those cases need a hostile program inside the worker. They stay
+unproven on the signed app. No `RLIMIT_AS` ceiling is enforced. `RLIMIT_NPROC` supplies the kernel fork/spawn barrier for the non-root app
 identity. Process-tree polling is cleanup and evidence around that barrier, not a replacement for
 it. The host launches a native supervisor while Python is still gated. It records the supervisor's
 exact PID, bundled executable and XNU start time in both durable role journals before releasing the
@@ -231,9 +216,7 @@ Recovery covers the supervisor and its single recorded worker; the kernel fork b
 additional Python descendants. Detach receipts are bounded by the 65,536-execution transport cap.
 Recovery waits for asynchronous spawn completion, report EOF and exact worker-exit proof within the
 earliest original cleanup deadline. Queue delay consumes that same five-second budget; a supervisor's
-exit alone never completes recovery. Service-death probes separately stop a still-held launch and
-an exec-replaced worker. The latter writes an atomic marker; both probes independently check the
-captured process identity after recovery.
+exit alone never completes recovery.
 If an external actor forcibly kills
 the supervisor while its transport is lost, a surviving worker or unavailable cleanup proof retains
 the service slot and storage for restart recovery. This case does not authorize foreign-PID signals
@@ -432,39 +415,13 @@ The distribution gate runs before release builds, including dry runs, and before
 CI app upload. A blocked lock prevents these binary transfers. Replay-only diagnostic builds explicitly
 omit Python/bpy with `--without-bpy-runtime-for-ci-transfer`; they cannot provide 3D acceptance.
 
-## Prepared Actions acceptance
+## Actions acceptance
 
-Owned bpy acceptance processes select the normal `-hangDiagnosticMode disabled` preference for
-that launch only, including the derived boundary fixture; the choice is not persisted. Ordinary
-first-launch consent is unchanged. The independent main-thread hang watchdog stays active and its
-reports and samples are still collected. The recorder stays off because this self-test deliberately
-blocks the main actor; recorder recovery or startup-failure dialogs would block its continuations.
-
-The first scene's actual response and staged output names are saved to
-`acceptance-scene-response.json` before its result gate, including when that gate fails.
-The full Actions self-test also retains each accepted job on the client's `runJob` → `finish` path in
-immutable `job-response-*.json` files: the client result, last successfully decoded server reply and host permit
-decision. `finishReturned` describes terminal handling; missing responses and permit receipts are
-explicitly marked unavailable, and a thrown error is retained. Only the last reply is retained, up to
-8 MiB; oversized replies are marked as not retained. `warm-job.json` identifies the warm no-op job
-before execution. When the self-test run fails before shutdown, `runtime-failure-observation.json`
-preserves the partial resource trace. These diagnostics are not acceptance evidence; the complete
-result gates remain unchanged. A failed protocol-probe terminal state also writes one partial
-`job-response-*.json` record behind the same CI, self-test and evidence-directory gate: the last
-successfully decoded reply up to 8 MiB, the initial replay response, no permit receipt and
-service-declared output names. It is diagnostic data, not acceptance evidence.
-
-Cross-document isolation uses the other document's retained confirmed scene file. Its host-visible
-SHA-256 must match the first trusted verification before the second document runs, and the second
-verifier must report a permission denial for that same file. `native-duplicate-replay.json` records
-the actual confirmed replay and changed-source refusal; `native-cross-document-denial.json` binds
-the host scene hash and path to the second document's verification.
-Both records are diagnostic localization aids behind the self-test evidence gate; they do not
-replace acceptance evidence or the complete result gates.
-
-The runtime driver binds the verifier's configuration to the exact worker volume, slot, session
-and original scene job recorded by the protocol and scene receipts. The session root remains on
-the separate data volume.
+The app supports two acceptance scopes, selected by `NGV_SELFTEST_BPY_SCOPE`: `scene-history` and
+`scene-editing`. They run through `execute_history` in `scripts/signed_scene_history.py` for the Core app, the
+internal disk image and the release. The launch selects `-hangDiagnosticMode disabled` for that process
+only; ordinary first-launch consent is unchanged and the independent main-thread hang watchdog stays active.
+When a scope fails, `runtime-failure-observation.json` preserves the partial resource trace.
 
 `.github/workflows/bpy-source-closure.yml` is a manual/reusable source-evidence workflow bound to
 `github.sha`. Its Linux job assembles the exact source/notice closure and independently validates the
@@ -478,14 +435,19 @@ hash-pinned before declaring readiness; adding its public pin does not change ar
 
 `ci.yml` and `ci-batch.yml` consume the exact qualified source pair through
 `bpy-qualified-source.yml` and `prepare-bpy-source`. Before publication they retrieve the pinned
-successful Actions artifact; afterward they retrieve the same bytes from the fixed original release
-tag. Every consumer rechecks the current hashes and independent distribution gate. The app is compiled and tested once on
+successful Actions artifact; afterward they retrieve the same bytes from the newest public app release that
+carries the pinned pair. Every consumer rechecks the current hashes and independent distribution gate. The app is compiled and tested once on
 `macrunner`; native bpy and workspace acceptance consume its exact transferred artifact on
 `macrunner`, recording the runtime OS actually used. Standalone workspace acceptance can build its own artifact through the same source gate.
 The workspace scopes include `all`, `filmreview`, `activity` and `planning`.
 
 `.github/workflows/bpy-runtime-acceptance.yml` is reusable and builds nothing. It verifies the exact
-source commit, relocated bundle, runtime and source archives before real runtime execution. Release
+source commit, app tree, signature, notarization ticket, bundle, runtime and source archives, then installs the
+app and runs both scene scopes through `scripts/bpy_scene_acceptance.py`. After the `scene-history` scope it
+starts the app again, stops the running Blender worker, asks the kernel whether the sandboxes of the worker and
+its service refuse network and outside file access, and for the worker also fork, signal and exec, kills the
+app and requires the supervisor and the worker to disappear. A crash before the worker is released from its
+launch gate lasts milliseconds and is covered by unit tests only. Release
 invokes it with the signed, notarized and stapled app from its DMG packaging transaction; successful
 runtime and diagnostic acceptance are prerequisites for publication. Publication recovery requires the
 original acceptance marker, checks its source/DMG binding, then downloads and independently revalidates
@@ -500,20 +462,21 @@ its binaries. The release tag supplies NexGenVideo's own exact source. No local 
 for acceptance.
 
 Failed startup probes retain their bounded process output, exit status, launch stage and validation
-stage in the existing service response. Native CI saves the exact failed response with its source,
-session and SHA-256 in the diagnostic artifact; it never records the open request or its bookmarks.
-In all three native CI modes, failed kernel inspections and stream reads also retain the original
+stage in the existing service response. With `GITHUB_ACTIONS=true` and a directory in
+`NGV_BPY_COMMAND_EVIDENCE`, the app also saves the exact failed response with its source,
+session and SHA-256; it never records the open request or its bookmarks. The scene scopes do not set that
+directory. With it, failed kernel inspections and stream reads also retain the original
 error domain/code, operation, target PID and available query results and raw errno in a 128-event
 host buffer. Launch observation and stream-read failures add the execution, permit and process
 identities. Open/job failure diagnostics and the full self-test's partial trace include this buffer
-with an explicit overflow flag. Each failing native self-test catch path (boundary, host-crash,
-full run) also saves it as `host-inspection-failures-*.json`. Capture performs no file I/O on the
+with an explicit overflow flag. A failing self-test also saves it as
+`host-inspection-failures-*.json`. Capture performs no file I/O on the
 observation path and does not change stop decisions or process cleanup.
 Typed pending exits for an exact recorded supervisor or worker PID and birth, after observed
 termination or a terminal launch stage, are retained separately as `expectedTerminalExits` rather
 than inspection-failure `events`. This separate 128-record buffer deduplicates the same execution,
 permit, operation, role and process identity and shares the inspection overflow flag. It uses the
-same three CI-mode gates and never adds an activity begin/end event. Pending-exit context includes
+same gate and never adds an activity begin/end event. Pending-exit context includes
 the actual pending PID, birth, known owner and observed termination. Unmatched process identities
 and operating-system errors remain inspection failures; a reported but uncaptured child is unmatched.
 Native failure diagnostics also bind OS child reports to the recorded PID, parent, launch/crash
@@ -531,47 +494,20 @@ non-native loaders and mismatched native paths are rejected before initializatio
 The exact finder paths must agree, and a leaf-only `lstat` requires a regular native file;
 this does not require access to metadata outside the runtime subtree.
 
-The runtime probe uses real `VideoProject` instances and windows through `BpyRuntimeHost`. It covers
-two slots, a denied third document, failed-open reuse, close/reuse, and AppDelegate shutdown. It also
-covers exact and changed duplicate payloads, forged native stdout plus an infinite loop, a persistent
-thread, ctypes stdout, a kernel-blocked fork, in-place `execve`, bounded footprint observation,
-untouched virtual mapping, injected pressure/observer failure, timeout,
-cancellation, worker crash, service and host kill/reopen cleanup, denied-file host positive controls,
-network and cross-container denials, disabled autorun plus isolated positive control, BMesh/modifier
-geometry, package-hidden file counts, aggregate writes outside outputs, resource-scan failure/recovery,
-open-unlinked writes with a healthy following job, native no-bpy writable/read-only/mapping-retained
-unlinked resources, linked internal writable deduplication, a linked external read-only control, and
-fileport-retention denial/accounting, bounded-volume ENOSPC with fileports, Mach memory entries and
-queued SCM_RIGHTS (or an actual channel denial), healthy concurrent nested-directory rename/delete temp churn, adversarial
-closed-file rename churn above quota,
-render-only modifier geometry, viewport-hidden renderable geometry, a second scene, and legitimate
-user mesh geometry carrying the verifier-camera name prefix, zero effective resolution, and a scene
-without an enabled View Layer,
-the exact `signal` denial for probes 0/SIGSTOP/SIGKILL followed by a healthy job, a supervisor failure
-after child start but before identity write followed by a healthy job, an unavailable child identity
-with a TERM-ignoring owned child followed by a healthy job, and a perspective Cycles render.
-The OS-boundary probe links its marker into the saved scene and retains its exact program,
-returned response, and verification bytes before checking the marker after the independent reload.
+The scene scopes use real `VideoProject` instances through `BpyRuntimeHost` and require released storage and
+document operations at AppDelegate shutdown. They run no hostile program inside the worker. A job over its
+quota, a worker that forks, hides or keeps deleted files, and a failing supervisor are covered by unit tests and
+the directory accounting check, not by the signed app.
 Job cleanup repairs unreadable owned directories only inside the stopped job's worker tree. It
 checks owner and volume, never follows symbolic links, and keeps admission blocked until cleanup
 succeeds. Iterative traversal keeps descriptor and native stack use independent of directory depth. After process
 and reader shutdown, session close releases storage ownership even when residue remains, so the host
-can dispose of its validated private volumes. The native probe records whether immutable flags were
-applied or denied and verifies ownership release and real slot reuse. The aggregate-byte probe uses
-a valid render resolution and requires the disk-limit reason.
+can dispose of its validated private volumes.
 
-Evidence separates host-observed open-to-ready and job durations from service-observed cold start,
-worker/verifier wall times, worker/verifier/service footprints, disk/file peaks, and descendant peak.
-It also records the host process peak through `getrusage`, package size, OS, hardware, exact runtime
-identity, renderer/device result, exact `bpy.app.build_hash`, the Blender-exposed `LibraryVersion`
-subset, and distinct worker/verifier PIDs. The build hash must match the official v5.2.2 tag commit;
-the exposed library versions must reconcile with the pinned `versions.cmake`. This is evidence for a
-subset. The separate, committed official-library evidence binds all 43 wheel dylibs byte for byte to
+The separate, committed official-library evidence binds all 43 wheel dylibs byte for byte to
 the release's arm64 submodule and its exact dependency manifest, including full `v3.1.13.1` OpenImageIO
 and `3.4.2` SDL versions. This does not relabel every conservative platform-specific source archive
 as an actual linked input.
-Until the distribution blocker is resolved and an owner explicitly dispatches the workflow, these
-are prepared assertions, not claimed PASS results.
 
 ## Scene authoring and Clay provenance
 

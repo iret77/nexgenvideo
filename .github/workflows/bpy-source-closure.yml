@@ -71,9 +71,7 @@ jobs:
           fi
       - name: Verify source and signing validator regressions
         run: python3 -m unittest discover -s scripts -p 'test_verify_bpy_*.py'
-      - name: Verify native protocol evidence validator regressions
-        run: python3 -m unittest discover -s scripts -p 'test_bpy_protocol_evidence.py'
-      - name: Verify worker denial and untrusted-exit evidence regressions
+      - name: Verify worker contract and source binding regressions
         run: python3 -m unittest discover -s scripts -p 'test_bpy_worker_*.py'
       - name: Bind the previous passing binary measurement
         if: ${{ inputs.source_only }}

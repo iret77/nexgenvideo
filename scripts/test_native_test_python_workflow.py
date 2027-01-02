@@ -70,19 +70,21 @@ class NativeTestPythonWorkflowTests(unittest.TestCase):
             "settings-owner-acceptance.yml": {"acceptance"},
             "smart-search-owner-acceptance.yml": {"cold", "layout"},
         }
+        selections = {"bpy-runtime-acceptance.yml": "./.github/actions/setup-macos-source"}
         for name, jobs in distribution_callers.items():
+            selection = selections.get(name, SELECTION)
             workflow = yaml.safe_load((ROOT / ".github/workflows" / name).read_text())
             for job_name in jobs:
                 job = workflow["jobs"][job_name]
                 with self.subTest(distribution_workflow=name, job=job_name):
                     self.assertIn(job["runs-on"], ("macrunner", "${{ vars.MACRUNNER_FALLBACK || 'macrunner' }}"))
                     steps = job["steps"]
-                    selected = [index for index, step in enumerate(steps) if step.get("uses") == SELECTION]
+                    selected = [index for index, step in enumerate(steps) if step.get("uses") == selection]
                     self.assertEqual(len(selected), 1)
                     python_calls = []
                     for index, step in enumerate(steps):
                         content = step.get("run", "")
-                        if step.get("uses", "").startswith("./.github/actions/") and step["uses"] != SELECTION:
+                        if step.get("uses", "").startswith("./.github/actions/") and step["uses"] != selection:
                             action = ROOT / step["uses"]
                             content += next(action.glob("action.y*ml")).read_text()
                         if re.search(r"\bpython3\b", content): python_calls.append(index)
