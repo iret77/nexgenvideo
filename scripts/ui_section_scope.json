@@ -1,18 +1,27 @@
 {
   "schema": "nexgenvideo/ui-section-scope/1",
   "from": "869a97b64dd66773f824b0e856922495317134425d2084dee7a6484aa3720a06",
-  "to": "2c0d141ecd3df8190797ffbc87da33c4d07c835c1831bf33abede4ba9deb7187",
+  "to": "eb5c280ffa35bc03fb3ced16448f535a504e1a042a676e8cbc7586bd8abbbf6b",
   "scopes": [
     {
       "paths": [
+        "Sources/NexGenVideo/Agent/Panel/AgentActivityCards.swift",
+        "Sources/NexGenVideo/Agent/Panel/ChatHistoryList.swift",
         "Sources/NexGenVideo/Editor/ViewModel/EditorViewModel+Folders.swift",
         "Sources/NexGenVideo/Generation/UI/GenerationView.swift",
+        "Sources/NexGenVideo/Inspector/Cockpit/BiblePanelView.swift",
+        "Sources/NexGenVideo/Inspector/Cockpit/PackSurface/AnalysisTimeline.swift",
+        "Sources/NexGenVideo/Inspector/Cockpit/PackSurface/PackSurfacePrimitives.swift",
+        "Sources/NexGenVideo/Inspector/Cockpit/ProductionPlanView.swift",
+        "Sources/NexGenVideo/Inspector/Cockpit/TypesetDocumentView.swift",
         "Sources/NexGenVideo/MediaPanel/MediaTab/AssetThumbnailView.swift",
         "Sources/NexGenVideo/MediaPanel/MediaTab/FolderTileView.swift",
         "Sources/NexGenVideo/MediaPanel/MediaTab/MediaTab+Grids.swift",
         "Sources/NexGenVideo/MediaPanel/MusicTab.swift",
         "Sources/NexGenVideo/Resources/Changelog/changelog.json",
-        "Sources/NexGenVideo/ThreeD/BpyRuntimeSelfTest.swift"
+        "Sources/NexGenVideo/ThreeD/BpyRuntimeSelfTest.swift",
+        "Sources/NexGenVideo/UI/AppTheme+Activity.swift",
+        "Sources/NexGenVideo/UI/DisclosureSection.swift"
       ],
       "sections": []
     },
@@ -35,6 +44,16 @@
         "*.prerender-100",
         "*.alignment-100",
         "filmreview.cover-100"
+      ]
+    },
+    {
+      "paths": [
+        "Sources/NexGenVideo/App/ProductionV2TakeAcceptance.swift",
+        "Sources/NexGenVideo/Inspector/Cockpit/TakeWorkspaceView.swift"
+      ],
+      "sections": [
+        "*.take-100",
+        "performance.alignment-100"
       ]
     }
   ]
