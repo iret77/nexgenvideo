@@ -9,8 +9,9 @@ git and never accepts a recorded value alone. Before the build, --allow-running 
 products the full gate can accept that are not red so far, unless a completed run already decides against it; the
 candidate seal waits for them and applies that gate.
 
-A green section of an earlier product stays valid when ui_section_scope.json, reviewed for exactly this pair of
-products, names every changed product path and none of the entries for these paths names the section."""
+A green section of an earlier product stays valid when ui_section_scope.json, reviewed for exactly this
+candidate product and listing the earlier one under `from`, names every product path changed between the two and none
+of the entries for these paths names the section."""
 import argparse
 import fnmatch
 import json
@@ -61,15 +62,15 @@ SCOPE_FILE = Path(__file__).with_name('ui_section_scope.json')
 
 
 def load_scopes(path=SCOPE_FILE, sections=None):
-    """The reviewed reach of each path changed between two products, given by their fingerprints."""
+    """The reviewed reach of each path changed from any of the earlier products to one product, given by fingerprints."""
     value = json.loads(path.read_text())
     sections = sections or required_sections()
 
     def names(item, key):
         return isinstance(item.get(key), list) and all(isinstance(name, str) and name for name in item[key])
 
-    if (set(value) != {'schema', 'from', 'to', 'scopes'} or value['schema'] != 'nexgenvideo/ui-section-scope/1'
-            or not isinstance(value['from'], str) or not isinstance(value['to'], str) or not isinstance(value['scopes'], list)
+    if (set(value) != {'schema', 'from', 'to', 'scopes'} or value['schema'] != 'nexgenvideo/ui-section-scope/2'
+            or not names(value, 'from') or not value['from'] or not isinstance(value['to'], str) or not isinstance(value['scopes'], list)
             or not all(isinstance(item, dict) and set(item) == {'paths', 'sections'} and names(item, 'paths')
                        and names(item, 'sections') and item['paths'] for item in value['scopes'])):
         raise ValueError('ui_section_scope.json is malformed')
@@ -198,7 +199,7 @@ def running(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT, revie
     github = github or GitHub()
     states, candidate_print, found = merged_states(candidate, cwd), product_fingerprint.fingerprint(candidate, cwd), []
     review = review or load_scopes()
-    products = {candidate_print, review['from']} if review['to'] == candidate_print else {candidate_print}
+    products = {candidate_print, *review['from']} if review['to'] == candidate_print else {candidate_print}
     for run_id in run_ids:
         run = github.run(run_id)
         if run.get('status') == 'completed':
@@ -330,7 +331,7 @@ def evaluate(run_ids, candidate, github=None, cwd=product_fingerprint.ROOT, sect
         elif not decider['sections'][section]:
             verdicts.append({'section': section, 'state': 'red', 'runID': decider['runID'], 'attempt': decider['attempt']})
         elif decider['fingerprint'] != candidate_print:
-            reviewed = (review['from'], review['to']) == (decider['fingerprint'], candidate_print)
+            reviewed = review['to'] == candidate_print and decider['fingerprint'] in review['from']
             state = 'carried' if reviewed and carries_over(section, changed[decider['commit']], review['scopes']) else 'mismatch'
             verdicts.append({'section': section, 'state': state, 'runID': decider['runID'],
                              'attempt': decider['attempt'], 'commit': decider['commit']})

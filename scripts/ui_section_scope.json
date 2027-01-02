@@ -1,11 +1,15 @@
 {
-  "schema": "nexgenvideo/ui-section-scope/1",
-  "from": "869a97b64dd66773f824b0e856922495317134425d2084dee7a6484aa3720a06",
-  "to": "eb5c280ffa35bc03fb3ced16448f535a504e1a042a676e8cbc7586bd8abbbf6b",
+  "schema": "nexgenvideo/ui-section-scope/2",
+  "from": [
+    "869a97b64dd66773f824b0e856922495317134425d2084dee7a6484aa3720a06",
+    "eb5c280ffa35bc03fb3ced16448f535a504e1a042a676e8cbc7586bd8abbbf6b"
+  ],
+  "to": "5877aca24ae58af0704ad856ebd8c985f26b64588c7b2f63f5beb02d32312d66",
   "scopes": [
     {
       "paths": [
         "Runtime/bpy/storage_probe.py",
+        "Sources/MusicvideoPlugin/MusicvideoPack.swift",
         "Sources/NexGenVideo/Agent/Panel/AgentActivityCards.swift",
         "Sources/NexGenVideo/Agent/Panel/ChatHistoryList.swift",
         "Sources/NexGenVideo/Editor/ViewModel/EditorViewModel+Folders.swift",
@@ -20,9 +24,12 @@
         "Sources/NexGenVideo/MediaPanel/MediaTab/MediaTab+Grids.swift",
         "Sources/NexGenVideo/MediaPanel/MusicTab.swift",
         "Sources/NexGenVideo/Resources/Changelog/changelog.json",
+        "Sources/NexGenVideo/Resources/Info.plist",
         "Sources/NexGenVideo/ThreeD/BpyRuntimeSelfTest.swift",
         "Sources/NexGenVideo/UI/AppTheme+Activity.swift",
-        "Sources/NexGenVideo/UI/DisclosureSection.swift"
+        "Sources/NexGenVideo/UI/DisclosureSection.swift",
+        "plugins/musicvideo.json",
+        "scripts/Install NexGenVideo.txt"
       ],
       "sections": []
     },

@@ -5,23 +5,23 @@ import Testing
 
 struct HostWorkflowKeyTests {
     @Test func theBindingMustMatchTheLoadedContract() throws {
-        let valid = try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.9", projectSchema: "musicvideo/3.0.0"))
-        let key = try HostWorkflowKey.resolve(binding: valid, contract: resolved(version: "0.7.9", schema: "musicvideo/3.0.0"))
-        #expect(key.packVersion == "0.7.9" && key.contractID == HostWorkflowKey.musicvideoV2Contract)
-        for bad in [resolved(version: "0.7.10", schema: "musicvideo/3.0.0"), resolved(version: "0.7.9", schema: "musicvideo/2.0.0"),
-                    resolved(version: "0.7.9", schema: "musicvideo/3.0.0", packID: "documentary")] {
+        let valid = try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.10", projectSchema: "musicvideo/3.0.0"))
+        let key = try HostWorkflowKey.resolve(binding: valid, contract: resolved(version: "0.7.10", schema: "musicvideo/3.0.0"))
+        #expect(key.packVersion == "0.7.10" && key.contractID == HostWorkflowKey.musicvideoV2Contract)
+        for bad in [resolved(version: "0.7.11", schema: "musicvideo/3.0.0"), resolved(version: "0.7.10", schema: "musicvideo/2.0.0"),
+                    resolved(version: "0.7.10", schema: "musicvideo/3.0.0", packID: "documentary")] {
             #expect(throws: (any Error).self) { try HostWorkflowKey.resolve(binding: valid, contract: bad) }
         }
-        let newer = try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.9", projectSchema: "musicvideo/4.0.0"))
+        let newer = try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.10", projectSchema: "musicvideo/4.0.0"))
         #expect(throws: PhaseContractError.registryMismatch("the Music Video project schema is unsupported")) {
-            try HostWorkflowKey.resolve(binding: newer, contract: resolved(version: "0.7.9", schema: "musicvideo/4.0.0"))
+            try HostWorkflowKey.resolve(binding: newer, contract: resolved(version: "0.7.10", schema: "musicvideo/4.0.0"))
         }
     }
 
     /// Versions on the Music Video production contract keep their pin: no upgrade and no update notice in the project.
     @MainActor @Test func versionsOnTheProductionContractKeepTheirPin() throws {
         let pinned = try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.0", projectSchema: "musicvideo/3.0.0"))
-        let live = try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.9", projectSchema: "musicvideo/3.0.0"))
+        let live = try #require(ProjectPackBinding(id: "musicvideo", version: "0.7.10", projectSchema: "musicvideo/3.0.0"))
         #expect(ProjectPackMigration.usesProductionContract(pinned))
         #expect(ProjectPackMigration.compatibleUpgradeKind(source: pinned, target: live,
             targetMigratesFrom: [], hasRuntimeMigration: false) == nil)
