@@ -28,6 +28,7 @@ extension AppTheme {
         static let tabSymbolSize: CGFloat = FontSize.lgXl
         /// One height for every tab symbol, so the labels below share a baseline.
         static let tabSymbolHeight: CGFloat = IconSize.smMd
+        static let tabLabelMinimumScale: CGFloat = 0.8
         static let tabSelectedFill: Double = Opacity.faint
     }
 }

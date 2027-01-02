@@ -95,7 +95,11 @@ struct AnalysisTimeRuler: View {
                     .foregroundStyle(AppTheme.Text.mutedColor)
                     .monospacedDigit()
                     .fixedSize()
-                    .offset(x: scale.contentX(atTime: tick) + CGFloat(AppTheme.Timeline.rulerLabelLeadingInset))
+                    // The label at the end stays inside the ruler.
+                    .alignmentGuide(.leading) { label in
+                        -min(scale.contentX(atTime: tick) + CGFloat(AppTheme.Timeline.rulerLabelLeadingInset),
+                             max(0, scale.contentWidth - label.width))
+                    }
             }
         }
         .frame(width: scale.contentWidth, height: height, alignment: .topLeading)

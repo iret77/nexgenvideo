@@ -21,11 +21,14 @@ struct TakeWorkspaceView: View {
     @State private var viewportHeight: CGFloat = .infinity
 
     private var writesAvailable: Bool {
-        guard canWrite, !loading, !editor.agentService.isStreaming, !editor.agentService.isComposerBlocked,
+        guard canWrite, !loading, !switching, !editor.agentService.isStreaming, !editor.agentService.isComposerBlocked,
               let home = editor.workingRoot, loadedHome == home, let root = DataRootResolver.dataRoot(of: home) else { return false }
         _ = editor.pipelinePhaseExecution.snapshot
         return editor.pipelinePhaseRunCoordinator.runningPhase(projectRoot: root) == nil
     }
+
+    /// The shown take stays in place until the chosen one is checked, so nothing below the player moves.
+    private var switching: Bool { snapshot.map { $0.take.id != selectedID } ?? false }
 
     private struct Item: Identifiable, Sendable {
         let take: PipelineRenderTakeV1
@@ -74,10 +77,10 @@ struct TakeWorkspaceView: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text("Takes")
                         .interfaceFont(size: AppTheme.Typography.section, weight: AppTheme.FontWeight.semibold)
+                    if loading { ProgressView().controlSize(.small) }
                     Spacer(minLength: AppTheme.Spacing.sm)
                     TakeReviewView(initialTakeID: selectedID, onOpen: { player?.pause() }).id(selectedID)
                 }
-                if loading { ProgressView().controlSize(.small) }
                 if let failure {
                     Text(failure).foregroundStyle(AppTheme.Status.errorColor)
                     Button("Reload takes") { Task { await load() } }
@@ -98,7 +101,7 @@ struct TakeWorkspaceView: View {
                     if snapshot.take.phase == "final", loadedHome == editor.workingRoot,
                        queueGeneration == editor.openWorkingCopyGeneration, queueRevision == editor.engineStateRevision,
                        let queue {
-                        TakeReviewNextShotView(queue: queue, shotID: snapshot.take.shotID, enabled: !loading) { takeID in
+                        TakeReviewNextShotView(queue: queue, shotID: snapshot.take.shotID, enabled: !loading && !switching) { takeID in
                             player?.pause(); selectedID = takeID
                         }
                     }
@@ -253,15 +256,16 @@ struct TakeWorkspaceView: View {
     }
 
     private func select() async {
-        player?.pause(); player = nil; snapshot = nil; unavailableID = ""
+        player?.pause(); unavailableID = ""
         let id = selectedID
-        guard !id.isEmpty, let home = editor.workingRoot else { return }
+        guard !id.isEmpty, let home = editor.workingRoot else { player = nil; snapshot = nil; return }
         do {
             let value = try await TakeReview.capture(takeID: id, home: home, editor: editor)
             guard !Task.isCancelled, selectedID == id, editor.workingRoot == home else { return }
             snapshot = value; player = AVPlayer(url: value.mediaURL); failure = nil
         } catch {
             guard !Task.isCancelled, selectedID == id, editor.workingRoot == home else { return }
+            player = nil; snapshot = nil
             unavailableID = id; failure = error.localizedDescription
         }
     }

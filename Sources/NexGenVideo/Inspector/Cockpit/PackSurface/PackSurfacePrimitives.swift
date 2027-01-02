@@ -257,7 +257,7 @@ struct StructureHierarchyList: View {
                 .interfaceFont(size: AppTheme.Typography.ui, weight: AppTheme.FontWeight.medium)
                 .foregroundStyle(AppTheme.Text.primaryColor)
                 .lineLimit(beat == nil ? nil : 1)
-                .frame(width: beat == nil ? nil : AppTheme.ComponentSize.cockpitLabelWidth, alignment: .leading)
+                .modifier(CockpitLabelColumn(isFixed: beat != nil))
             if let beat {
                 Text(beat)
                     .interfaceFont(size: AppTheme.Typography.ui)
