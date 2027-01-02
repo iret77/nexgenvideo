@@ -389,18 +389,21 @@ def verify_launch_presentation(proof, pid):
             and 0 < shown <= ordered <= observed, 'The real splash must leave the screen before scene input')
 
 
-def execute_history(installed, root, evidence, product, scope='scene-history'):
-    executable = installed / 'Contents/MacOS/NexGenVideo'
-    child = environment(os.environ, root / 'home')
+def scene_command(installed, home, native, scope):
+    child = environment(os.environ, home)
     for key in list(child):
         if key.startswith(('NGV_', 'GITHUB_', 'ACTIONS_')) or key in ('GH_TOKEN', 'GIT_ASKPASS'):
             child.pop(key)
+    child.update(NGV_SELFTEST_BPY=str(native), NGV_SELFTEST_BPY_SCOPE=scope)
+    return [str(installed / 'Contents/MacOS/NexGenVideo'), '-hangDiagnosticMode', 'disabled',
+            '-de.h5ventures.nexgenvideo.notifications.enabled', 'NO', '-agentBackend', 'anthropicAPI',
+            '-de.h5ventures.nexgenvideo.mcp.enabled', 'NO'], child
+
+
+def execute_history(installed, root, evidence, product, scope='scene-history'):
     native = evidence / 'scene'
     native.mkdir()
-    child.update(NGV_SELFTEST_BPY=str(native), NGV_SELFTEST_BPY_SCOPE=scope)
-    args = [str(executable), '-hangDiagnosticMode', 'disabled',
-            '-de.h5ventures.nexgenvideo.notifications.enabled', 'NO', '-agentBackend', 'anthropicAPI',
-            '-de.h5ventures.nexgenvideo.mcp.enabled', 'NO']
+    args, child = scene_command(installed, root / 'home', native, scope)
     with (native / 'runtime.log').open('xb') as stdout, (native / 'runtime-stderr.log').open('xb') as stderr:
         process = subprocess.Popen(args, env=child, stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
         launch = dict(pid=process.pid, sourceSHA=product, scope=scope, arguments=args)

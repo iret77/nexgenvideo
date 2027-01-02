@@ -332,11 +332,13 @@ enum ProductionV2TakeAcceptance {
         try driver.visible(["take.next"], in: window)
         try driver.capture("next-shot-workspace-before", target: window)
         try await driver.click("take.next", in: window)
-        // The workspace closes the first take's player and opens the next one once its file is checked.
+        var playerStayed = true
         try await driver.wait("workspace opens the next exact take") {
-            driver.text("take.workspace.player", in: window) == nextTakeID
-                && driver.state("take.next", in: window) == nil
+            let shown = driver.text("take.workspace.player", in: window)
+            if shown == nil { playerStayed = false }
+            return shown == nextTakeID && driver.state("take.next", in: window) == nil
         }
+        guard playerStayed else { throw failed("The player area closed while the next take was checked.") }
         try await driver.reveal("take.workspace.player", in: window)
         guard driver.text("take.workspace.player", in: window) == nextTakeID else {
             throw failed("The workspace left the next take while its player was shown.")

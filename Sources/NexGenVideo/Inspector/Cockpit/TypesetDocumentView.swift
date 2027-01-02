@@ -130,6 +130,16 @@ struct DocumentFact: Identifiable, Equatable {
     var section: AnalysisSurfaceData.Section? = nil
 }
 
+/// The label column of a label-value row; it grows with the interface scale, so a label keeps its words whole.
+struct CockpitLabelColumn: ViewModifier {
+    @Environment(\.interfaceScale) private var interfaceScale
+    var isFixed = true
+
+    func body(content: Content) -> some View {
+        content.frame(width: isFixed ? AppTheme.ComponentSize.cockpitLabelWidth * interfaceScale : nil, alignment: .leading)
+    }
+}
+
 /// Label-value parts of a document in the structure list container.
 struct DocumentFacts: View {
     let rows: [DocumentFact]
@@ -149,7 +159,7 @@ struct DocumentFacts: View {
                             .foregroundStyle(AppTheme.Text.secondaryColor)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .frame(width: AppTheme.ComponentSize.cockpitLabelWidth, alignment: .leading)
+                    .modifier(CockpitLabelColumn())
                     Text(MarkdownText.parseInline(row.value))
                         .foregroundStyle(AppTheme.Text.primaryColor)
                         .textSelection(.enabled)

@@ -36,6 +36,7 @@ struct AgentActivityTabBar: View {
                         Text(tab.title)
                             .interfaceFont(size: AppTheme.Typography.metadata)
                             .lineLimit(1)
+                            .minimumScaleFactor(AppTheme.ActivityPanel.tabLabelMinimumScale)
                             .reviewAcceptanceProbe("\(tab.probe).label", text: tab.title)
                     }
                     .foregroundStyle(selected ? AppTheme.Text.primaryColor : AppTheme.Text.tertiaryColor)

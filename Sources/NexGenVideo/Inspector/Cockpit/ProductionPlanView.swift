@@ -416,7 +416,7 @@ struct ProductionPlanInspector: View {
     private func row(_ title: String, _ value: String) -> some View {
         HStack(alignment: .top, spacing: AppTheme.Spacing.sm) {
             Text(title).foregroundStyle(AppTheme.Text.secondaryColor)
-                .frame(width: AppTheme.ComponentSize.cockpitLabelWidth, alignment: .leading)
+                .modifier(CockpitLabelColumn())
             Text(value).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }.accessibilityElement(children: .combine)

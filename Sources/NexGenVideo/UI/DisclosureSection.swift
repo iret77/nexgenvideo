@@ -7,6 +7,7 @@ struct DisclosureSection<Label: View, Content: View>: View {
     private let content: Content
     private let accessibilityTitle: Text?
     private let label: () -> Label
+    @Environment(\.interfaceScale) private var interfaceScale
     @State private var ownExpanded = false
 
     init(probe: String? = nil, isExpanded: Binding<Bool>? = nil, accessibilityTitle: Text? = nil, @ViewBuilder content: () -> Content,
@@ -30,7 +31,7 @@ struct DisclosureSection<Label: View, Content: View>: View {
             }
             if expanded.wrappedValue {
                 VStack(alignment: .leading, spacing: AppTheme.Spacing.smMd) { content }
-                    .padding(.leading, AppTheme.IconSize.xxs + AppTheme.Spacing.xs)
+                    .padding(.leading, AppTheme.IconSize.xxs * interfaceScale + AppTheme.Spacing.xs)
                     .padding(.top, Content.self == EmptyView.self ? AppTheme.Spacing.none : AppTheme.Spacing.smMd)
             }
         }
@@ -45,7 +46,7 @@ struct DisclosureSection<Label: View, Content: View>: View {
                     .foregroundStyle(AppTheme.Text.secondaryColor)
                     .rotationEffect(.degrees(expanded.wrappedValue ? 90 : 0))
                     .animation(.easeInOut(duration: AppTheme.Anim.selection), value: expanded.wrappedValue)
-                    .frame(width: AppTheme.IconSize.xxs)
+                    .frame(width: AppTheme.IconSize.xxs * interfaceScale)
                     .accessibilityHidden(true)
                 label()
             }

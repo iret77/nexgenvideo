@@ -115,7 +115,9 @@ struct ChatHistoryList: View {
     private func row(session: ChatSession) -> some View {
         let isCurrent = session.id == currentId
         let cue = cuesBySessionID[session.id]
-        let updated = Self.formatter.localizedString(for: session.updatedAt, relativeTo: Date())
+        let now = Date()
+        let updated = now.timeIntervalSince(session.updatedAt) < 60 ? String(localized: "Just now")
+            : Self.formatter.localizedString(for: session.updatedAt, relativeTo: now)
         return HStack(spacing: AppTheme.Spacing.smMd) {
             Button { onSelect(session.id) } label: {
                 HStack(spacing: AppTheme.Spacing.sm) {

@@ -112,7 +112,7 @@ class RetainedReleaseRuntimeTests(unittest.TestCase):
 
     def test_product_lockfile_and_runtime_changes_cannot_reuse_the_app(self):
         for path in ('Sources/NexGenVideo/App/NexGenVideoApp.swift', 'Package.resolved', 'scripts/bundle.sh',
-                     'scripts/bpy_runtime_acceptance.py', 'Runtime/bpy/manifest.json'):
+                     'scripts/signed_scene_history.py', 'Runtime/bpy/manifest.json'):
             with self.subTest(path=path), self.assertRaises(ValueError):
                 self.bind(path + '\0')
 
