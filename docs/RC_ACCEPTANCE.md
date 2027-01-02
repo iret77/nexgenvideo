@@ -2,7 +2,7 @@
 
 Status: implementation in progress; no RC acceptance or new DMG.
 
-The source candidate is version 0.8.1 with Music Video 0.7.9. This is a version
+The source candidate is version 0.8.1 with Music Video 0.7.10. This is a version
 alignment for the pending batch, not a published release or acceptance result.
 It covers 121 execution combinations and 121 functional groups, all Pending.
 The native review-child owner fixture is prepared to produce, once executed,

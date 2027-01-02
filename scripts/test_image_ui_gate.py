@@ -210,7 +210,7 @@ class ImageGateTests(unittest.TestCase):
         first, last = (gate.product_fingerprint.fingerprint(commit, self.repository.root) for commit in (self.first, candidate))
         def judge(scopes, runs=(1,), pair=(first, last)):
             return gate.evaluate(runs, candidate, self.github, self.repository.root, SECTIONS,
-                                 {'from': pair[0], 'to': pair[1], 'scopes': scopes})
+                                 {'from': [pair[0]], 'to': pair[1], 'scopes': scopes})
         report = judge(scopes)
         self.assertFalse(report['accepted'])
         self.assertEqual(self.states(report), {'planning.script-100': 'carried', 'frames.sketches-100': 'mismatch',
@@ -223,15 +223,33 @@ class ImageGateTests(unittest.TestCase):
         self.add(3, self.first, {'planning.script-100': False})
         self.assertEqual(self.states(judge(scopes, (1, 2, 3)))['planning.script-100'], 'red')
 
+    def test_each_listed_earlier_product_is_judged_by_its_own_changes(self):
+        frames, pack = 'Sources/NexGenVideo/Frames.swift', 'Sources/NexGenVideo/Pack.swift'
+        self.add(1, self.first, dict.fromkeys(SECTIONS, True))
+        second = self.repository.write({frames: 'let frames = 1\n'}, 'frames change')
+        self.add(2, second, {'frames.sketches-100': True})
+        candidate = self.repository.write({pack: 'let version = 2\n'}, 'version change')
+        first, middle, last = (gate.product_fingerprint.fingerprint(commit, self.repository.root)
+                               for commit in (self.first, second, candidate))
+        scopes = [{'paths': [frames], 'sections': ['frames.*']}, {'paths': [pack], 'sections': []}]
+        def judge(origins, runs=(1, 2)):
+            return gate.evaluate(runs, candidate, self.github, self.repository.root, SECTIONS,
+                                 {'from': origins, 'to': last, 'scopes': scopes})
+        self.assertTrue(judge([first, middle])['accepted'])
+        self.assertEqual(self.states(judge([first, middle], (1,)))['frames.sketches-100'], 'mismatch')
+        self.assertEqual(self.states(judge([first]))['frames.sketches-100'], 'mismatch')
+        self.assertEqual(self.states(judge([middle]))['planning.script-100'], 'mismatch')
+
     def test_a_malformed_scope_is_refused(self):
         path = self.repository.root / 'scope.json'
         def load(paths, sections, **changes):
-            path.write_text(json.dumps({'schema': 'nexgenvideo/ui-section-scope/1', 'from': 'a' * 64, 'to': 'b' * 64,
+            path.write_text(json.dumps({'schema': 'nexgenvideo/ui-section-scope/2', 'from': ['a' * 64], 'to': 'b' * 64,
                                         'scopes': [{'paths': paths, 'sections': sections}], **changes}))
             return gate.load_scopes(path, SECTIONS)
         self.assertEqual(load(['Sources/*'], ['frames.*'])['scopes'], [{'paths': ['Sources/*'], 'sections': ['frames.*']}])
         for paths, sections, changes in (([], [], {}), ('Sources/*', [], {}), (['Sources/*'], 'frames.sketches-100', {}),
                                          (['Sources/*'], ['film.*'], {}), (['Sources/*'], [], {'to': None}),
+                                         (['Sources/*'], [], {'from': []}), (['Sources/*'], [], {'from': 'a' * 64}),
                                          (['Sources/*'], [], {'fingerprint': 'a' * 64})):
             with self.subTest(paths=paths, sections=sections, changes=changes), self.assertRaises(ValueError):
                 load(paths, sections, **changes)
@@ -397,7 +415,7 @@ class ImageGateTests(unittest.TestCase):
         first, last = (gate.product_fingerprint.fingerprint(commit, self.repository.root) for commit in (self.first, candidate))
         self.github.job_lists[7][0]['conclusion'] = None
         for pair, accepted in (((first, last), True), ((first, 'b' * 64), False), (('b' * 64, last), False)):
-            review = {'from': pair[0], 'to': pair[1], 'scopes': []}
+            review = {'from': ['c' * 64, pair[0]], 'to': pair[1], 'scopes': []}
             with self.subTest(pair=pair):
                 if accepted:
                     self.assertEqual(gate.running([7], candidate, self.github, self.repository.root, review), [7])

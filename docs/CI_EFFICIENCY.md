@@ -176,8 +176,10 @@ for them and then applies the full gate; a red or missing section means no seal,
 successful seal cannot be continued. There is no override input.
 
 A green section of an earlier product carries over when `scripts/ui_section_scope.json`, reviewed for exactly this
-pair of product fingerprints (`from`, `to`), names every changed product path and none of the entries for these paths
-names the section. For any other pair the file has no effect, and the section must run again.
+candidate fingerprint (`to`) and listing the earlier one under `from`, names every product path changed between the two
+and none of the entries for these paths names the section. `from` holds every earlier product whose runs are still
+used, so a later version bump does not repeat sections that were rerun in between. For any other product the file has
+no effect, and the section must run again.
 
 The first steps of `release-gate`, before any build step, run
 `scripts/image_ui_gate.py`. It requires a green result for every section in
