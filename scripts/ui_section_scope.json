@@ -5,6 +5,7 @@
   "scopes": [
     {
       "paths": [
+        "Runtime/bpy/storage_probe.py",
         "Sources/NexGenVideo/Agent/Panel/AgentActivityCards.swift",
         "Sources/NexGenVideo/Agent/Panel/ChatHistoryList.swift",
         "Sources/NexGenVideo/Editor/ViewModel/EditorViewModel+Folders.swift",
@@ -48,7 +49,6 @@
     },
     {
       "paths": [
-        "Sources/NexGenVideo/App/ProductionV2TakeAcceptance.swift",
         "Sources/NexGenVideo/Inspector/Cockpit/TakeWorkspaceView.swift"
       ],
       "sections": [
